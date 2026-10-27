@@ -1,0 +1,155 @@
+# Zanryo Desktop — contrat backend V1
+
+L’UI de test est remplaçable. Le contrat public est `app/src/lib/backend.ts` ;
+collecteur, persistance et planificateur résident dans `app/src-tauri/src/`.
+Le Hub Go reste inchangé.
+
+## Utilisation depuis Svelte
+
+```ts
+import { backend } from '$lib/backend';
+let snapshot = await backend.snapshot();
+const unlisten = await backend.onChange(async () => {
+  snapshot = await backend.snapshot();
+});
+snapshot = await backend.refresh(snapshot.sources[0].source.id);
+// Au démontage du composant : unlisten().
+```
+
+`zanryo:changed` ne porte aucun secret ni mesure : il invite à relire le snapshot.
+Un rechargement UI toutes les 30 s actualise les âges, sans déclencher de collecte.
+Garder les formulaires en cours séparés du snapshot. Aucun fetch fournisseur/Hub
+depuis la WebView. Arguments IPC en camelCase (`sourceId`), objets en snake_case,
+dates RFC3339 UTC. Les rejets sont des chaînes françaises assainies.
+
+| Méthode TS | Commande Tauri | Effet |
+| --- | --- | --- |
+| `snapshot()` | `get_snapshot` | Réglages, sources, fraîcheur, compteurs et cache distant |
+| `saveConfig(config)` | `save_config` | Valide/remplace les réglages ; conserve les mesures des sources retenues |
+| `refresh(sourceId)` | `refresh_source` | Collecte immédiate ; erreur fournisseur dans `SourceView.error` |
+| `setHubKey(key, remember)` | `set_hub_key` | Remplace/retire la clé, jamais renvoyée |
+| `testHub()` | `test_hub` | GET sources/latest authentifiés, puis sync autorisée des observations dues |
+| `clearPending()` | `clear_pending` | Abandonne les envois, conserve l’historique |
+| `exportConfig()` | `export_config` | JSON portable de configuration V1 uniquement |
+| `previewImport(text)` | `preview_import` | Validation sans effet, configuration à confirmer |
+| `importConfig(text, confirmed)` | `import_config` | Remplacement explicite, `confirmed: true` obligatoire |
+
+Après rejet, relire le snapshot. `refresh` peut réussir comme commande tout en
+signalant un échec de collecte sur la source. Les interfaces TS documentent tous
+les champs ; les commandes mutantes renvoient un `Snapshot` cohérent.
+
+## Sources, collecte et identité
+
+`Source.id` est un ID local stable créé par l’UI ; 32 sources maximum.
+`binary: ""` active la découverte ; `codex_home: null` réutilise le profil machine.
+Un profil personnalisé doit être absolu et déjà authentifié.
+
+`identity` et `Observation.source_id` sont le HMAC compte + workspace avec un sel
+d’installation aléatoire. Aucune adresse e-mail ou identité brute n’est persistée.
+Deux sources du même compte/workspace sont refusées comme doublons. Un changement
+de compte exige une nouvelle source, sans réattribuer l’ancienne mesure.
+
+`freshness` : `missing`, `fresh`, `stale`. Échec, changement des réglages de source,
+désactivation ou ancienneté de deux intervalles rendent la dernière mesure périmée.
+Son pourcentage reste conservé. Aucune valeur manquante n’est transformée en zéro ;
+les fenêtres sans durée/pourcentage exploitable sont omises. Un reset absent reste
+absent. Chaque nouvelle observation remplace toutes les fenêtres courantes.
+
+Rust examine les échéances toutes les 5 s, collecte au démarrage si nécessaire,
+puis toutes les 15 min par défaut (5–1440). Timeout 20 s (1–60). Verrou par source,
+résultats tardifs ignorés après modification/import. Une seule instance Tauri écrit
+les données. Réduire/masquer conserve la collecte ; fermer quitte, annule les
+requêtes et termine les enfants app-server. Aucun tray.
+
+RPC autorisés : `initialize` avec capacité expérimentale, `initialized`,
+`account/read` (`refreshToken: false`), `account/rateLimits/read`, `account/read`.
+Une lecture supplémentaire vérifie `accountId` si fourni avec les quotas.
+Jamais de `thread/start`, `turn/start`, login ou lecture directe des tokens.
+La CLI reste responsable de sa session et de son renouvellement éventuel.
+
+`workspaceRouting.chatgptAccountId`, expérimental, est isolé dans `codex::identity`.
+Son absence refuse l’attribution. `rateLimitsByLimitId` fait autorité même vide ;
+fallback historique seulement pour le bucket Codex non ambigu. Réponses RPC et
+stderr ne sont pas journalisés. Protocole constaté avec CLI `0.165.0-alpha.1.2`,
+par génération locale des types.
+
+Windows : découverte `codex.exe` dans PATH puis `%LOCALAPPDATA%/OpenAI/Codex/bin/*`.
+Les shims `.cmd/.bat/.ps1` sont refusés avec instruction de choisir le vrai binaire.
+Chemins avec espaces passés sans shell. Linux : PATH ou binaire personnalisé.
+
+## Persistance et secrets
+
+Fichier versionné `app_data_dir()/zanryo-v1.json` : Windows
+`%APPDATA%/fr.kyaemma.zanryo/`, Linux `$XDG_DATA_HOME/fr.kyaemma.zanryo/`
+(défaut `~/.local/share/fr.kyaemma.zanryo/`). Configuration, dernières mesures,
+historique 30 jours/1 000 observations et file Hub de 100 éléments maximum.
+Écriture temporaire dans le même répertoire, fsync puis remplacement atomique.
+JSON/version/taille invalides : original conservé et application en lecture seule ;
+sauvegarder/réparer le fichier puis relancer. Un ancien quota reste lisible et périmé.
+
+Clé Hub via `keyring` : Gestionnaire d’informations d’identification Windows ;
+keyring noyau Linux, dont la durée dépend de la session (persistance après
+logout/reboot non garantie). Le JSON ne contient qu’une référence aléatoire de
+coffre. Une clé temporaire en mémoire est un choix explicite. Échec du coffre :
+message visible et aucun repli en clair. Les chaînes natives de clé sont effacées
+à leur libération ; le profil OS doit rester protégé.
+
+URL/clé modifiée : file et cache de l’ancien espace retirés, historique local
+conservé. Les slots aléatoires empêchent la réutilisation d’une ancienne clé après
+crash. Un ancien slot dont la suppression échoue n’est plus référencé et produit
+un avertissement. Aucun secret fournisseur n’est transmis au Hub.
+
+Export : version, sources, libellés, intervalle, timeout, réglages/URL Hub uniquement.
+Sans clé, alias d’identité, historique ou référence de coffre. JSON affichable et
+téléchargeable manuellement. Import : validation stricte, aperçu et confirmation,
+puis remplacement ; caches/historique/file retirés, clé oubliée et Hub désactivé.
+Adapter les chemins au nouveau système. Champs inconnus `key`/`token` rejetés.
+
+## Hub facultatif et reprise
+
+GET `/v1/sources`, GET `/v1/latest`, POST `/v1/observations` selon les types Go
+locaux. `Observation` correspond exactement au POST : `id`, `source_id`, `label`,
+`provider`, `observed_at`, `windows`. ID créé une fois, source pseudonyme stable,
+libellé/corps immuables dans la file même après renommage. Le Hub marque l’origine
+`client` et la provenance `client-reported; not verified by hub`.
+
+Clé `zry_…`, HTTPS pour Internet et certificats vérifiés. HTTP exige un consentement
+explicite et localhost/IP privée ou link-local ; autres noms LAN en HTTPS.
+URL d’origine sans chemin, userinfo, query ou fragment. Aucun proxy d’environnement
+ni redirection suivie. Le test de connexion lit les données authentifiées, pas health.
+
+Cache distant distinct, non persisté ; le `stale` du Hub est conservé. Erreur de
+lecture, désactivation ou ancienneté rendent aussi le cache périmé. Consultation
+en arrière-plan au plus une fois/minute ; test manuel possible. Seules les futures
+collectes avec connexion + sync + clé sont mises en file. Pas de replay de tout
+l’historique ni de synchronisation des réglages/secrets.
+
+Retries persistants : mêmes IDs/corps, attente 60/120/240/480/900 s, maximum cinq
+tentatives, dix observations dues par cycle. 401/409/autres 4xx et redirections
+bloquent l’élément. Échec de lecture : budget de reprise consommé seulement si
+sync active. Conflit visible sans boucle infinie ; abandon manuel de la file
+possible. File pleine : nouvelle mesure conservée uniquement localement avec
+erreur visible, anciens reçus incertains conservés.
+
+## Validation et limites
+
+Pas d’autres fournisseurs, notifications/alertes, tray, historique graphique,
+authentification interactive ni design définitif. UI : ajout, renommage et activation
+des sources ; autres changements via `saveConfig` ou import confirmé. Aucun
+multi-compte promis sans identités réellement vérifiables.
+
+`cargo test --manifest-path app/src-tauri/Cargo.toml` : tests déterministes, mini
+app-server synthétique compilé avec rustc dans un répertoire temporaire, serveur
+HTTP factice et aucun accès au coffre utilisateur. Les exécutables de tests Windows
+embarquent Common Controls v6 pour Wry. Smoke Codex réel opt-in :
+
+```powershell
+cargo test --manifest-path app/src-tauri/Cargo.toml --test backend codex::tests::live_read_only -- --ignored --exact --nocapture
+```
+
+PASS-APP-001 : lecture réelle Codex et démarrage Windows validés. Hub simulé local
+uniquement ; aucun VPS réel ni Linux exécuté. Le rapport local détaille les contrôles.
+
+Références : [Codex app-server](https://learn.chatgpt.com/docs/app-server),
+[instance Tauri unique](https://v2.tauri.app/plugin/single-instance/),
+[Common Controls Windows](https://learn.microsoft.com/en-us/windows/win32/controls/common-control-versions).

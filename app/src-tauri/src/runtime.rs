@@ -1,0 +1,588 @@
+use crate::{
+    codex,
+    hub::{self, Hub, Remote},
+    model::*,
+    storage::Storage,
+};
+use chrono::Utc;
+use serde::Serialize;
+use std::{collections::HashSet, sync::Arc, time::Duration};
+use tauri::Emitter;
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
+
+pub struct State {
+    pub data: Data,
+    pub collecting: HashSet<String>,
+    pub key: Option<Zeroizing<String>>,
+    pub key_persisted: bool,
+    pub secret_warning: Option<String>,
+    pub storage_error: Option<String>,
+    pub read_only: bool,
+    pub remote: Remote,
+    pub hub_busy: bool,
+    pub hub_revision: u64,
+    pub last_hub_attempt: Option<chrono::DateTime<Utc>>,
+    pub collection_revision: u64,
+}
+pub struct Runtime {
+    pub state: Mutex<State>,
+    pub storage: Storage,
+    pub cancel: CancellationToken,
+    app: Option<tauri::AppHandle>,
+}
+#[derive(Serialize)]
+pub struct SourceView {
+    pub source: Source,
+    pub latest: Option<Observation>,
+    pub last_attempt: Option<chrono::DateTime<Utc>>,
+    pub error: Option<String>,
+    pub freshness: Freshness,
+    pub collecting: bool,
+    pub identity: Option<String>,
+}
+#[derive(Serialize)]
+pub struct Snapshot {
+    pub config: Config,
+    pub sources: Vec<SourceView>,
+    pub history_count: usize,
+    pub pending_count: usize,
+    pub blocked_count: usize,
+    pub sync_error: Option<String>,
+    pub remote: Remote,
+    pub hub_busy: bool,
+    pub has_hub_key: bool,
+    pub key_persisted: bool,
+    pub secret_warning: Option<String>,
+    pub storage_error: Option<String>,
+    pub read_only: bool,
+}
+impl Runtime {
+    pub fn open(storage: Storage, app: Option<tauri::AppHandle>) -> Self {
+        Self::open_inner(storage, app, true)
+    }
+    #[cfg(test)]
+    #[allow(dead_code)] // Also compiled by clippy's library test target; integration tests call it.
+    pub fn test(storage: Storage) -> Self {
+        Self::open_inner(storage, None, false)
+    }
+    fn open_inner(storage: Storage, app: Option<tauri::AppHandle>, load_credential: bool) -> Self {
+        let loaded = storage.load();
+        let error = loaded.as_ref().err().cloned();
+        let mut data = loaded.unwrap_or_default();
+        data.prune();
+        let key = if load_credential {
+            data.credential_ref
+                .as_ref()
+                .map_or(Ok(None), |slot| hub::saved_key(slot))
+        } else {
+            Ok(None)
+        };
+        let warning = key.as_ref().err().cloned();
+        let key = key.unwrap_or(None);
+        let key_persisted = key.is_some();
+        Self {
+            storage,
+            cancel: CancellationToken::new(),
+            app,
+            state: Mutex::new(State {
+                data,
+                collecting: HashSet::new(),
+                key,
+                key_persisted,
+                secret_warning: warning,
+                read_only: error.is_some(),
+                storage_error: error,
+                remote: Remote::default(),
+                hub_busy: false,
+                hub_revision: 0,
+                last_hub_attempt: None,
+                collection_revision: 0,
+            }),
+        }
+    }
+    fn emit(&self) {
+        if let Some(app) = &self.app {
+            let _ = app.emit("zanryo:changed", ());
+        }
+    }
+    fn commit(&self, state: &mut State, mut next: Data) -> Result<()> {
+        if state.read_only {
+            return Err("Stockage protégé après erreur de lecture : réparez le fichier conservé puis relancez l’application.".into());
+        }
+        next.prune();
+        if let Err(error) = self.storage.save(&next) {
+            state.storage_error = Some(error.clone());
+            self.emit();
+            return Err(error);
+        }
+        state.data = next;
+        state.storage_error = None;
+        self.emit();
+        Ok(())
+    }
+    pub async fn snapshot(&self) -> Snapshot {
+        let s = self.state.lock().await;
+        let mut remote = s.remote.clone();
+        let now = Utc::now();
+        for w in &mut remote.latest {
+            if !s.data.config.hub.enabled
+                || remote.error.is_some()
+                || remote.checked_at.is_none_or(|at| {
+                    now - at
+                        > chrono::Duration::minutes(i64::from(s.data.config.interval_minutes) * 2)
+                })
+                || now - w.collected_at
+                    > chrono::Duration::minutes(i64::from(s.data.config.interval_minutes) * 2)
+            {
+                w.status = "stale".into();
+            }
+        }
+        Snapshot {
+            config: s.data.config.clone(),
+            sources: s
+                .data
+                .config
+                .sources
+                .iter()
+                .map(|source| {
+                    let r = s
+                        .data
+                        .records
+                        .iter()
+                        .find(|r| r.source_id == source.id)
+                        .cloned()
+                        .unwrap_or_default();
+                    SourceView {
+                        freshness: freshness(source, &r, s.data.config.interval_minutes, now),
+                        source: source.clone(),
+                        latest: r.latest,
+                        last_attempt: r.last_attempt,
+                        error: r.error,
+                        identity: r.identity,
+                        collecting: s.collecting.contains(&source.id),
+                    }
+                })
+                .collect(),
+            history_count: s.data.history.len(),
+            pending_count: s.data.pending.len(),
+            blocked_count: s.data.pending.iter().filter(|p| p.blocked).count(),
+            sync_error: s.data.pending.iter().rev().find_map(|p| p.error.clone()),
+            remote,
+            hub_busy: s.hub_busy,
+            has_hub_key: s.key.is_some(),
+            key_persisted: s.key_persisted,
+            secret_warning: s.secret_warning.clone(),
+            storage_error: s.storage_error.clone(),
+            read_only: s.read_only,
+        }
+    }
+    pub async fn save_config(&self, config: Config) -> Result<()> {
+        config.validate()?;
+        let mut s = self.state.lock().await;
+        let changed_destination = s.data.config.hub.url != config.hub.url;
+        let old_credential = s.data.credential_ref.clone();
+        let mut next = s.data.clone();
+        next.records
+            .retain(|r| config.sources.iter().any(|source| source.id == r.source_id));
+        for r in &mut next.records {
+            if s.data
+                .config
+                .sources
+                .iter()
+                .find(|source| source.id == r.source_id)
+                != config
+                    .sources
+                    .iter()
+                    .find(|source| source.id == r.source_id)
+            {
+                r.error =
+                    Some("Réglages modifiés ; rafraîchissez pour revérifier cette source.".into());
+            }
+        }
+        if changed_destination {
+            next.pending.clear();
+            next.credential_ref = None;
+        }
+        next.config = config;
+        self.commit(&mut s, next)?;
+        s.hub_revision += 1;
+        s.collection_revision += 1;
+        s.last_hub_attempt = None;
+        if changed_destination {
+            s.key = None;
+            s.key_persisted = false;
+            s.remote = Remote::default();
+            if let Some(slot) = old_credential
+                && let Err(e) = hub::store_key(&slot, None)
+            {
+                s.secret_warning = Some(e);
+            }
+        }
+        self.emit();
+        Ok(())
+    }
+    pub async fn set_key(&self, key: String, remember: bool) -> Result<()> {
+        let key = Zeroizing::new(key);
+        if !key.is_empty() && !hub::valid_key(&key) {
+            return Err("Clé invalide : format zry_ suivi de 43 caractères attendu.".into());
+        }
+        let mut s = self.state.lock().await;
+        if s.read_only {
+            return Err("Stockage en lecture seule ; clé non modifiée.".into());
+        }
+        let old_credential = s.data.credential_ref.clone();
+        let mut next = s.data.clone();
+        next.pending.clear();
+        next.credential_ref = None;
+        // Random slots make key replacement crash-safe: JSON only references the committed key.
+        if remember && !key.is_empty() {
+            if next.config.hub.url.is_empty() {
+                return Err("Enregistrez d’abord l’URL du Hub avant de mémoriser sa clé.".into());
+            }
+            let slot = id();
+            hub::store_key(&slot, Some(&key))?;
+            next.credential_ref = Some(slot);
+        }
+        if let Err(error) = self.commit(&mut s, next.clone()) {
+            if let Some(slot) = next.credential_ref {
+                let _ = hub::store_key(&slot, None);
+            }
+            return Err(error);
+        }
+        s.key = if key.is_empty() { None } else { Some(key) };
+        s.key_persisted = remember && s.key.is_some();
+        s.secret_warning = if s.key.is_some() && !remember {
+            Some("Clé temporaire en mémoire : elle sera perdue à la fermeture.".into())
+        } else {
+            None
+        };
+        if let Some(slot) = old_credential
+            && let Err(e) = hub::store_key(&slot, None)
+        {
+            s.secret_warning = Some(e);
+        }
+        s.hub_revision += 1;
+        s.last_hub_attempt = None;
+        s.remote = Remote::default();
+        self.emit();
+        Ok(())
+    }
+    pub async fn import(&self, text: &str, confirmed: bool) -> Result<()> {
+        let config = preview_import(text)?;
+        if !confirmed {
+            return Err("Confirmation explicite requise avant remplacement.".into());
+        }
+        let mut s = self.state.lock().await;
+        let old_credential = s.data.credential_ref.clone();
+        let mut next = s.data.clone();
+        next.config = config;
+        next.config.hub.enabled = false;
+        next.config.hub.sync_enabled = false;
+        next.records.clear();
+        next.history.clear();
+        next.pending.clear();
+        next.credential_ref = None;
+        self.commit(&mut s, next)?;
+        s.key = None;
+        s.key_persisted = false;
+        s.remote = Remote::default();
+        s.hub_revision += 1;
+        s.last_hub_attempt = None;
+        s.collection_revision += 1;
+        if let Some(slot) = old_credential
+            && let Err(e) = hub::store_key(&slot, None)
+        {
+            s.secret_warning = Some(e);
+        }
+        self.emit();
+        Ok(())
+    }
+    pub async fn clear_pending(&self) -> Result<()> {
+        let mut s = self.state.lock().await;
+        let mut next = s.data.clone();
+        next.pending.clear();
+        self.commit(&mut s, next)?;
+        s.hub_revision += 1;
+        Ok(())
+    }
+    pub async fn refresh(&self, source_id: &str) -> Result<()> {
+        let (source, salt, timeout, revision) = {
+            let mut s = self.state.lock().await;
+            if s.read_only {
+                return Err("Stockage en lecture seule ; collecte suspendue.".into());
+            }
+            let source = s
+                .data
+                .config
+                .sources
+                .iter()
+                .find(|source| source.id == source_id)
+                .cloned()
+                .ok_or("Source inconnue.")?;
+            if !source.enabled {
+                return Err("Source désactivée.".into());
+            }
+            if !s.collecting.insert(source.id.clone()) {
+                return Err("Collecte déjà en cours pour cette source.".into());
+            }
+            self.emit();
+            (
+                source,
+                s.data.identity_salt.clone(),
+                s.data.config.timeout_seconds,
+                s.collection_revision,
+            )
+        };
+        let result = codex::collect(&source, &salt, timeout, &self.cancel).await;
+        let mut s = self.state.lock().await;
+        s.collecting.remove(source_id);
+        if self.cancel.is_cancelled() {
+            self.emit();
+            return Ok(());
+        }
+        // Ignore late results after edits/imports; they belong to the previous settings.
+        if s.data.config.sources.iter().find(|v| v.id == source_id) != Some(&source)
+            || revision != s.collection_revision
+        {
+            self.emit();
+            return Ok(());
+        }
+        let mut next = s.data.clone();
+        let index = match next.records.iter().position(|r| r.source_id == source_id) {
+            Some(i) => i,
+            None => {
+                next.records.push(Record {
+                    source_id: source_id.into(),
+                    ..Default::default()
+                });
+                next.records.len() - 1
+            }
+        };
+        next.records[index].last_attempt = Some(Utc::now());
+        let result = result.and_then(|(identity, windows)| {
+            if next.records[index].identity.as_ref().is_some_and(|old| old != &identity) {
+                return Err("Compte/workspace changé : mesure refusée. Créez une nouvelle source pour ce compte.".into());
+            }
+            if next.records.iter().any(|r| r.source_id != source_id && r.identity.as_ref() == Some(&identity)) {
+                return Err("Cette identité est déjà suivie par une autre source : ce n’est pas un abonnement indépendant.".into());
+            }
+            Ok((identity, windows))
+        });
+        match result {
+            Err(e) => next.records[index].error = Some(e),
+            Ok((identity, windows)) => {
+                let observation = Observation {
+                    id: id(),
+                    source_id: identity.clone(),
+                    label: source.label,
+                    provider: "codex".into(),
+                    observed_at: Utc::now(),
+                    windows,
+                };
+                next.records[index].identity = Some(identity);
+                next.records[index].latest = Some(observation.clone());
+                next.records[index].error = None;
+                next.history.push(observation.clone());
+                if next.config.hub.enabled && next.config.hub.sync_enabled && s.key.is_some() {
+                    if next.pending.len() >= 100 {
+                        // Backpressure preserves uncertain receipts instead of silently discarding them.
+                        s.remote.error = Some("File de sync pleine (100) ; nouvelle mesure conservée localement uniquement. Videz la file si nécessaire.".into());
+                    } else {
+                        next.pending.push(Pending {
+                            observation,
+                            attempts: 0,
+                            next_attempt: Utc::now(),
+                            blocked: false,
+                            error: None,
+                        });
+                    }
+                }
+            }
+        }
+        self.commit(&mut s, next)?;
+        self.emit();
+        Ok(())
+    }
+    pub async fn hub_cycle(&self, manual: bool) -> Result<()> {
+        let (config, key, timeout, revision, queue) = {
+            let mut s = self.state.lock().await;
+            if s.read_only || s.hub_busy {
+                return Err("Hub occupé ou stockage en lecture seule.".into());
+            }
+            if !s.data.config.hub.enabled {
+                return Err("Connexion Hub désactivée.".into());
+            }
+            let key = s.key.clone().ok_or("Clé Hub requise.")?;
+            s.hub_busy = true;
+            s.last_hub_attempt = Some(Utc::now());
+            self.emit();
+            let queue = if s.data.config.hub.sync_enabled {
+                s.data
+                    .pending
+                    .iter()
+                    .filter(|p| !p.blocked && p.attempts < 5 && p.next_attempt <= Utc::now())
+                    .take(10)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                vec![]
+            };
+            (
+                s.data.config.hub.clone(),
+                key,
+                s.data.config.timeout_seconds,
+                s.hub_revision,
+                queue,
+            )
+        };
+        let client = Hub::new(&config, timeout);
+        let mut read_result = match &client {
+            Ok(c) => c.read(&key, &self.cancel).await,
+            Err(e) => Err(e.clone()),
+        };
+        let mut outcomes = vec![];
+        if read_result.is_ok()
+            && let Ok(client) = &client
+        {
+            for pending in queue {
+                // Stop before sending to settings that have been disabled/replaced mid-flight.
+                if self.cancel.is_cancelled() || self.state.lock().await.hub_revision != revision {
+                    break;
+                }
+                let result = client.post(&key, &pending.observation, &self.cancel).await;
+                let failed = result.is_err();
+                outcomes.push((pending.observation.id, result));
+                if failed {
+                    break;
+                }
+            }
+            if !outcomes.is_empty() {
+                read_result = client.read(&key, &self.cancel).await;
+            }
+        }
+        let mut s = self.state.lock().await;
+        s.hub_busy = false;
+        if s.hub_revision != revision || self.cancel.is_cancelled() {
+            self.emit();
+            return Ok(());
+        }
+        let mut next = s.data.clone();
+        let mut read_error = read_result.as_ref().err().cloned();
+        for (id, result) in outcomes {
+            if let Some(index) = next.pending.iter().position(|p| p.observation.id == id) {
+                match result {
+                    Ok(_) => {
+                        next.pending.remove(index);
+                    }
+                    Err(error) => {
+                        let p = &mut next.pending[index];
+                        p.attempts += 1;
+                        p.blocked = p.attempts >= 5
+                            || error.contains("409")
+                            || error.contains("4xx")
+                            || error.contains("401")
+                            || error.contains("redirection");
+                        p.next_attempt = Utc::now()
+                            + chrono::Duration::seconds((30_i64 * 2_i64.pow(p.attempts)).min(900));
+                        p.error = Some(error.clone());
+                        read_error = Some(error);
+                    }
+                }
+            }
+        }
+        // Read failures also back off queued work, even when no POST was attempted.
+        if let Err(error) = &read_result
+            && config.sync_enabled
+        {
+            for p in next
+                .pending
+                .iter_mut()
+                .filter(|p| !p.blocked && p.next_attempt <= Utc::now())
+                .take(10)
+            {
+                p.attempts += 1;
+                p.blocked = p.attempts >= 5
+                    || error.contains("401")
+                    || error.contains("redirection")
+                    || error.contains("4xx");
+                p.next_attempt = Utc::now()
+                    + chrono::Duration::seconds((30_i64 * 2_i64.pow(p.attempts)).min(900));
+                p.error = Some(error.clone());
+            }
+        }
+        self.commit(&mut s, next)?;
+        match read_result {
+            Ok(remote) => s.remote = remote,
+            Err(e) => s.remote.error = Some(e),
+        }
+        if let Some(error) = &read_error {
+            s.remote.error = Some(error.clone());
+        }
+        self.emit();
+        if manual && let Some(e) = read_error {
+            return Err(e);
+        }
+        Ok(())
+    }
+    pub async fn run(self: Arc<Self>) {
+        let mut timer = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            tokio::select! { _ = self.cancel.cancelled() => break, _ = timer.tick() => () }
+            let (due, hub_due) = {
+                let s = self.state.lock().await;
+                if s.read_only {
+                    continue;
+                }
+                let now = Utc::now();
+                let interval = chrono::Duration::minutes(i64::from(s.data.config.interval_minutes));
+                let due = s
+                    .data
+                    .config
+                    .sources
+                    .iter()
+                    .filter(|source| {
+                        source.enabled
+                            && !s.collecting.contains(&source.id)
+                            && s.data
+                                .records
+                                .iter()
+                                .find(|r| r.source_id == source.id)
+                                .and_then(|r| r.last_attempt)
+                                .is_none_or(|at| now - at >= interval)
+                    })
+                    .map(|source| source.id.clone())
+                    .collect::<Vec<_>>();
+                let hub_due = s.data.config.hub.enabled
+                    && s.key.is_some()
+                    && !s.hub_busy
+                    && s.last_hub_attempt
+                        .is_none_or(|at| now - at >= chrono::Duration::seconds(60));
+                (due, hub_due)
+            };
+            for source in due {
+                let runtime = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = runtime.refresh(&source).await;
+                });
+            }
+            if hub_due {
+                let runtime = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = runtime.hub_cycle(false).await;
+                });
+            }
+        }
+    }
+}
+pub fn preview_import(text: &str) -> Result<Config> {
+    if text.len() > 128 * 1024 {
+        return Err("Configuration importée trop volumineuse (128 Kio maximum).".into());
+    }
+    let config: Config = serde_json::from_str(text).map_err(|_| {
+        "JSON de configuration invalide, inconnu ou contenant des champs non autorisés.".to_string()
+    })?;
+    config.validate()?;
+    Ok(config)
+}

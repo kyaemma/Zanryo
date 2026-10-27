@@ -1,0 +1,252 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+pub type Result<T> = std::result::Result<T, String>;
+pub fn id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+pub fn valid_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+pub fn valid_label(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 120 && s.trim() == s && !s.chars().any(char::is_control)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub id: String,
+    pub label: String,
+    pub enabled: bool,
+    /// Empty means PATH discovery. A path is an executable, never a shell command.
+    pub binary: String,
+    pub codex_home: Option<String>,
+}
+#[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HubConfig {
+    pub url: String,
+    pub enabled: bool,
+    pub sync_enabled: bool,
+    pub allow_insecure_local: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub version: u32,
+    pub interval_minutes: u32,
+    pub timeout_seconds: u32,
+    pub sources: Vec<Source>,
+    pub hub: HubConfig,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            interval_minutes: 15,
+            timeout_seconds: 20,
+            sources: vec![],
+            hub: HubConfig::default(),
+        }
+    }
+}
+impl Config {
+    pub fn validate(&self) -> Result<()> {
+        if self.version != 1
+            || !(5..=1440).contains(&self.interval_minutes)
+            || !(1..=60).contains(&self.timeout_seconds)
+            || self.sources.len() > 32
+        {
+            return Err("Configuration invalide : version 1, intervalle 5–1440 min, timeout 1–60 s, 32 sources maximum.".into());
+        }
+        let mut ids = HashSet::new();
+        for source in &self.sources {
+            if !valid_id(&source.id)
+                || !ids.insert(&source.id)
+                || !valid_label(&source.label)
+                || source.binary.len() > 2048
+                || source.binary.chars().any(char::is_control)
+                || source.codex_home.as_ref().is_some_and(|v| {
+                    v.is_empty()
+                        || v.len() > 2048
+                        || v.chars().any(char::is_control)
+                        || !std::path::Path::new(v).is_absolute()
+                })
+            {
+                return Err("Source invalide : identifiant unique, libellé 1–120 octets et CODEX_HOME absolu requis.".into());
+            }
+        }
+        if !self.hub.url.is_empty() {
+            crate::hub::base_url(&self.hub)?;
+        } else if self.hub.enabled || self.hub.sync_enabled {
+            return Err("URL du Hub requise.".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QuotaWindow {
+    pub bucket: String,
+    pub window: String,
+    pub kind: String,
+    pub window_minutes: u32,
+    pub used_percent: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<DateTime<Utc>>,
+}
+impl QuotaWindow {
+    pub fn validate(&self, now: DateTime<Utc>) -> bool {
+        valid_id(&self.bucket)
+            && valid_id(&self.window)
+            && self.kind == "subscription"
+            && (1..=5_256_000).contains(&self.window_minutes)
+            && self.used_percent.is_finite()
+            && (0.0..=100.0).contains(&self.used_percent)
+            && self.resets_at.is_none_or(|v| {
+                v >= now - chrono::Duration::days(365) && v <= now + chrono::Duration::days(3650)
+            })
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub id: String,
+    pub source_id: String,
+    pub label: String,
+    pub provider: String,
+    pub observed_at: DateTime<Utc>,
+    pub windows: Vec<QuotaWindow>,
+}
+impl Observation {
+    pub fn validate(&self, now: DateTime<Utc>) -> bool {
+        let mut seen = HashSet::new();
+        valid_id(&self.id)
+            && valid_id(&self.source_id)
+            && valid_label(&self.label)
+            && self.provider == "codex"
+            && self.observed_at <= now + chrono::Duration::minutes(2)
+            && self.observed_at >= now - chrono::Duration::days(365)
+            && !self.windows.is_empty()
+            && self.windows.len() <= 32
+            && self
+                .windows
+                .iter()
+                .all(|w| w.validate(now) && seen.insert((&w.bucket, &w.window)))
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Record {
+    pub source_id: String,
+    pub identity: Option<String>,
+    pub latest: Option<Observation>,
+    pub last_attempt: Option<DateTime<Utc>>,
+    pub error: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pending {
+    pub observation: Observation,
+    pub attempts: u32,
+    pub next_attempt: DateTime<Utc>,
+    pub blocked: bool,
+    pub error: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Data {
+    pub version: u32,
+    pub identity_salt: String,
+    pub credential_ref: Option<String>,
+    pub config: Config,
+    pub records: Vec<Record>,
+    pub history: Vec<Observation>,
+    pub pending: Vec<Pending>,
+}
+impl Default for Data {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            identity_salt: id(),
+            credential_ref: None,
+            config: Config::default(),
+            records: vec![],
+            history: vec![],
+            pending: vec![],
+        }
+    }
+}
+impl Data {
+    pub fn validate(&self) -> Result<()> {
+        self.config.validate()?;
+        if self.version != 1
+            || self.identity_salt.len() != 32
+            || !valid_id(&self.identity_salt)
+            || self
+                .credential_ref
+                .as_ref()
+                .is_some_and(|s| s.len() != 32 || !valid_id(s))
+            || self.history.len() > 1000
+            || self.pending.len() > 100
+            || self.records.len() > 32
+            || !self.history.iter().all(|o| o.validate(o.observed_at))
+            || !self
+                .pending
+                .iter()
+                .all(|p| p.observation.validate(p.observation.observed_at) && p.attempts <= 5)
+            || !self.records.iter().all(|r| {
+                self.config.sources.iter().any(|s| s.id == r.source_id)
+                    && r.identity
+                        .as_ref()
+                        .is_none_or(|s| s.len() == 64 && valid_id(s))
+                    && r.latest.as_ref().is_none_or(|o| {
+                        o.validate(o.observed_at) && r.identity.as_ref() == Some(&o.source_id)
+                    })
+            })
+        {
+            return Err(
+                "Fichier de données invalide ou version inconnue ; original conservé.".into(),
+            );
+        }
+        let mut ids = HashSet::new();
+        if !self.records.iter().all(|r| ids.insert(&r.source_id)) {
+            return Err("Enregistrements dupliqués ; original conservé.".into());
+        }
+        Ok(())
+    }
+    pub fn prune(&mut self) {
+        let cutoff = Utc::now() - chrono::Duration::days(30);
+        self.history.retain(|o| o.observed_at > cutoff);
+        let excess = self.history.len().saturating_sub(1000);
+        self.history.drain(..excess);
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Freshness {
+    Missing,
+    Fresh,
+    Stale,
+}
+pub fn freshness(source: &Source, record: &Record, interval: u32, now: DateTime<Utc>) -> Freshness {
+    match &record.latest {
+        None => Freshness::Missing,
+        Some(o)
+            if source.enabled
+                && record.error.is_none()
+                && o.observed_at <= now + chrono::Duration::minutes(2)
+                && now - o.observed_at <= chrono::Duration::minutes(i64::from(interval) * 2) =>
+        {
+            Freshness::Fresh
+        }
+        Some(_) => Freshness::Stale,
+    }
+}

@@ -1,0 +1,863 @@
+// Exercise the native backend without starting a GUI or accessing the OS credential store.
+#[path = "../src/codex.rs"]
+mod codex;
+#[path = "../src/hub.rs"]
+mod hub;
+#[path = "../src/model.rs"]
+mod model;
+#[path = "../src/runtime.rs"]
+#[allow(dead_code)]
+mod runtime;
+#[path = "../src/storage.rs"]
+mod storage;
+
+use crate::{
+    hub::{Hub, Remote},
+    model::*,
+    runtime::{Runtime, preview_import},
+    storage::Storage,
+};
+use chrono::Utc;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::Mutex,
+};
+use tokio_util::sync::CancellationToken;
+
+fn source(binary: String, home: Option<String>) -> Source {
+    Source {
+        id: id(),
+        label: "Codex fixture".into(),
+        enabled: true,
+        binary,
+        codex_home: home,
+    }
+}
+fn observation() -> Observation {
+    Observation {
+        id: id(),
+        source_id: "fixture-account".into(),
+        label: "Synthetic".into(),
+        provider: "codex".into(),
+        observed_at: Utc::now(),
+        windows: vec![QuotaWindow {
+            bucket: "codex".into(),
+            window: "primary".into(),
+            kind: "subscription".into(),
+            window_minutes: 300,
+            used_percent: 25.0,
+            resets_at: None,
+        }],
+    }
+}
+fn fixture_binary() -> String {
+    static BINARY: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
+    BINARY
+        .get_or_init(|| {
+            let dir = tempfile::Builder::new()
+                .prefix("zanryo fixture with spaces ")
+                .tempdir()
+                .unwrap();
+            let path = dir.path().join(if cfg!(windows) {
+                "codex-stub.exe"
+            } else {
+                "codex-stub"
+            });
+            let status = std::process::Command::new("rustc")
+                .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex_stub.rs"))
+                .args(["--edition", "2024", "-o"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            (dir, path)
+        })
+        .1
+        .to_string_lossy()
+        .into_owned()
+}
+fn profile(mode: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("mode"), mode).unwrap();
+    dir
+}
+fn runtime(dir: &tempfile::TempDir) -> Runtime {
+    Runtime::test(Storage {
+        path: dir.path().join("zanryo-v1.json"),
+    })
+}
+
+#[test]
+fn json_atomic_roundtrip_and_corruption_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Storage {
+        path: dir.path().join("state.json"),
+    };
+    let mut data = store.load().unwrap();
+    data.config.sources.push(source(String::new(), None));
+    store.save(&data).unwrap();
+    assert_eq!(store.load().unwrap().config, data.config);
+    data.config.sources[0].label = "Renamed".into();
+    store.save(&data).unwrap();
+    assert_eq!(store.load().unwrap().config, data.config);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    std::fs::write(&store.path, b"{invalid").unwrap();
+    assert!(store.load().is_err());
+    assert_eq!(std::fs::read(&store.path).unwrap(), b"{invalid");
+    std::fs::write(
+        &store.path,
+        serde_json::to_vec(&json!({"version":999})).unwrap(),
+    )
+    .unwrap();
+    assert!(store.load().is_err());
+}
+#[test]
+fn freshness_and_retention_are_honest() {
+    let mut source = source(String::new(), None);
+    let mut record = Record::default();
+    assert!(matches!(
+        freshness(&source, &record, 15, Utc::now()),
+        Freshness::Missing
+    ));
+    record.latest = Some(observation());
+    assert!(matches!(
+        freshness(&source, &record, 15, Utc::now()),
+        Freshness::Fresh
+    ));
+    record.error = Some("offline".into());
+    assert!(matches!(
+        freshness(&source, &record, 15, Utc::now()),
+        Freshness::Stale
+    ));
+    record.error = None;
+    source.enabled = false;
+    assert!(matches!(
+        freshness(&source, &record, 15, Utc::now()),
+        Freshness::Stale
+    ));
+    source.enabled = true;
+    record.latest.as_mut().unwrap().observed_at -= chrono::Duration::minutes(31);
+    assert!(matches!(
+        freshness(&source, &record, 15, Utc::now()),
+        Freshness::Stale
+    ));
+    let mut data = Data {
+        history: vec![observation(); 1100],
+        ..Default::default()
+    };
+    data.prune();
+    assert_eq!(data.history.len(), 1000);
+    data.history[0].observed_at -= chrono::Duration::days(31);
+    data.prune();
+    assert_eq!(data.history.len(), 999);
+}
+#[test]
+fn import_validation_excludes_secrets_and_versions() {
+    let config = Config::default();
+    let value = serde_json::to_string(&config).unwrap();
+    assert_eq!(preview_import(&value).unwrap(), config);
+    let mut secret = json!(config);
+    secret["key"] = json!("forbidden");
+    assert!(preview_import(&secret.to_string()).is_err());
+    secret.as_object_mut().unwrap().remove("key");
+    secret["version"] = json!(2);
+    assert!(preview_import(&secret.to_string()).is_err());
+    assert!(preview_import(&" ".repeat(128 * 1024 + 1)).is_err());
+}
+#[tokio::test]
+async fn corrupt_storage_is_read_only_and_import_requires_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zanryo-v1.json");
+    std::fs::write(&path, b"broken").unwrap();
+    let r = runtime(&dir);
+    assert!(r.snapshot().await.read_only);
+    assert!(r.save_config(Config::default()).await.is_err());
+    assert!(
+        r.import(&serde_json::to_string(&Config::default()).unwrap(), true)
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"broken");
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    assert!(
+        r.import(&serde_json::to_string(&Config::default()).unwrap(), false)
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn codex_protocol_identity_duplicates_and_persistence() {
+    let profile = profile("");
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let mut config = Config::default();
+    let source = source(
+        fixture_binary(),
+        Some(profile.path().to_string_lossy().into_owned()),
+    );
+    config.sources.push(source.clone());
+    r.save_config(config.clone()).await.unwrap();
+    r.refresh(&source.id).await.unwrap();
+    let snap = r.snapshot().await;
+    assert!(matches!(snap.sources[0].freshness, Freshness::Fresh));
+    assert_eq!(snap.history_count, 1);
+    let identity = snap.sources[0].identity.clone();
+    let data = std::fs::read_to_string(&r.storage.path).unwrap();
+    assert!(!data.contains("synthetic@example.invalid"));
+    assert!(!data.contains("fixture-workspace-one"));
+    let restored = runtime(&dir);
+    assert_eq!(restored.snapshot().await.sources[0].identity, identity);
+    let mut duplicate = source.clone();
+    duplicate.id = id();
+    config.sources.push(duplicate.clone());
+    r.save_config(config.clone()).await.unwrap();
+    r.refresh(&duplicate.id).await.unwrap();
+    assert!(
+        r.snapshot().await.sources[1]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("déjà suivie")
+    );
+    std::fs::write(profile.path().join("mode"), "other").unwrap();
+    r.refresh(&source.id).await.unwrap();
+    let snap = r.snapshot().await;
+    assert!(matches!(snap.sources[0].freshness, Freshness::Stale));
+    assert_eq!(snap.sources[0].identity, identity);
+    assert!(snap.sources[0].error.as_ref().unwrap().contains("changé"));
+    assert_eq!(snap.history_count, 1);
+    let calls = std::fs::read_to_string(profile.path().join("calls")).unwrap();
+    for line in calls.lines() {
+        let v: Value = serde_json::from_str(line).unwrap();
+        assert!(matches!(
+            v["method"].as_str().unwrap(),
+            "initialize" | "initialized" | "account/read" | "account/rateLimits/read"
+        ));
+    }
+}
+#[tokio::test]
+async fn codex_switch_timeout_cancel_and_sanitized_error() {
+    let binary = fixture_binary();
+    let cancel = CancellationToken::new();
+    let profile = profile("switch");
+    let s = source(
+        binary.clone(),
+        Some(profile.path().to_string_lossy().into_owned()),
+    );
+    assert!(
+        codex::collect(&s, "salt", 3, &cancel)
+            .await
+            .unwrap_err()
+            .contains("modifiée")
+    );
+    std::fs::write(profile.path().join("mode"), "error").unwrap();
+    let error = codex::collect(&s, "salt", 3, &cancel).await.unwrap_err();
+    assert!(!error.contains("SENSITIVE"));
+    std::fs::write(profile.path().join("mode"), "hang").unwrap();
+    assert!(
+        codex::collect(&s, "salt", 1, &cancel)
+            .await
+            .unwrap_err()
+            .contains("dépassé")
+    );
+    let started = std::time::Instant::now();
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        c.cancel();
+    });
+    assert!(
+        codex::collect(&s, "salt", 10, &cancel)
+            .await
+            .unwrap_err()
+            .contains("annulée")
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+const KEY_A: &str = "zry_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const KEY_B: &str = "zry_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+#[derive(Default)]
+struct MockState {
+    requests: Vec<(String, String, Vec<u8>)>,
+    events: HashMap<(String, String), Value>,
+}
+struct Mock {
+    config: HubConfig,
+    state: Arc<Mutex<MockState>>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for Mock {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+async fn mock(mode: &str) -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let config = HubConfig {
+        url: format!("http://{address}"),
+        enabled: true,
+        sync_enabled: true,
+        allow_insecure_local: true,
+    };
+    let state = Arc::new(Mutex::new(MockState::default()));
+    let shared = state.clone();
+    let mode = mode.to_string();
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let shared = shared.clone();
+            let mode = mode.clone();
+            tokio::spawn(async move {
+                let mut bytes = vec![];
+                let mut buf = [0; 4096];
+                let (header_end, len) = loop {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                    if let Some(end) = bytes.windows(4).position(|s| s == b"\r\n\r\n") {
+                        let header = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
+                        let len = header
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length: ")
+                                    .and_then(|s| s.parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        break (end + 4, len);
+                    }
+                };
+                while bytes.len() < header_end + len {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        return;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                let header = String::from_utf8_lossy(&bytes[..header_end]);
+                let route = header.lines().next().unwrap().to_string();
+                let key = header
+                    .lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .starts_with("authorization: bearer ")
+                            .then(|| line[22..].trim().to_string())
+                    })
+                    .unwrap_or_default();
+                let body = bytes[header_end..].to_vec();
+                let mut state = shared.lock().await;
+                state
+                    .requests
+                    .push((route.clone(), key.clone(), body.clone()));
+                let (status, body, extra) = if mode == "401" || (key != KEY_A && key != KEY_B) {
+                    (401, "{}".to_string(), "")
+                } else if mode == "redirect" {
+                    (
+                        302,
+                        "{}".to_string(),
+                        "Location: http://127.0.0.1:1/steal\r\n",
+                    )
+                } else if mode == "409" && route.starts_with("POST") {
+                    (409, "{}".to_string(), "")
+                } else if mode == "500" {
+                    (503, "{}".to_string(), "")
+                } else if route.starts_with("GET /v1/sources ") {
+                    (
+                        200,
+                        format!(
+                            r#"[{{"id":"source","label":"{}","provider":"codex","origin":"client"}}]"#,
+                            if key == KEY_A { "Space A" } else { "Space B" }
+                        ),
+                        "",
+                    )
+                } else if route.starts_with("GET /v1/latest ") {
+                    (200, "[]".to_string(), "")
+                } else if route.starts_with("POST /v1/observations ") {
+                    let value: Value = serde_json::from_slice(&body).unwrap();
+                    let event = (key, value["id"].as_str().unwrap().to_string());
+                    match state.events.get(&event) {
+                        Some(old) if old != &value => (409, "{}".to_string(), ""),
+                        Some(_) => (200, r#"{"accepted":true,"duplicate":true}"#.to_string(), ""),
+                        None => {
+                            state.events.insert(event, value);
+                            if mode == "uncertain" {
+                                (503, "{}".to_string(), "")
+                            } else {
+                                (
+                                    200,
+                                    r#"{"accepted":true,"duplicate":false}"#.to_string(),
+                                    "",
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    (404, "{}".to_string(), "")
+                };
+                drop(state);
+                if mode == "timeout" {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                let response = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    Mock {
+        config,
+        state,
+        task,
+    }
+}
+#[tokio::test]
+async fn hub_authenticated_isolated_exact_payload_and_idempotent() {
+    let mock = mock("").await;
+    let client = Hub::new(&mock.config, 2).unwrap();
+    let cancel = CancellationToken::new();
+    assert_eq!(
+        client.read(KEY_A, &cancel).await.unwrap().sources[0].label,
+        "Space A"
+    );
+    assert_eq!(
+        client.read(KEY_B, &cancel).await.unwrap().sources[0].label,
+        "Space B"
+    );
+    let observation = observation();
+    assert!(!client.post(KEY_A, &observation, &cancel).await.unwrap());
+    assert!(client.post(KEY_A, &observation, &cancel).await.unwrap());
+    let mut changed = observation.clone();
+    changed.windows[0].used_percent = 26.0;
+    assert!(
+        client
+            .post(KEY_A, &changed, &cancel)
+            .await
+            .unwrap_err()
+            .contains("409")
+    );
+    let state = mock.state.lock().await;
+    let posts = state
+        .requests
+        .iter()
+        .filter(|r| r.0.starts_with("POST"))
+        .collect::<Vec<_>>();
+    assert_eq!(posts[0].2, posts[1].2);
+    assert_eq!(
+        serde_json::from_slice::<Observation>(&posts[0].2).unwrap(),
+        observation
+    );
+    let value: Value = serde_json::from_slice(&posts[0].2).unwrap();
+    assert_eq!(value.as_object().unwrap().len(), 6);
+    assert!(value.get("account").is_none());
+    assert!(!state.requests.iter().any(|r| r.0.contains("/health")));
+}
+#[tokio::test]
+async fn hub_401_409_redirect_timeout_and_unavailable() {
+    for (mode, expected) in [
+        ("401", "401"),
+        ("redirect", "redirection"),
+        ("timeout", "délai"),
+    ] {
+        let mock = mock(mode).await;
+        let client = Hub::new(&mock.config, 1).unwrap();
+        let error = client
+            .read(KEY_A, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains(KEY_A));
+        assert_eq!(mock.state.lock().await.requests.len(), 1);
+    }
+    let mock = mock("409").await;
+    assert!(
+        Hub::new(&mock.config, 1)
+            .unwrap()
+            .post(KEY_A, &observation(), &CancellationToken::new())
+            .await
+            .unwrap_err()
+            .contains("409")
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let config = HubConfig {
+        url: format!("http://{address}"),
+        allow_insecure_local: true,
+        ..Default::default()
+    };
+    assert!(
+        Hub::new(&config, 1)
+            .unwrap()
+            .read(KEY_A, &CancellationToken::new())
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn runtime_conflict_blocks_and_key_switch_clears_destination() {
+    let mock = mock("409").await;
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let config = Config {
+        hub: mock.config.clone(),
+        ..Default::default()
+    };
+    r.save_config(config).await.unwrap();
+    r.set_key(KEY_A.into(), false).await.unwrap();
+    {
+        let mut s = r.state.lock().await;
+        s.data.pending.push(Pending {
+            observation: observation(),
+            attempts: 0,
+            next_attempt: Utc::now(),
+            blocked: false,
+            error: None,
+        });
+    }
+    assert!(r.hub_cycle(true).await.is_err());
+    let snapshot = r.snapshot().await;
+    assert_eq!(snapshot.blocked_count, 1);
+    r.hub_cycle(true).await.unwrap();
+    assert_eq!(
+        mock.state
+            .lock()
+            .await
+            .requests
+            .iter()
+            .filter(|r| r.0.starts_with("POST"))
+            .count(),
+        1
+    );
+    assert_eq!(r.snapshot().await.pending_count, 1);
+    r.set_key(KEY_B.into(), false).await.unwrap();
+    assert_eq!(r.snapshot().await.pending_count, 0);
+    assert!(r.snapshot().await.remote.sources.is_empty());
+    let persisted = std::fs::read_to_string(&r.storage.path).unwrap();
+    assert!(!persisted.contains(KEY_A));
+    assert!(!persisted.contains(KEY_B));
+}
+#[tokio::test]
+async fn uncertain_delivery_retries_identical_body_after_restart() {
+    let mock = mock("uncertain").await;
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    r.save_config(Config {
+        hub: mock.config.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    r.set_key(KEY_A.into(), false).await.unwrap();
+    let observation = observation();
+    {
+        let mut state = r.state.lock().await;
+        state.data.pending.push(Pending {
+            observation: observation.clone(),
+            attempts: 0,
+            next_attempt: Utc::now(),
+            blocked: false,
+            error: None,
+        });
+    }
+    assert!(r.hub_cycle(true).await.is_err());
+    {
+        let state = r.state.lock().await;
+        assert_eq!(state.data.pending[0].attempts, 1);
+        assert!(state.data.pending[0].next_attempt > Utc::now());
+    }
+    let restored = runtime(&dir);
+    {
+        let mut state = restored.state.lock().await;
+        state.key = Some(zeroize::Zeroizing::new(KEY_A.into()));
+        state.data.pending[0].next_attempt = Utc::now();
+    }
+    restored.hub_cycle(true).await.unwrap();
+    assert_eq!(restored.snapshot().await.pending_count, 0);
+    let state = mock.state.lock().await;
+    let posts = state
+        .requests
+        .iter()
+        .filter(|r| r.0.starts_with("POST"))
+        .collect::<Vec<_>>();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[0].2, posts[1].2);
+    assert_eq!(state.events.len(), 1);
+}
+#[tokio::test]
+async fn retries_are_bounded_and_disabled_sync_does_not_consume_them() {
+    let mock = mock("500").await;
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    r.save_config(Config {
+        hub: mock.config.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    r.set_key(KEY_A.into(), false).await.unwrap();
+    {
+        let mut state = r.state.lock().await;
+        state.data.pending.push(Pending {
+            observation: observation(),
+            attempts: 0,
+            next_attempt: Utc::now(),
+            blocked: false,
+            error: None,
+        });
+        state.data.config.hub.sync_enabled = false;
+    }
+    assert!(r.hub_cycle(true).await.is_err());
+    assert_eq!(r.state.lock().await.data.pending[0].attempts, 0);
+    r.state.lock().await.data.config.hub.sync_enabled = true;
+    for expected in 1..=5 {
+        r.state.lock().await.data.pending[0].next_attempt = Utc::now();
+        assert!(r.hub_cycle(true).await.is_err());
+        assert_eq!(r.state.lock().await.data.pending[0].attempts, expected);
+    }
+    assert_eq!(r.snapshot().await.blocked_count, 1);
+    let id = r.state.lock().await.data.pending[0].observation.id.clone();
+    assert!(r.hub_cycle(true).await.is_err());
+    let state = r.state.lock().await;
+    assert_eq!(state.data.pending[0].attempts, 5);
+    assert_eq!(state.data.pending[0].observation.id, id);
+}
+#[tokio::test]
+async fn native_scheduler_and_local_collection_survive_hub_failure() {
+    let mock = mock("401").await;
+    let profile = profile("");
+    let dir = tempfile::tempdir().unwrap();
+    let r = Arc::new(runtime(&dir));
+    let s = source(
+        fixture_binary(),
+        Some(profile.path().to_string_lossy().into_owned()),
+    );
+    let config = Config {
+        sources: vec![s],
+        hub: mock.config.clone(),
+        ..Default::default()
+    };
+    r.save_config(config).await.unwrap();
+    r.set_key(KEY_A.into(), false).await.unwrap();
+    let task = tokio::spawn(r.clone().run());
+    for _ in 0..100 {
+        if r.snapshot().await.history_count == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(r.snapshot().await.history_count, 1);
+    assert!(matches!(
+        r.snapshot().await.sources[0].freshness,
+        Freshness::Fresh
+    ));
+    r.cancel.cancel();
+    task.await.unwrap();
+}
+#[tokio::test]
+async fn remote_cache_becomes_stale_on_failed_fetch_or_disable() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let w = crate::hub::RemoteWindow {
+        source: "remote".into(),
+        provider: "codex".into(),
+        origin: "client".into(),
+        kind: "subscription".into(),
+        bucket: "codex".into(),
+        window: "primary".into(),
+        window_minutes: 300,
+        used: 12.0,
+        remaining: 88.0,
+        resets_at: None,
+        collected_at: Utc::now(),
+        status: "ok".into(),
+        provenance: "client-reported".into(),
+        error: None,
+    };
+    {
+        let mut s = r.state.lock().await;
+        s.data.config.hub.enabled = true;
+        s.remote = Remote {
+            latest: vec![w],
+            checked_at: Some(Utc::now()),
+            ..Default::default()
+        };
+    }
+    assert_eq!(r.snapshot().await.remote.latest[0].status, "ok");
+    r.state.lock().await.remote.error = Some("offline".into());
+    assert_eq!(r.snapshot().await.remote.latest[0].status, "stale");
+    {
+        let mut s = r.state.lock().await;
+        s.remote.error = None;
+        s.data.config.hub.enabled = false;
+    }
+    assert_eq!(r.snapshot().await.remote.latest[0].status, "stale");
+}
+
+#[test]
+fn old_measurements_are_stale_data_not_corrupt_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Storage {
+        path: dir.path().join("state.json"),
+    };
+    let source = source(String::new(), None);
+    let mut observation = observation();
+    observation.source_id = "a".repeat(64);
+    observation.observed_at -= chrono::Duration::days(400);
+    let record = Record {
+        source_id: source.id.clone(),
+        identity: Some(observation.source_id.clone()),
+        latest: Some(observation),
+        ..Default::default()
+    };
+    let data = Data {
+        config: Config {
+            sources: vec![source.clone()],
+            ..Default::default()
+        },
+        records: vec![record],
+        ..Default::default()
+    };
+    store.save(&data).unwrap();
+    let restored = store.load().unwrap();
+    assert!(matches!(
+        freshness(&source, &restored.records[0], 15, Utc::now()),
+        Freshness::Stale
+    ));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Explicit opt-in Windows credential vault smoke; synthetic key and random slot only"]
+async fn windows_credential_vault_roundtrip() {
+    struct Cleanup(String);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = hub::store_key(&self.0, None);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    r.save_config(Config {
+        hub: HubConfig {
+            url: "https://zanryo-vault-smoke.invalid".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    r.set_key(KEY_A.into(), true).await.unwrap();
+    let slot = r.state.lock().await.data.credential_ref.clone().unwrap();
+    let _cleanup = Cleanup(slot.clone());
+    assert!(r.snapshot().await.key_persisted);
+    let restored = Runtime::open(
+        Storage {
+            path: r.storage.path.clone(),
+        },
+        None,
+    );
+    assert!(restored.snapshot().await.has_hub_key);
+    assert!(
+        restored
+            .state
+            .lock()
+            .await
+            .key
+            .as_deref()
+            .is_some_and(|key| key.as_str() == KEY_A)
+    );
+    assert!(
+        !std::fs::read_to_string(&r.storage.path)
+            .unwrap()
+            .contains(KEY_A)
+    );
+    restored.set_key(String::new(), false).await.unwrap();
+    assert!(hub::saved_key(&slot).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn concurrent_source_refresh_is_rejected_and_late_edits_are_respected() {
+    let profile = profile("hang");
+    let dir = tempfile::tempdir().unwrap();
+    let r = Arc::new(runtime(&dir));
+    let source = source(
+        fixture_binary(),
+        Some(profile.path().to_string_lossy().into_owned()),
+    );
+    let mut config = Config {
+        sources: vec![source.clone()],
+        timeout_seconds: 1,
+        ..Default::default()
+    };
+    r.save_config(config.clone()).await.unwrap();
+    let worker = r.clone();
+    let source_id = source.id.clone();
+    let task = tokio::spawn(async move { worker.refresh(&source_id).await });
+    for _ in 0..100 {
+        if !r.state.lock().await.collecting.is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        r.refresh(&source.id)
+            .await
+            .unwrap_err()
+            .contains("déjà en cours")
+    );
+    config.sources[0].enabled = false;
+    r.save_config(config).await.unwrap();
+    task.await.unwrap().unwrap();
+    let snapshot = r.snapshot().await;
+    assert!(!snapshot.sources[0].collecting);
+    assert!(snapshot.sources[0].latest.is_none());
+    assert_eq!(snapshot.history_count, 0);
+}
+
+#[tokio::test]
+async fn confirmed_import_replaces_settings_and_requires_hub_reactivation() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    {
+        let mut state = r.state.lock().await;
+        state.data.history.push(observation());
+        state.key = Some(zeroize::Zeroizing::new(KEY_A.into()));
+    }
+    let config = Config {
+        sources: vec![source(String::new(), None)],
+        hub: HubConfig {
+            url: "https://fixture-hub.invalid".into(),
+            enabled: true,
+            sync_enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    r.import(&serde_json::to_string(&config).unwrap(), true)
+        .await
+        .unwrap();
+    let snapshot = r.snapshot().await;
+    assert_eq!(snapshot.config.sources, config.sources);
+    assert_eq!(snapshot.history_count, 0);
+    assert!(!snapshot.has_hub_key);
+    assert!(!snapshot.config.hub.enabled);
+    assert!(!snapshot.config.hub.sync_enabled);
+    assert!(snapshot.sources[0].latest.is_none());
+    assert_eq!(snapshot.config.hub.url, config.hub.url);
+}

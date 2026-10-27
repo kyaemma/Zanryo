@@ -15,6 +15,7 @@ import (
 
 // Measurement is an observed subscription window, never an inferred API budget.
 type Measurement struct {
+	Account       string     `json:"account,omitempty"`
 	Instance      string     `json:"instance"`
 	Provider      string     `json:"provider"`
 	Source        string     `json:"source"`
@@ -91,20 +92,43 @@ func parseLimits(data []byte, now time.Time) ([]Measurement, error) {
 	return out, nil
 }
 
-// CollectCodex uses only documented RPCs. Its stderr and server errors are deliberately discarded.
-func CollectCodex(ctx context.Context, binary string) ([]Measurement, error) {
+// Observation carries sensitive identity only in memory; it is never serialized.
+type Observation struct {
+	Measurements []Measurement
+	identity     string
+}
+
+func accountIdentity(data []byte) (string, error) {
+	var v struct {
+		Account *struct {
+			Type  string  `json:"type"`
+			Email *string `json:"email"`
+		} `json:"account"`
+		Routing *struct {
+			ID string `json:"chatgptAccountId"`
+		} `json:"workspaceRouting"`
+	}
+	if json.Unmarshal(data, &v) != nil || v.Account == nil || v.Account.Type != "chatgpt" || v.Account.Email == nil || strings.TrimSpace(*v.Account.Email) == "" || v.Routing == nil || strings.TrimSpace(v.Routing.ID) == "" {
+		return "", errors.New("identity unverified: ChatGPT account and workspace required")
+	}
+	b, _ := json.Marshal([]string{*v.Account.Email, v.Routing.ID})
+	return string(b), nil
+}
+
+// CollectCodex never logs RPC responses or persists raw account identifiers.
+func CollectCodex(ctx context.Context, binary string) (Observation, error) {
 	cmd := exec.CommandContext(ctx, binary, "app-server", "--listen", "stdio://")
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, errors.New("cannot open codex stdin")
+		return Observation{}, errors.New("cannot open codex stdin")
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, errors.New("cannot open codex stdout")
+		return Observation{}, errors.New("cannot open codex stdout")
 	}
 	cmd.Stderr = io.Discard
 	if err = cmd.Start(); err != nil {
-		return nil, errors.New("cannot start codex app-server")
+		return Observation{}, errors.New("cannot start codex app-server")
 	}
 	defer func() {
 		in.Close()
@@ -139,27 +163,53 @@ func CollectCodex(ctx context.Context, binary string) ([]Measurement, error) {
 		}
 		return nil, errors.New("codex process ended or timed out")
 	}
-	if err = request(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"zanryo_hub","title":"Zanryo Hub","version":"1.0"}}}`); err != nil {
-		return nil, errors.New("codex write failed")
+	if err = request(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"zanryo_hub","title":"Zanryo Hub","version":"1.0"},"capabilities":{"experimentalApi":true}}}`); err != nil {
+		return Observation{}, errors.New("codex write failed")
 	}
 	if _, err = read(1); err != nil {
-		return nil, err
+		return Observation{}, err
 	}
 	if err = request(`{"method":"initialized"}`); err != nil {
-		return nil, errors.New("codex write failed")
+		return Observation{}, errors.New("codex write failed")
 	}
-	if err = request(`{"id":2,"method":"account/rateLimits/read"}`); err != nil {
-		return nil, errors.New("codex write failed")
+	if err = request(`{"id":2,"method":"account/read","params":{"refreshToken":false}}`); err != nil {
+		return Observation{}, errors.New("codex write failed")
 	}
-	result, err := read(2)
+	before, err := read(2)
 	if err != nil {
-		return nil, err
+		return Observation{}, err
 	}
-	return parseLimits(result, time.Now())
+	identity, err := accountIdentity(before)
+	if err != nil {
+		return Observation{}, err
+	}
+	if err = request(`{"id":3,"method":"account/rateLimits/read"}`); err != nil {
+		return Observation{}, errors.New("codex write failed")
+	}
+	result, err := read(3)
+	if err != nil {
+		return Observation{}, err
+	}
+	ms, err := parseLimits(result, time.Now())
+	if err != nil {
+		return Observation{}, err
+	}
+	if err = request(`{"id":4,"method":"account/read","params":{"refreshToken":false}}`); err != nil {
+		return Observation{}, errors.New("codex write failed")
+	}
+	after, err := read(4)
+	if err != nil {
+		return Observation{}, err
+	}
+	identityAfter, err := accountIdentity(after)
+	if err != nil || identityAfter != identity {
+		return Observation{}, errors.New("identity unverified: account or workspace changed")
+	}
+	return Observation{Measurements: ms, identity: identity}, nil
 }
 
 func key(m Measurement) string {
-	b, _ := json.Marshal([]string{m.Instance, m.Provider, m.Source, m.Bucket, m.Window})
+	b, _ := json.Marshal([]string{m.Account, m.Instance, m.Provider, m.Source, m.Bucket, m.Window})
 	return string(b)
 }
 func safeName(s string) bool { return s != "" && !strings.ContainsAny(s, "\r\n") }

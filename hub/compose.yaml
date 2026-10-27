@@ -2,7 +2,7 @@ services:
   hub:
     build: .
     environment:
-      HUB_LISTEN: 0.0.0.0:8080
+      HUB_LISTEN: 0.0.0.0:${HUB_CONTAINER_PORT:-8080}
       HUB_TOKEN: ${HUB_TOKEN:?Set HUB_TOKEN to a random value of at least 24 characters}
       HUB_CODEX_ENABLED: ${HUB_CODEX_ENABLED:-false}
       HUB_INSTANCE: ${HUB_INSTANCE:-default}
@@ -15,7 +15,7 @@ services:
       HUB_TELEGRAM_TOKEN: ${HUB_TELEGRAM_TOKEN:-}
       HUB_TELEGRAM_CHAT: ${HUB_TELEGRAM_CHAT:-}
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${HUB_HOST_PORT:-8080}:${HUB_CONTAINER_PORT:-8080}"
     volumes:
       - hub-data:/data
     restart: unless-stopped

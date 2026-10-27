@@ -1,0 +1,16 @@
+# Optional, isolated Codex installation and separate writable session directory.
+services:
+  hub:
+    environment:
+      HUB_CODEX_ENABLED: "true"
+      HUB_CODEX_BINARY: /opt/codex
+      CODEX_HOME: /codex
+      HOME: /tmp
+    volumes:
+      - type: bind
+        source: ${HUB_CODEX_BINARY_PATH:?Set an absolute path to a trusted static Linux Codex executable}
+        target: /opt/codex
+        read_only: true
+      - type: bind
+        source: ${HUB_CODEX_SESSION_DIR:?Set an absolute path to a dedicated Codex session directory}
+        target: /codex

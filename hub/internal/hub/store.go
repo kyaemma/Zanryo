@@ -1,7 +1,11 @@
 package hub
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +32,7 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if version > 1 {
+	if version > 2 {
 		db.Close()
 		return nil, errors.New("database schema newer than this hub")
 	}
@@ -37,6 +41,30 @@ func OpenStore(path string) (*Store, error) {
 		if err != nil {
 			db.Close()
 			return nil, err
+		}
+	}
+	if version < 2 {
+		tx, e := db.Begin()
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		_, e = tx.Exec(`CREATE TABLE hub_meta (name TEXT PRIMARY KEY, value BLOB NOT NULL); CREATE TABLE identities (digest BLOB PRIMARY KEY, alias TEXT UNIQUE NOT NULL); CREATE TABLE notification_cooldowns (destination TEXT PRIMARY KEY, until_at TEXT NOT NULL); ALTER TABLE alerts ADD COLUMN cycle TEXT NOT NULL DEFAULT ''; ALTER TABLE alerts ADD COLUMN pending_until TEXT NOT NULL DEFAULT ''; ALTER TABLE alerts ADD COLUMN event TEXT NOT NULL DEFAULT ''; ALTER TABLE alerts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=2;`)
+		if e == nil {
+			secret := make([]byte, 32)
+			_, e = rand.Read(secret)
+			if e == nil {
+				_, e = tx.Exec("INSERT INTO hub_meta(name,value) VALUES('identity_key',?)", secret)
+			}
+		}
+		if e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
 		}
 	}
 	return &Store{db}, nil
@@ -93,7 +121,7 @@ func (s *Store) Latest(stale time.Duration) ([]Status, error) {
 			return nil, err
 		}
 		status := "ok"
-		if problem != "" || time.Since(m.CollectedAt) > stale || (at != "" && at != stamp(m.CollectedAt)) {
+		if m.Account == "" || problem != "" || time.Since(m.CollectedAt) > stale || (at != "" && at != stamp(m.CollectedAt)) {
 			status = "stale"
 		}
 		result = append(result, Status{m, status, problem, at})
@@ -124,16 +152,66 @@ func (s *Store) History(limit int, before int64) ([]json.RawMessage, error) {
 	}
 	return out, rows.Err()
 }
-func (s *Store) AlertState(k, d string) (bool, error) {
-	var high int
-	err := s.db.QueryRow("SELECT high FROM alerts WHERE key=? AND destination=?", k, d).Scan(&high)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+
+// IdentityAlias binds a pseudonymous digest to a random public alias. The raw identity never reaches SQLite.
+func (s *Store) IdentityAlias(identity string) (string, error) {
+	var secret []byte
+	if err := s.db.QueryRow("SELECT value FROM hub_meta WHERE name='identity_key'").Scan(&secret); err != nil {
+		return "", err
 	}
-	return high != 0, err
+	h := hmac.New(sha256.New, secret)
+	h.Write([]byte(identity))
+	digest := h.Sum(nil)
+	var alias string
+	err := s.db.QueryRow("SELECT alias FROM identities WHERE digest=?", digest).Scan(&alias)
+	if err == nil {
+		return alias, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	raw := make([]byte, 16)
+	if _, err = rand.Read(raw); err != nil {
+		return "", err
+	}
+	alias = hex.EncodeToString(raw)
+	_, err = s.db.Exec("INSERT INTO identities(digest,alias) VALUES(?,?)", digest, alias)
+	return alias, err
 }
-func (s *Store) SetAlert(k, d string, high bool) error {
-	_, err := s.db.Exec("INSERT INTO alerts(key,destination,high) VALUES(?,?,?) ON CONFLICT(key,destination) DO UPDATE SET high=excluded.high", k, d, high)
+
+type alertState struct {
+	High                       bool
+	Cycle, PendingUntil, Event string
+	Attempts                   int
+}
+
+func (s *Store) AlertState(k, d string) (alertState, error) {
+	var a alertState
+	var high int
+	err := s.db.QueryRow("SELECT high,cycle,pending_until,event,attempts FROM alerts WHERE key=? AND destination=?", k, d).Scan(&high, &a.Cycle, &a.PendingUntil, &a.Event, &a.Attempts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, nil
+	}
+	a.High = high != 0
+	return a, err
+}
+func (s *Store) SetAlert(k, d string, a alertState) error {
+	_, err := s.db.Exec(`INSERT INTO alerts(key,destination,high,cycle,pending_until,event,attempts) VALUES(?,?,?,?,?,?,?) ON CONFLICT(key,destination) DO UPDATE SET high=excluded.high,cycle=excluded.cycle,pending_until=excluded.pending_until,event=excluded.event,attempts=excluded.attempts`, k, d, a.High, a.Cycle, a.PendingUntil, a.Event, a.Attempts)
+	return err
+}
+func (s *Store) Cooldown(destination string) (time.Time, error) {
+	var value string
+	err := s.db.QueryRow("SELECT until_at FROM notification_cooldowns WHERE destination=?", destination).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, value)
+}
+func (s *Store) SetCooldown(destination string, until time.Time) error {
+	_, err := s.db.Exec("INSERT INTO notification_cooldowns(destination,until_at) VALUES(?,?) ON CONFLICT(destination) DO UPDATE SET until_at=excluded.until_at", destination, stamp(until))
 	return err
 }
 func (s *Store) Diagnostic() (map[string]string, error) {

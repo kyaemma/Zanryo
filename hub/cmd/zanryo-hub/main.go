@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,7 +16,20 @@ import (
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
 		c := http.Client{Timeout: 3 * time.Second}
-		r, e := c.Get("http://127.0.0.1:8080/health")
+		listen := os.Getenv("HUB_LISTEN")
+		if listen == "" {
+			listen = "127.0.0.1:8080"
+		}
+		host, port, e := net.SplitHostPort(listen)
+		if e != nil {
+			os.Exit(1)
+		}
+		if host == "" || host == "0.0.0.0" {
+			host = "127.0.0.1"
+		} else if host == "::" {
+			host = "::1"
+		}
+		r, e := c.Get("http://" + net.JoinHostPort(host, port) + "/health")
 		if e != nil {
 			os.Exit(1)
 		}

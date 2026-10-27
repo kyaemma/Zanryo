@@ -17,6 +17,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -58,13 +59,17 @@ func ConfigFromEnv() (Config, error) {
 	if c.Interval < 5*time.Minute || c.Interval > 24*time.Hour || c.Timeout < time.Second || c.Timeout > time.Minute || c.Retention < 24*time.Hour || c.Retention > 3650*24*time.Hour {
 		return c, errors.New("interval 5m..24h, timeout 1s..1m and retention 24h..87600h required")
 	}
-	host, _, err := net.SplitHostPort(c.Listen)
+	host, port, err := net.SplitHostPort(c.Listen)
 	if err != nil {
 		return c, errors.New("invalid HUB_LISTEN")
 	}
+	portNumber, e := strconv.Atoi(port)
+	if e != nil || portNumber < 1 || portNumber > 65535 {
+		return c, errors.New("HUB_LISTEN requires a port in 1..65535")
+	}
 	ip := net.ParseIP(host)
-	if host != "localhost" && (ip == nil || !ip.IsLoopback()) && len(c.Token) < 24 {
-		return c, errors.New("non-loopback HUB_LISTEN requires HUB_TOKEN of at least 24 characters")
+	if host != "localhost" && (ip == nil || !ip.IsLoopback()) && invalidNetworkToken(c.Token) {
+		return c, errors.New("non-loopback HUB_LISTEN requires a non-placeholder HUB_TOKEN of at least 24 characters")
 	}
 	if c.Discord != "" {
 		u, e := url.Parse(c.Discord)
@@ -76,6 +81,16 @@ func ConfigFromEnv() (Config, error) {
 		return c, errors.New("invalid Telegram configuration")
 	}
 	return c, nil
+}
+func invalidNetworkToken(token string) bool {
+	t := strings.ToLower(strings.TrimSpace(token))
+	if len(t) < 24 || strings.Contains(t, "replace") || strings.Contains(t, "placeholder") || strings.Contains(t, "example") || strings.Contains(t, "changeme") {
+		return true
+	}
+	if len(strings.Trim(t, string(t[0]))) == 0 {
+		return true
+	}
+	return false
 }
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {
@@ -96,11 +111,11 @@ func duration(k string, d time.Duration) (time.Duration, error) {
 }
 
 type Service struct {
-	C             Config
-	Store         *Store
-	Client        *http.Client
-	Collect       func(context.Context, string) ([]Measurement, error)
-	deliveryAfter map[string]time.Time
+	C        Config
+	Store    *Store
+	Client   *http.Client
+	Collect  func(context.Context, string) (Observation, error)
+	verified atomic.Bool
 }
 
 func (s *Service) Handler() http.Handler {
@@ -138,7 +153,7 @@ func (s *Service) Handler() http.Handler {
 			http.Error(w, "storage error", 500)
 			return
 		}
-		if !s.C.Enabled {
+		if !s.C.Enabled || !s.verified.Load() {
 			for i := range v {
 				v[i].Status = "stale"
 			}
@@ -193,13 +208,28 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 func (s *Service) poll(ctx context.Context) {
+	s.verified.Store(false)
 	cctx, cancel := context.WithTimeout(ctx, s.C.Timeout)
-	ms, err := s.Collect(cctx, s.C.CodexBinary)
+	observation, err := s.Collect(cctx, s.C.CodexBinary)
+	ms := observation.Measurements
 	cancel()
 	if ctx.Err() != nil {
 		return
 	}
 	at := time.Now().UTC()
+	if err == nil && observation.identity == "" {
+		err = errors.New("identity unverified")
+	}
+	if err == nil {
+		alias, e := s.Store.IdentityAlias(observation.identity)
+		if e != nil {
+			err = errors.New("identity storage unavailable")
+		} else {
+			for i := range ms {
+				ms[i].Account = alias
+			}
+		}
+	}
 	if err == nil && len(ms) == 0 {
 		err = errors.New("no quota windows available")
 	}
@@ -209,6 +239,7 @@ func (s *Service) poll(ctx context.Context) {
 	problem := ""
 	if err != nil {
 		problem = err.Error()
+		ms = nil
 		log.Printf("collection failed: %s", problem)
 	} else if len(ms) > 0 {
 		at = ms[0].CollectedAt
@@ -220,6 +251,7 @@ func (s *Service) poll(ctx context.Context) {
 	if problem != "" {
 		return
 	}
+	s.verified.Store(true)
 	for _, m := range ms {
 		s.notify(ctx, m)
 	}
@@ -238,16 +270,60 @@ func (s *Service) notify(ctx context.Context, m Measurement) {
 		ds = append(ds, dest{"telegram", "https://api.telegram.org/bot" + s.C.TelegramToken + "/sendMessage", map[string]string{"chat_id": s.C.TelegramChat, "text": text}})
 	}
 	for _, d := range ds {
-		if time.Now().Before(s.deliveryAfter[d.name]) {
+		now := time.Now()
+		cooldown, e := s.Store.Cooldown(d.name)
+		if e != nil || now.Before(cooldown) {
 			continue
 		}
-		high := m.Used >= s.C.Threshold
-		old, e := s.Store.AlertState(key(m), d.name)
+		a, e := s.Store.AlertState(key(m), d.name)
 		if e != nil {
 			log.Print("alert state unavailable")
 			continue
 		}
-		if old == high {
+		high := m.Used >= s.C.Threshold
+		cycle := ""
+		if m.ResetsAt != nil {
+			cycle = stamp(*m.ResetsAt)
+		}
+		newCycle := false
+		if high && a.High && a.Cycle != "" && cycle != "" {
+			previous, e1 := time.Parse(time.RFC3339Nano, a.Cycle)
+			next, e2 := time.Parse(time.RFC3339Nano, cycle)
+			newCycle = e1 == nil && e2 == nil && next.After(previous) && !m.CollectedAt.Before(previous)
+		}
+		if a.High == high && !newCycle {
+			if high && a.Cycle == "" && cycle != "" {
+				a.Cycle = cycle
+				_ = s.Store.SetAlert(key(m), d.name, a)
+			}
+			if a.Event != "" {
+				a.Event = ""
+				a.PendingUntil = ""
+				a.Attempts = 0
+				_ = s.Store.SetAlert(key(m), d.name, a)
+			}
+			continue
+		}
+		event := fmt.Sprintf("%t/%s", high, cycle)
+		// A moving reset timestamp alone is not a new period or a new retry budget.
+		prefix := fmt.Sprintf("%t/", high)
+		if a.Event != "" && strings.HasPrefix(a.Event, prefix) && a.Event != event {
+			oldCycle := strings.TrimPrefix(a.Event, prefix)
+			prior, e1 := time.Parse(time.RFC3339Nano, oldCycle)
+			next, e2 := time.Parse(time.RFC3339Nano, cycle)
+			if e1 != nil || e2 != nil || m.CollectedAt.Before(prior) || !next.After(prior) {
+				event = a.Event
+			}
+		}
+		if a.Event != event {
+			a.Event = event
+			a.Attempts = 0
+			a.PendingUntil = ""
+		}
+		if a.Attempts >= 3 {
+			continue
+		}
+		if until, e := time.Parse(time.RFC3339Nano, a.PendingUntil); e == nil && now.Before(until) {
 			continue
 		}
 		if !high {
@@ -258,6 +334,13 @@ func (s *Service) notify(ctx context.Context, m Measurement) {
 				d.payload = map[string]string{"chat_id": s.C.TelegramChat, "text": text}
 			}
 		}
+		// Persist the attempt before sending: a crash or timeout has an uncertain outcome.
+		a.Attempts++
+		a.PendingUntil = stamp(now.Add(6 * time.Hour))
+		if e = s.Store.SetAlert(key(m), d.name, a); e != nil {
+			log.Print("alert state write failed")
+			continue
+		}
 		b, _ := json.Marshal(d.payload)
 		req, e := http.NewRequestWithContext(ctx, "POST", d.url, bytes.NewReader(b))
 		if e != nil {
@@ -267,24 +350,32 @@ func (s *Service) notify(ctx context.Context, m Measurement) {
 		req.Header.Set("Content-Type", "application/json")
 		resp, e := s.Client.Do(req)
 		if e != nil {
-			log.Printf("%s alert unreachable", d.name)
+			log.Printf("%s alert delivery uncertain", d.name)
 			continue
 		}
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			if resp.StatusCode == http.StatusTooManyRequests {
-				delay := retryDelay(resp.Header.Get("Retry-After"), s.C.Interval)
-				if s.deliveryAfter == nil {
-					s.deliveryAfter = make(map[string]time.Time)
+				until := now.Add(retryDelay(resp.Header.Get("Retry-After"), s.C.Interval))
+				a.PendingUntil = stamp(until)
+				if e = s.Store.SetCooldown(d.name, until); e != nil {
+					log.Print("alert cooldown write failed")
 				}
-				s.deliveryAfter[d.name] = time.Now().Add(delay)
+				if e = s.Store.SetAlert(key(m), d.name, a); e != nil {
+					log.Print("alert state write failed")
+				}
 			}
 			log.Printf("%s alert rejected (HTTP %d)", d.name, resp.StatusCode)
 			continue
 		}
-		if e = s.Store.SetAlert(key(m), d.name, high); e != nil {
-			log.Printf("%s alert state write failed", d.name)
+		a.High = high
+		a.Cycle = cycle
+		a.Event = ""
+		a.PendingUntil = ""
+		a.Attempts = 0
+		if e = s.Store.SetAlert(key(m), d.name, a); e != nil {
+			log.Printf("%s alert state write failed; delivery uncertain", d.name)
 		}
 	}
 }

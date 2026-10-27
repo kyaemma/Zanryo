@@ -12,3 +12,7 @@ Références locales examinées en lecture seule : [Quotum](https://github.com/p
 | Historiques locaux / hooks | Événements et tokens locaux, coûts éventuellement estimés | Non retenu : incomplets et non équivalents à une limite d'abonnement. |
 
 Les crédits et dépenses API ne sont pas des pourcentages d'abonnement. Un conteneur isolé n'a ni binaire ni session Codex par défaut ; les montages de session peuvent être sensibles, et Codex lui-même peut tenter un renouvellement. La V1 n'effectue pas de lecture directe ni de copie de secrets. Pas de test authentifié pendant cette recherche ; la compatibilité réelle doit être vérifiée avec une session volontairement configurée.
+
+## Stabilisation R1 — 27 octobre 2026
+
+La CLI 0.164.0 et son schéma local exposent `account/read` avec e-mail et un `workspaceRouting.chatgptAccountId` expérimental. La [documentation officielle](https://learn.chatgpt.com/docs/app-server) décrit `account/read` et son mode sans refresh forcé ; le champ workspace reste lié à la version CLI. Une lecture authentifiée native a réussi. Le Hub exige les deux champs, les vérifie avant et après la lecture de quota, conserve seulement une empreinte HMAC et un alias aléatoire dans sa base, et refuse les sessions API-key ou les identités insuffisantes. L'e-mail seul ne permet pas d'identifier un workspace. Le montage Docker isolé n'a été testé qu'avec une CLI factice.

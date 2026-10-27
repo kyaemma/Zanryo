@@ -1,0 +1,23 @@
+services:
+  hub:
+    build: .
+    environment:
+      HUB_LISTEN: 0.0.0.0:8080
+      HUB_TOKEN: ${HUB_TOKEN:?Set HUB_TOKEN to a random value of at least 24 characters}
+      HUB_CODEX_ENABLED: ${HUB_CODEX_ENABLED:-false}
+      HUB_INSTANCE: ${HUB_INSTANCE:-default}
+      HUB_INTERVAL: ${HUB_INTERVAL:-15m}
+      HUB_TIMEOUT: ${HUB_TIMEOUT:-20s}
+      HUB_RETENTION: ${HUB_RETENTION:-2160h}
+      HUB_CODEX_BINARY: ${HUB_CODEX_BINARY:-codex}
+      HUB_THRESHOLD: ${HUB_THRESHOLD:-80}
+      HUB_DISCORD_WEBHOOK: ${HUB_DISCORD_WEBHOOK:-}
+      HUB_TELEGRAM_TOKEN: ${HUB_TELEGRAM_TOKEN:-}
+      HUB_TELEGRAM_CHAT: ${HUB_TELEGRAM_CHAT:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - hub-data:/data
+    restart: unless-stopped
+volumes:
+  hub-data:

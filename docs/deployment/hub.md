@@ -34,6 +34,27 @@ Caddy peut gérer HTTPS lorsque DNS, pare-feu et accès aux ports requis sont co
 
 ## GoProxify
 
-[GoProxify](https://github.com/Vincamok/goproxify) est facultatif et annoncé en **préversion 0.x**. Configurer une route HTTPS standard vers le backend HTTP privé `127.0.0.1:7007` si le proxy tourne sur l'hôte, ou vers l'adresse privée du Hub et son port interne si les conteneurs partagent un réseau. Il n'y a ni SDK ni dépendance GoProxify dans Zanryo, et aucun `docker.sock` n'est monté dans le Hub. Utiliser la [documentation de GoProxify](https://github.com/Vincamok/goproxify/blob/main/docs/labels.md) correspondant à sa version si son mode de découverte est choisi ; adapter le port à `HUB_CONTAINER_PORT`. Ne pas placer la clé dans les labels ou URL.
+[GoProxify](https://github.com/Vincamok/goproxify) est facultatif et annoncé en **préversion 0.x**. Son [Agent découvre les conteneurs par labels](https://github.com/Vincamok/goproxify/blob/main/docs/labels.md) ; l'Agent et la passerelle doivent déjà être configurés. Voici un exemple de fichier `hub/compose.goproxify.yaml` à associer au `compose.yaml` du Hub :
+
+```yaml
+services:
+  hub:
+    labels:
+      goproxify.enable: "true"
+      goproxify.host: "hub.example.org"
+      goproxify.port: "${HUB_CONTAINER_PORT:-7007}"
+      goproxify.tls: "true"
+```
+
+Depuis `hub/`, vérifier la configuration obtenue puis, lorsque le réseau et le proxy sont prêts, démarrer avec :
+
+```sh
+docker compose -f compose.yaml -f compose.goproxify.yaml config
+docker compose -f compose.yaml -f compose.goproxify.yaml up -d
+```
+
+Remplacer `hub.example.org` par le nom DNS voulu. `goproxify.port` désigne le **port interne** du conteneur, et non le port hôte : il suit ici `HUB_CONTAINER_PORT`, comme `HUB_LISTEN` dans le Compose du Hub. Le port publié sur l'hôte reste lié à `127.0.0.1` par défaut. La passerelle doit pouvoir joindre l'adresse privée détectée du conteneur sur ce port, par exemple via un réseau Docker partagé approprié ; ces labels ne créent pas ce réseau. Configurer séparément DNS, certificat valide et terminaison TLS dans GoProxify : le label TLS ne remplace pas ces prérequis.
+
+Le proxy doit transmettre l'en-tête `Authorization` sans le journaliser ; le Hub exige toujours sa clé Bearer. Ne placer aucune clé dans les labels ou les URL. Le Hub reste un backend HTTP standard : aucun SDK GoProxify, aucun `docker.sock` monté dans Zanryo. La découverte, le réseau et la transmission de l'en-tête avec GoProxify **n'ont pas été testés ici** ; vérifier ces points avec la version réellement installée avant utilisation.
 
 Références : [Nginx reverse proxy](https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/), [Caddy reverse proxy](https://caddyserver.com/docs/quick-starts/reverse-proxy).

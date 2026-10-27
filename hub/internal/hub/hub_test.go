@@ -1,10 +1,12 @@
 package hub
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,70 +18,154 @@ import (
 	"time"
 )
 
-const fixture = `{"rateLimits":{"limitId":"codex","primary":{"usedPercent":99,"windowDurationMins":300}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1800000000},"secondary":{"usedPercent":80,"windowDurationMins":10080}}}}`
-
-func TestParseLimits(t *testing.T) {
-	now := time.Now().UTC()
-	ms, e := parseLimits([]byte(fixture), now)
-	if e != nil || len(ms) != 2 {
-		t.Fatalf("%v: %#v", e, ms)
-	}
-	if ms[0].Used != 25 || ms[0].Remaining != 75 || ms[0].ResetsAt == nil || ms[1].ResetsAt != nil {
-		t.Fatalf("bad normalization: %#v", ms)
-	}
-	for _, input := range []string{`{}`, `{"rateLimitsByLimitId":{}}`, `{"rateLimits":{"limitId":"other","primary":{"usedPercent":1,"windowDurationMins":1}}}`, `{"rateLimits":{"primary":{"usedPercent":101,"windowDurationMins":5}}}`, `{"rateLimits":{"primary":{"windowDurationMins":5}}}`, `{"rateLimitsByLimitId":{"codex":{"limitId":"wrong","primary":{"usedPercent":5,"windowDurationMins":5}}}}`} {
-		if _, e = parseLimits([]byte(input), now); e == nil {
-			t.Errorf("accepted %s", input)
-		}
-	}
-}
-func TestProcessRPC(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "codex")
-	script := `#!/bin/sh
-read line
-printf '%s\n' '{"id":1,"result":{}}'
-read line
-read line
-printf '%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"synthetic@example.invalid"},"workspaceRouting":{"chatgptAccountId":"synthetic"}}}'
-read line
-printf '%s\n' '{"id":3,"result":` + fixture + `}'
-read line
-printf '%s\n' '{"id":4,"result":{"account":{"type":"chatgpt","email":"synthetic@example.invalid"},"workspaceRouting":{"chatgptAccountId":"synthetic"}}}'
-`
-	if e := os.WriteFile(p, []byte(script), 0700); e != nil {
+func newStore(t *testing.T) *Store {
+	t.Helper()
+	s, e := OpenStore(filepath.Join(t.TempDir(), "hub.db"))
+	if e != nil {
 		t.Fatal(e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	m, e := CollectCodex(ctx, p)
-	if e != nil || len(m.Measurements) != 2 {
-		t.Fatalf("%v %v", m, e)
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+func newKey(t *testing.T, s *Store) (string, string) {
+	t.Helper()
+	k, token, e := s.CreateKey("test")
+	if e != nil {
+		t.Fatal(e)
 	}
-	p = filepath.Join(dir, "slow")
-	os.WriteFile(p, []byte("#!/bin/sh\nexec sleep 10\n"), 0700)
-	ctx, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if _, e = CollectCodex(ctx, p); e == nil {
-		t.Fatal("timeout accepted")
+	return k.ID, token
+}
+func handlerCall(h http.Handler, method, path, token string, body any) *httptest.ResponseRecorder {
+	var b io.Reader
+	if body != nil {
+		data, _ := json.Marshal(body)
+		b = bytes.NewReader(data)
+	}
+	r := httptest.NewRequest(method, path, b)
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+func input(id, src, provider string, at time.Time, used float64) InputObservation {
+	return InputObservation{ID: id, SourceID: src, Label: src, Provider: provider, ObservedAt: at, Windows: []InputWindow{{Bucket: "quota", Window: "primary", Kind: "subscription", WindowMinutes: 300, Used: &used}}}
+}
+func TestPrivateSpacesAndIngestion(t *testing.T) {
+	s := newStore(t)
+	a, ka := newKey(t, s)
+	b, kb := newKey(t, s)
+	if a == b || ka == kb {
+		t.Fatal("keys not unique")
+	}
+	svc := Service{C: Config{Interval: 15 * time.Minute, Retention: 24 * time.Hour}, Store: s}
+	h := svc.Handler()
+	now := time.Now().UTC()
+	for _, x := range []struct {
+		token string
+		v     InputObservation
+	}{{ka, input("a1", "shared", "codex", now, 21)}, {ka, input("a2", "second", "codex", now, 33)}, {kb, input("b1", "shared", "codex", now, 79)}} {
+		w := handlerCall(h, "POST", "/v1/observations", x.token, x.v)
+		if w.Code != 200 {
+			t.Fatalf("insert %d %s", w.Code, w.Body.String())
+		}
+	}
+	for _, x := range []struct {
+		token string
+		want  int
+	}{{ka, 2}, {ka, 2}, {kb, 1}} {
+		w := handlerCall(h, "GET", "/v1/latest", x.token, nil)
+		var got []Status
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got) != x.want {
+			t.Fatalf("scope mismatch: %d", w.Code)
+		}
+		for _, m := range got {
+			if m.Origin != "client" || m.Provenance != "client-reported; not verified by hub" {
+				t.Fatal("wrong provenance")
+			}
+			if x.token == kb && m.Used != 79 {
+				t.Fatal("cross-space quota")
+			}
+		}
+	}
+	if w := handlerCall(h, "GET", "/v1/history?source=second", kb, nil); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatal("cross-space filter")
+	}
+	if w := handlerCall(h, "GET", "/v1/sources", kb, nil); w.Code != 200 || strings.Contains(w.Body.String(), "second") {
+		t.Fatal("source leak")
+	}
+	for _, token := range []string{"", "invalid", "replace-with-a-long-random-secret"} {
+		if w := handlerCall(h, "GET", "/v1/latest", token, nil); w.Code != 401 {
+			t.Fatal("unauthenticated access")
+		}
+	}
+	duplicate := input("a1", "shared", "codex", now, 21)
+	if w := handlerCall(h, "POST", "/v1/observations", ka, duplicate); w.Code != 200 || !strings.Contains(w.Body.String(), `"duplicate":true`) {
+		t.Fatal("not idempotent")
+	}
+	*duplicate.Windows[0].Used = 22
+	if w := handlerCall(h, "POST", "/v1/observations", ka, duplicate); w.Code != 409 {
+		t.Fatal("event conflict accepted")
+	}
+	bad := input("bad", "shared", "other", now, 21)
+	if w := handlerCall(h, "POST", "/v1/observations", ka, bad); w.Code != 409 {
+		t.Fatal("source provider changed")
+	}
+	bad = input("bad", "shared", "codex", now, 101)
+	if w := handlerCall(h, "POST", "/v1/observations", ka, bad); w.Code != 400 {
+		t.Fatal("invalid percentage accepted")
+	}
+	bad = input("bad", "shared", "codex", now.Add(time.Hour), 30)
+	if w := handlerCall(h, "POST", "/v1/observations", ka, bad); w.Code != 400 {
+		t.Fatal("future measurement accepted")
+	}
+	r := httptest.NewRequest("POST", "/v1/observations", strings.NewReader(`{"space_id":"`+b+`"}`))
+	r.Header.Set("Authorization", "Bearer "+ka)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 400 {
+		t.Fatal("space authority in body accepted")
+	}
+	r = httptest.NewRequest("POST", "/v1/observations", strings.NewReader(strings.Repeat(" ", 65537)))
+	r.Header.Set("Authorization", "Bearer "+ka)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 400 {
+		t.Fatal("oversized body accepted")
+	}
+	list, e := s.ListKeys()
+	if e != nil {
+		t.Fatal(e)
+	}
+	v, _ := json.Marshal(list)
+	if strings.Contains(string(v), ka) || strings.Contains(string(v), kb) {
+		t.Fatal("key leaked")
+	}
+	if e = s.Revoke(a); e != nil {
+		t.Fatal(e)
+	}
+	if w = handlerCall(h, "GET", "/v1/latest", ka, nil); w.Code != 401 {
+		t.Fatal("revoked key accepted")
+	}
+	if w = handlerCall(h, "GET", "/v1/latest", kb, nil); w.Code != 200 {
+		t.Fatal("other key affected")
 	}
 }
-func TestStorePersistenceAndStale(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "data.db")
+func TestOlderObservationAndRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
 	s, e := OpenStore(path)
 	if e != nil {
 		t.Fatal(e)
 	}
+	_, token := newKey(t, s)
+	svc := Service{C: Config{Interval: 15 * time.Minute, Retention: 24 * time.Hour}, Store: s}
+	h := svc.Handler()
 	now := time.Now().UTC()
-	ms, _ := parseLimits([]byte(fixture), now)
-	for i := range ms {
-		ms[i].Account = "synthetic"
-	}
-	if e = s.Save(ms, now, "", 24*time.Hour); e != nil {
-		t.Fatal(e)
-	}
-	if e = s.Save(ms, now, "", 24*time.Hour); e != nil {
-		t.Fatal(e)
+	for _, o := range []InputObservation{input("new", "x", "codex", now, 80), input("old", "x", "codex", now.Add(-time.Hour), 20)} {
+		if w := handlerCall(h, "POST", "/v1/observations", token, o); w.Code != 200 {
+			t.Fatal(w.Code)
+		}
 	}
 	s.Close()
 	s, e = OpenStore(path)
@@ -87,427 +173,267 @@ func TestStorePersistenceAndStale(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	history, e := s.History(100, 0)
-	if e != nil || len(history) != 2 {
-		t.Fatalf("history %d %v", len(history), e)
-	}
-	latest, e := s.Latest(time.Hour)
-	if e != nil || len(latest) != 2 || latest[0].Status != "ok" {
-		t.Fatalf("latest %#v %v", latest, e)
-	}
-	if e = s.Save(nil, now.Add(time.Second), "collection failed", 24*time.Hour); e != nil {
-		t.Fatal(e)
-	}
-	latest, _ = s.Latest(time.Hour)
-	if latest[0].Status != "stale" || latest[0].Used != 25 || latest[0].Error == "" {
-		t.Fatalf("lost last good: %#v", latest)
-	}
-	if e = s.Save(ms[:1], now.Add(2*time.Second), "", 24*time.Hour); e != nil {
-		t.Fatal(e)
-	}
-	latest, _ = s.Latest(time.Hour)
-	if latest[1].Status != "stale" {
-		t.Fatalf("missing window fresh: %#v", latest)
+	svc.Store = s
+	w := handlerCall(svc.Handler(), "GET", "/v1/latest", token, nil)
+	var v []Status
+	json.Unmarshal(w.Body.Bytes(), &v)
+	if len(v) != 1 || v[0].Used != 80 || v[0].Status != "ok" {
+		t.Fatal("out of order or restart")
 	}
 }
-func TestAPIAndConfig(t *testing.T) {
-	t.Setenv("HUB_LISTEN", "0.0.0.0:8080")
-	t.Setenv("HUB_TOKEN", "")
-	if _, e := ConfigFromEnv(); e == nil {
-		t.Fatal("nonlocal without token")
-	}
-	t.Setenv("HUB_TOKEN", "some-unique-valid-token-for-tests")
-	c, e := ConfigFromEnv()
-	if e != nil {
-		t.Fatal(e)
-	}
-	s, e := OpenStore(filepath.Join(t.TempDir(), "db"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	service := Service{C: c, Store: s}
-	h := service.Handler()
-	for _, tt := range []struct {
-		path, auth string
-		want       int
-	}{{"/health", "", 200}, {"/v1/latest", "", 401}, {"/v1/latest", c.Token, 401}, {"/v1/latest", "Bearer " + c.Token, 200}, {"/v1/history?limit=501", "Bearer " + c.Token, 400}} {
-		r := httptest.NewRequest("GET", tt.path, nil)
-		r.Header.Set("Authorization", tt.auth)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != tt.want {
-			t.Errorf("%s: %d", tt.path, w.Code)
+func TestIncompatibleSchemaUntouched(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		path := filepath.Join(t.TempDir(), "legacy.db")
+		db, e := sql.Open("sqlite", path)
+		if e != nil {
+			t.Fatal(e)
 		}
+		_, e = db.Exec(fmt.Sprintf("CREATE TABLE old (value TEXT); INSERT INTO old VALUES ('preserved'); PRAGMA user_version=%d", version))
+		if e != nil {
+			t.Fatal(e)
+		}
+		db.Close()
+		if _, e = OpenStore(path); e == nil || !strings.Contains(e.Error(), "manually reset") {
+			t.Fatal("legacy accepted")
+		}
+		db, e = sql.Open("sqlite", path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var value string
+		if e = db.QueryRow("SELECT value FROM old").Scan(&value); e != nil || value != "preserved" {
+			t.Fatal("old data changed")
+		}
+		db.Close()
 	}
-	t.Setenv("HUB_TOKEN", "replace-with-a-long-random-secret")
-	if _, e = ConfigFromEnv(); e == nil {
-		t.Fatal("example token accepted")
+}
+func TestLocalSourceSpaceAndIdentity(t *testing.T) {
+	s := newStore(t)
+	a, _ := newKey(t, s)
+	b, _ := newKey(t, s)
+	when := time.Now().UTC()
+	fake := func(context.Context, string) (Observation, error) {
+		return Observation{identity: "synthetic", Measurements: []Measurement{{Provider: "codex", Bucket: "quota", Window: "primary", Kind: "subscription", Used: 40, Remaining: 60, WindowMinutes: 300, Unit: "percent", CollectedAt: when}}}, nil
 	}
-	t.Setenv("HUB_TOKEN", "some-unique-valid-token-for-tests")
-	t.Setenv("HUB_THRESHOLD", "NaN")
-	if _, e = ConfigFromEnv(); e == nil {
-		t.Fatal("NaN threshold")
+	svc := Service{C: Config{Enabled: true, CodexSpace: a, CodexSource: "local", CodexLabel: "Local", Interval: 15 * time.Minute, Timeout: time.Second, Retention: 24 * time.Hour}, Store: s, Collect: fake}
+	svc.poll(context.Background())
+	va, e := s.Latest(a, "", time.Hour)
+	if e != nil || len(va) != 1 || va[0].Origin != "hub" || va[0].Account == "" {
+		t.Fatal("local not saved")
+	}
+	vb, e := s.Latest(b, "", time.Hour)
+	if e != nil || len(vb) != 0 {
+		t.Fatal("local leaked")
+	}
+	svc.Collect = func(context.Context, string) (Observation, error) { return Observation{}, fmt.Errorf("safe failure") }
+	svc.poll(context.Background())
+	va, _ = s.Latest(a, "", time.Hour)
+	if va[0].Status != "stale" {
+		t.Fatal("failure fresh")
 	}
 }
 
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-func TestAlertTransitionsAndRetry(t *testing.T) {
-	var count atomic.Int32
-	var fail atomic.Bool
-	fail.Store(true)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		count.Add(1)
-		var b map[string]string
-		json.NewDecoder(r.Body).Decode(&b)
-		if b["content"] == "" {
-			t.Error("missing content")
-		}
-		if fail.Load() {
-			http.Error(w, "fail", 429)
-		}
-	}))
-	defer server.Close()
-	client := server.Client()
-	client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
-		r.URL.Scheme = "http"
-		r.URL.Host = strings.TrimPrefix(server.URL, "http://")
-		return http.DefaultTransport.RoundTrip(r)
-	})
-	path := filepath.Join(t.TempDir(), "db")
-	s, e := OpenStore(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	svc := Service{C: Config{Discord: "https://discord.com/api/webhooks/test", Threshold: 80, Interval: 10 * time.Millisecond}, Store: s, Client: client}
-	m := Measurement{Provider: "codex", Source: "source", Bucket: "codex", Window: "primary", Used: 90}
-	svc.notify(context.Background(), m)
-	fail.Store(false)
-	time.Sleep(15 * time.Millisecond)
-	svc.notify(context.Background(), m)
-	svc.notify(context.Background(), m)
-	if count.Load() != 2 {
-		t.Fatalf("retry or dedup %d", count.Load())
-	}
-	s.Close()
-	s, e = OpenStore(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	svc.Store = s
-	svc.notify(context.Background(), m)
-	if count.Load() != 2 {
-		t.Fatal("restart duplicated alert")
-	}
-	m.Used = 40
-	svc.notify(context.Background(), m)
-	svc.notify(context.Background(), m)
-	if count.Load() != 3 {
-		t.Fatalf("recovery %d", count.Load())
-	}
-}
-func TestPollFailureKeepsGood(t *testing.T) {
-	s, e := OpenStore(filepath.Join(t.TempDir(), "db"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	ms, _ := parseLimits([]byte(fixture), time.Now().UTC())
-	fail := false
-	svc := Service{C: Config{Timeout: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{}, Collect: func(context.Context, string) (Observation, error) {
-		if fail {
-			return Observation{}, errors.New("safe error")
-		}
-		return Observation{Measurements: ms, identity: "synthetic"}, nil
-	}}
-	svc.poll(context.Background())
-	fail = true
-	svc.poll(context.Background())
-	v, e := s.Latest(time.Hour)
-	if e != nil || len(v) != 2 || v[0].Status != "stale" {
-		t.Fatalf("%v %v", v, e)
-	}
-}
-
-func TestTelegramAndSequentialScheduler(t *testing.T) {
-	var sends, active, overlap atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sends.Add(1)
-		var v map[string]string
-		json.NewDecoder(r.Body).Decode(&v)
-		if v["chat_id"] != "123" || v["text"] == "" {
-			t.Error("invalid telegram payload")
-		}
-	}))
-	defer server.Close()
-	client := server.Client()
-	client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
-		if !strings.HasSuffix(r.URL.Path, "/sendMessage") {
-			t.Error("invalid telegram path")
-		}
-		r.URL.Scheme = "http"
-		r.URL.Host = strings.TrimPrefix(server.URL, "http://")
-		return http.DefaultTransport.RoundTrip(r)
-	})
-	s, e := OpenStore(filepath.Join(t.TempDir(), "db"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	svc := Service{C: Config{Enabled: true, Interval: 10 * time.Millisecond, Timeout: time.Second, Retention: 24 * time.Hour, Threshold: 80, TelegramToken: "example", TelegramChat: "123"}, Store: s, Client: client, Collect: func(ctx context.Context, _ string) (Observation, error) {
-		if active.Add(1) > 1 {
-			overlap.Add(1)
-		}
-		defer active.Add(-1)
-		time.Sleep(20 * time.Millisecond)
-		return Observation{identity: "synthetic", Measurements: []Measurement{{Provider: "codex", Source: "codex-app-server", Bucket: "codex", Window: "primary", Used: 90, CollectedAt: time.Now().UTC()}}}, nil
-	}}
-	done := make(chan struct{})
-	go func() { svc.Run(ctx); close(done) }()
-	time.Sleep(100 * time.Millisecond)
-	cancel()
-	<-done
-	if overlap.Load() != 0 || sends.Load() != 1 {
-		t.Fatalf("overlap=%d sends=%d", overlap.Load(), sends.Load())
-	}
-}
-
-func TestRetryDelay(t *testing.T) {
-	if d := retryDelay("120", 5*time.Minute); d != 5*time.Minute {
-		t.Fatal(d)
-	}
-	if d := retryDelay("3600", 5*time.Minute); d != time.Hour {
-		t.Fatal(d)
-	}
-	if d := retryDelay("9999999", 5*time.Minute); d != 24*time.Hour {
-		t.Fatal(d)
-	}
-}
-
-func TestIdentityProofAndAccountSwitch(t *testing.T) {
-	valid := `{"account":{"type":"chatgpt","email":"first@example.invalid"},"workspaceRouting":{"chatgptAccountId":"workspace-a"}}`
-	id, e := accountIdentity([]byte(valid))
-	if e != nil {
-		t.Fatal(e)
-	}
-	for _, bad := range []string{`{}`, `{"account":{"type":"apiKey"}}`, `{"account":{"type":"chatgpt","email":"a"}}`, `{"account":{"type":"chatgpt","email":null},"workspaceRouting":{"chatgptAccountId":"a"}}`} {
-		if _, e := accountIdentity([]byte(bad)); e == nil {
-			t.Fatal("accepted unverified identity")
-		}
-	}
-	path := filepath.Join(t.TempDir(), "db")
-	s, e := OpenStore(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	current := id
-	fail := false
-	svc := Service{C: Config{Enabled: true, Instance: "main", Timeout: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{}, Collect: func(context.Context, string) (Observation, error) {
-		if fail {
-			return Observation{}, errors.New("identity unverified")
-		}
-		m, _ := parseLimits([]byte(fixture), time.Now().UTC())
-		return Observation{Measurements: m, identity: current}, nil
-	}}
-	svc.poll(context.Background())
-	old, e := s.Latest(time.Hour)
-	if e != nil || len(old) != 2 || old[0].Status != "ok" {
-		t.Fatalf("%v %v", old, e)
-	}
-	// A restarted or disabled service must not claim a previous observation is fresh.
-	restarted := Service{C: svc.C, Store: s}
-	w := httptest.NewRecorder()
-	restarted.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/latest", nil))
-	var afterRestart []Status
-	if json.Unmarshal(w.Body.Bytes(), &afterRestart) != nil || afterRestart[0].Status != "stale" {
-		t.Fatal("restart appeared fresh")
-	}
-	restarted.C.Enabled = false
-	w = httptest.NewRecorder()
-	restarted.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/latest", nil))
-	if json.Unmarshal(w.Body.Bytes(), &afterRestart) != nil || afterRestart[0].Status != "stale" {
-		t.Fatal("disabled appeared fresh")
-	}
-	// A second workspace with the same email must have another alias and history.
-	current, _ = accountIdentity([]byte(strings.Replace(valid, "workspace-a", "workspace-b", 1)))
-	svc.poll(context.Background())
-	v, _ := s.Latest(time.Hour)
-	if len(v) != 4 {
-		t.Fatalf("mixed account history: %d", len(v))
-	}
-	fresh := 0
-	for _, m := range v {
-		if m.Status == "ok" {
-			fresh++
-			if m.Account == old[0].Account {
-				t.Fatal("account mixed")
-			}
-		}
-	}
-	if fresh != 2 {
-		t.Fatalf("fresh=%d", fresh)
-	}
-	fail = true
-	svc.poll(context.Background())
-	v, _ = s.Latest(time.Hour)
-	for _, m := range v {
-		if m.Status != "stale" {
-			t.Fatal("failure remained fresh")
-		}
-	}
-	fail = false
-	svc.poll(context.Background())
-	v, _ = s.Latest(time.Hour)
-	fresh = 0
-	for _, m := range v {
-		if m.Status == "ok" {
-			fresh++
-		}
-	}
-	if fresh != 2 {
-		t.Fatal("recovery")
-	}
-	raw, e := os.ReadFile(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if strings.Contains(string(raw), "first@example.invalid") || strings.Contains(string(raw), "workspace-a") {
-		t.Fatal("raw identity stored")
-	}
-}
-
-func TestMigrateV1PreservesHistory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db")
-	db, e := sql.Open("sqlite", path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	_, e = db.Exec(`CREATE TABLE measurements (id INTEGER PRIMARY KEY,key TEXT NOT NULL,collected_at TEXT NOT NULL,data TEXT NOT NULL, UNIQUE(key,collected_at));CREATE INDEX history_key ON measurements(key,id DESC);CREATE TABLE attempts (source TEXT PRIMARY KEY,at TEXT NOT NULL,error TEXT NOT NULL);CREATE TABLE alerts (key TEXT NOT NULL,destination TEXT NOT NULL,high INTEGER NOT NULL,PRIMARY KEY(key,destination));PRAGMA user_version=1;`)
-	if e != nil {
-		t.Fatal(e)
-	}
-	m := Measurement{Instance: "old", Provider: "codex", Source: "codex-app-server", Bucket: "codex", Window: "primary", CollectedAt: time.Now().UTC(), Used: 90}
-	b, _ := json.Marshal(m)
-	_, e = db.Exec("INSERT INTO measurements(key,collected_at,data) VALUES(?,?,?)", "old-key", stamp(m.CollectedAt), string(b))
-	if e != nil {
-		t.Fatal(e)
-	}
-	db.Close()
-	s, e := OpenStore(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	h, e := s.History(100, 0)
-	if e != nil || len(h) != 1 {
-		t.Fatal("history lost")
-	}
-	v, e := s.Latest(time.Hour)
-	if e != nil || len(v) != 1 || v[0].Status != "stale" {
-		t.Fatal("legacy identity not stale")
-	}
-	a, e := s.IdentityAlias("synthetic")
-	if e != nil || a == "" {
-		t.Fatal("identity migration")
-	}
-}
-
-func TestAlertCyclesAndUncertainDelivery(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db")
-	s, e := OpenStore(path)
-	if e != nil {
-		t.Fatal(e)
-	}
+func TestAlerts429DestinationAndIsolation(t *testing.T) {
+	s := newStore(t)
+	a, ka := newKey(t, s)
+	_, kb := newKey(t, s)
 	var calls atomic.Int32
-	mode := "ok"
-	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	var status atomic.Int32
+	status.Store(429)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if mode == "timeout" {
-			return nil, context.DeadlineExceeded
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(int(status.Load()))
+	}))
+	defer receiver.Close()
+	client := receiver.Client()
+	client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		r.URL.Scheme = "http"
+		r.URL.Host = strings.TrimPrefix(receiver.URL, "http://")
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	svc := Service{C: Config{AlertSpace: a, Discord: "https://discord.com/api/webhooks/fixture-one", Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: client}
+	h := svc.Handler()
+	o := input("event1", "src", "codex", time.Now().UTC(), 90)
+	if w := handlerCall(h, "POST", "/v1/observations", kb, o); w.Code != 200 || calls.Load() != 0 {
+		t.Fatal("alert leaked to other space")
+	}
+	if w := handlerCall(h, "POST", "/v1/observations", ka, o); w.Code != 200 || calls.Load() != 1 {
+		t.Fatal("first 429 missing")
+	}
+	ms, _ := o.Measurements(time.Now())
+	m := ms[0]
+	dest, _ := s.secretHash("destination", a, "discord", svc.C.Discord)
+	for i := 0; i < 4; i++ {
+		s.SetCooldown(a, dest, time.Now().Add(-time.Second), i)
+		state, _ := s.AlertState(a, metricKey(m), dest)
+		state.PendingUntil = stamp(time.Now().Add(-time.Second))
+		s.SetAlert(a, metricKey(m), dest, state)
+		svc.notify(context.Background(), a, m)
+	}
+	state, e := s.AlertState(a, metricKey(m), dest)
+	if e != nil || state.Attempts != 0 || calls.Load() != 5 {
+		t.Fatalf("429 exhausted retries attempts=%d calls=%d", state.Attempts, calls.Load())
+	}
+	status.Store(204)
+	s.SetCooldown(a, dest, time.Now().Add(-time.Second), 0)
+	state.PendingUntil = stamp(time.Now().Add(-time.Second))
+	s.SetAlert(a, metricKey(m), dest, state)
+	svc.notify(context.Background(), a, m)
+	if calls.Load() != 6 {
+		t.Fatal("no recovery after 429")
+	}
+	svc.notify(context.Background(), a, m)
+	if calls.Load() != 6 {
+		t.Fatal("duplicate alert")
+	}
+	svc.C.Discord = "https://discord.com/api/webhooks/fixture-two"
+	svc.notify(context.Background(), a, m)
+	if calls.Load() != 7 {
+		t.Fatal("new destination did not alert")
+	}
+	var ids string
+	if e = s.db.QueryRow("SELECT group_concat(destination) FROM alerts").Scan(&ids); e != nil || strings.Contains(ids, "fixture") || strings.Contains(ids, "discord.com") {
+		t.Fatal("destination secret stored")
+	}
+}
+func TestUncertainDeliveryBoundedAndTelegram(t *testing.T) {
+	s := newStore(t)
+	space, _ := newKey(t, s)
+	var calls atomic.Int32
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if !strings.Contains(r.URL.Path, "sendMessage") {
+			t.Error("telegram path")
 		}
-		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
-	})}
-	svc := Service{C: Config{Discord: "https://discord.com/api/webhooks/test", Threshold: 80, Interval: time.Minute}, Store: s, Client: client}
-	now := time.Now().UTC()
-	reset := now.Add(time.Hour)
-	m := Measurement{Account: "a", Provider: "codex", Source: "s", Bucket: "codex", Window: "primary", Used: 90, CollectedAt: now, ResetsAt: &reset}
-	svc.notify(context.Background(), m)
-	svc.notify(context.Background(), m)
-	if calls.Load() != 1 {
-		t.Fatal("same cycle repeated")
-	}
-	// A shifted future timestamp is not proof that the current period ended.
-	m.ResetsAt = nil
-	svc.notify(context.Background(), m)
-	if calls.Load() != 1 {
-		t.Fatal("invented cycle without reset")
-	}
-	shifted := reset.Add(time.Hour)
-	m.ResetsAt = &shifted
-	svc.notify(context.Background(), m)
-	if calls.Load() != 1 {
-		t.Fatal("invented cycle")
-	}
-	m.CollectedAt = reset.Add(time.Second)
-	svc.notify(context.Background(), m)
-	if calls.Load() != 2 {
-		t.Fatal("new cycle not alerted")
-	}
-	s.Close()
-	s, e = OpenStore(path)
-	if e != nil {
+		io.Copy(io.Discard, r.Body)
+		time.Sleep(60 * time.Millisecond)
+		w.WriteHeader(204)
+	}))
+	defer receiver.Close()
+	client := receiver.Client()
+	client.Timeout = 15 * time.Millisecond
+	client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		r.URL.Scheme = "http"
+		r.URL.Host = strings.TrimPrefix(receiver.URL, "http://")
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	svc := Service{C: Config{AlertSpace: space, TelegramToken: "fixture-token", TelegramChat: "fixture-chat", Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: client}
+	o := input("e", "src", "codex", time.Now().UTC(), 90)
+	ms, _ := o.Measurements(time.Now())
+	d, _ := json.Marshal(o)
+	hash := sha256.Sum256(d)
+	if _, _, e := s.SaveObservation(space, o.SourceID, o.Label, o.Provider, "client", o.ID, o.ObservedAt, ms, hash[:], 24*time.Hour); e != nil {
 		t.Fatal(e)
 	}
-	defer s.Close()
-	svc.Store = s
-	svc.notify(context.Background(), m)
-	if calls.Load() != 2 {
-		t.Fatal("duplicate after restart")
+	m := ms[0]
+	dest, _ := s.secretHash("destination", space, "telegram", svc.C.TelegramToken+"/"+svc.C.TelegramChat)
+	svc.notify(context.Background(), space, m)
+	svc.notify(context.Background(), space, m)
+	if calls.Load() != 1 {
+		t.Fatal("ambiguous timeout retried immediately")
 	}
-	m.Used = 40
-	svc.notify(context.Background(), m)
+	for i := 0; i < 5; i++ {
+		a, _ := s.AlertState(space, metricKey(m), dest)
+		a.PendingUntil = stamp(time.Now().Add(-time.Second))
+		s.SetAlert(space, metricKey(m), dest, a)
+		svc.notify(context.Background(), space, m)
+	}
 	if calls.Load() != 3 {
-		t.Fatal("recovery missing")
+		t.Fatal("ambiguous retries not capped")
 	}
-	m.Used = 90
-	m.ResetsAt = nil
-	mode = "timeout"
-	svc.notify(context.Background(), m)
-	if calls.Load() != 4 {
-		t.Fatal("timeout not attempted")
+}
+func TestRetryDelay(t *testing.T) {
+	if d := retryDelay("3600", time.Minute, 1); d != time.Hour {
+		t.Fatal(d)
 	}
-	s.Close()
-	s, e = OpenStore(path)
-	if e != nil {
-		t.Fatal(e)
+	if d := retryDelay("", time.Minute, 5); d != 16*time.Minute {
+		t.Fatal(d)
 	}
-	svc.Store = s
-	svc.notify(context.Background(), m)
-	if calls.Load() != 4 {
-		t.Fatal("uncertain delivery repeated immediately")
+	if d := retryDelay("172800", time.Minute, 1); d != 48*time.Hour {
+		t.Fatal(d)
 	}
-	s.Close()
+}
+func TestKeyPersistenceAndConfig(t *testing.T) {
+	s := newStore(t)
+	id, key := newKey(t, s)
+	if got, e := s.Authenticate(key); e != nil || got != id {
+		t.Fatal("auth")
+	}
+	var digest []byte
+	if e := s.db.QueryRow("SELECT digest FROM spaces WHERE id=?", id).Scan(&digest); e != nil || bytes.Contains(digest, []byte(key)) {
+		t.Fatal("raw key stored")
+	}
+	t.Setenv("HUB_TOKEN", "legacy")
+	if _, e := ConfigFromEnv(); e == nil {
+		t.Fatal("legacy token accepted")
+	}
+	t.Setenv("HUB_TOKEN", "")
+	t.Setenv("HUB_CODEX_ENABLED", "true")
+	t.Setenv("HUB_CODEX_SPACE", "")
+	if _, e := ConfigFromEnv(); e == nil {
+		t.Fatal("unbound collection accepted")
+	}
+	t.Setenv("HUB_CODEX_ENABLED", "false")
+	c, e := ConfigFromEnv()
+	if e != nil || c.Listen != "127.0.0.1:7007" {
+		t.Fatal("bad default port")
+	}
 }
 
-func TestRateLimitCooldownSurvivesRestart(t *testing.T) {
+func TestEqualTimestampMissingWindowsStale(t *testing.T) {
+	s := newStore(t)
+	_, token := newKey(t, s)
+	svc := Service{C: Config{Interval: 15 * time.Minute, Retention: 24 * time.Hour}, Store: s}
+	h := svc.Handler()
+	now := time.Now().UTC()
+	o := input("one", "source", "codex", now, 40)
+	second := o.Windows[0]
+	second.Window = "secondary"
+	o.Windows = append(o.Windows, second)
+	if w := handlerCall(h, "POST", "/v1/observations", token, o); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	o.ID = "two"
+	o.Windows = o.Windows[:1]
+	if w := handlerCall(h, "POST", "/v1/observations", token, o); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	w := handlerCall(h, "GET", "/v1/latest", token, nil)
+	var v []Status
+	json.Unmarshal(w.Body.Bytes(), &v)
+	if len(v) != 2 {
+		t.Fatal("missing history")
+	}
+	for _, m := range v {
+		if m.Window == "secondary" && m.Status != "stale" {
+			t.Fatal("missing window appeared fresh")
+		}
+	}
+}
+func TestCooldownRestartAndRetryScan(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	s, e := OpenStore(path)
 	if e != nil {
 		t.Fatal(e)
 	}
+	space, key := newKey(t, s)
 	var calls atomic.Int32
+	status := 429
 	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
-		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": []string{"3600"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+		return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": []string{"1"}}, Body: http.NoBody}, nil
 	})}
-	svc := Service{C: Config{Discord: "https://discord.com/api/webhooks/test", Threshold: 80, Interval: time.Minute}, Store: s, Client: client}
-	m := Measurement{Account: "a", Provider: "codex", Source: "s", Bucket: "a", Window: "primary", Used: 90, CollectedAt: time.Now()}
-	svc.notify(context.Background(), m)
+	cfg := Config{AlertSpace: space, Discord: "https://discord.com/api/webhooks/test", Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}
+	svc := Service{C: cfg, Store: s, Client: client}
+	o := input("event", "src", "codex", time.Now(), 99)
+	if w := handlerCall(svc.Handler(), "POST", "/v1/observations", key, o); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
 	s.Close()
 	s, e = OpenStore(path)
 	if e != nil {
@@ -515,59 +441,148 @@ func TestRateLimitCooldownSurvivesRestart(t *testing.T) {
 	}
 	defer s.Close()
 	svc.Store = s
-	m.Bucket = "other"
-	svc.notify(context.Background(), m)
+	svc.retryAlerts(context.Background())
 	if calls.Load() != 1 {
-		t.Fatal("429 cooldown lost on restart")
+		t.Fatal("lost cooldown after restart")
+	}
+	dest, _ := s.secretHash("destination", space, "discord", cfg.Discord)
+	s.SetCooldown(space, dest, time.Now().Add(-time.Second), 1)
+	ms, _ := o.Measurements(time.Now())
+	a, _ := s.AlertState(space, metricKey(ms[0]), dest)
+	a.PendingUntil = stamp(time.Now().Add(-time.Second))
+	s.SetAlert(space, metricKey(ms[0]), dest, a)
+	status = 204
+	svc.retryAlerts(context.Background())
+	if calls.Load() != 2 {
+		t.Fatal("retry worker did not resume")
 	}
 }
 
-func TestProcessRejectsIdentityChangeDuringCollection(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "codex")
-	script := `#!/bin/sh
-read line
-printf '%s\n' '{"id":1,"result":{}}'
-read line
-read line
-printf '%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"fixture@example.invalid"},"workspaceRouting":{"chatgptAccountId":"first"}}}'
-read line
-printf '%s\n' '{"id":3,"result":` + fixture + `}'
-read line
-printf '%s\n' '{"id":4,"result":{"account":{"type":"chatgpt","email":"fixture@example.invalid"},"workspaceRouting":{"chatgptAccountId":"second"}}}'
-`
-	if e := os.WriteFile(p, []byte(script), 0700); e != nil {
+func TestStaleObservationDoesNotAlert(t *testing.T) {
+	s := newStore(t)
+	space, key := newKey(t, s)
+	var calls atomic.Int32
+	svc := Service{C: Config{AlertSpace: space, Discord: "https://discord.com/api/webhooks/fixture", Interval: time.Minute, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+	})}}
+	v := input("old", "src", "codex", time.Now().Add(-time.Hour), 90)
+	if w := handlerCall(svc.Handler(), "POST", "/v1/observations", key, v); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	w := handlerCall(svc.Handler(), "GET", "/v1/latest", key, nil)
+	var rows []Status
+	json.Unmarshal(w.Body.Bytes(), &rows)
+	if len(rows) != 1 || rows[0].Status != "stale" || calls.Load() != 0 {
+		t.Fatal("stale observation sent an alert")
+	}
+}
+
+func TestDiagnosticsIsolated(t *testing.T) {
+	s := newStore(t)
+	a, ka := newKey(t, s)
+	_, kb := newKey(t, s)
+	svc := Service{C: Config{Interval: time.Minute, Retention: 24 * time.Hour}, Store: s}
+	now := time.Now()
+	for _, token := range []string{ka, kb} {
+		if w := handlerCall(svc.Handler(), "POST", "/v1/observations", token, input("e", "same", "codex", now, 20)); w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+	}
+	if e := s.Failure(a, "same", "same", "codex", "client", "test failure"); e != nil {
 		t.Fatal(e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	v, e := CollectCodex(ctx, p)
-	if e == nil || len(v.Measurements) != 0 {
-		t.Fatal("accepted changed workspace")
+	wa := handlerCall(svc.Handler(), "GET", "/v1/sources", ka, nil)
+	wb := handlerCall(svc.Handler(), "GET", "/v1/sources", kb, nil)
+	if !strings.Contains(wa.Body.String(), "test failure") || strings.Contains(wb.Body.String(), "test failure") {
+		t.Fatal("diagnostic crossed spaces")
 	}
 }
 
-func TestUncertainRetriesAreBounded(t *testing.T) {
-	s, e := OpenStore(filepath.Join(t.TempDir(), "db"))
+func TestLocalIdentitySwitchIsSeparate(t *testing.T) {
+	s := newStore(t)
+	space, _ := newKey(t, s)
+	identity := "first"
+	when := time.Now().UTC()
+	svc := Service{C: Config{Enabled: true, CodexSpace: space, CodexSource: "local", CodexLabel: "Local", Interval: time.Minute, Timeout: time.Second, Retention: 24 * time.Hour}, Store: s, Collect: func(context.Context, string) (Observation, error) {
+		return Observation{identity: identity, Measurements: []Measurement{{Provider: "codex", Bucket: "q", Window: "primary", Kind: "subscription", WindowMinutes: 300, Unit: "percent", Used: 80, Remaining: 20, CollectedAt: when}}}, nil
+	}}
+	svc.poll(context.Background())
+	identity = "second"
+	when = when.Add(time.Second)
+	svc.poll(context.Background())
+	v, e := s.Latest(space, "", time.Hour)
+	if e != nil || len(v) != 2 || v[0].Account == v[1].Account {
+		t.Fatal("identities merged")
+	}
+	stale, fresh := 0, 0
+	for _, x := range v {
+		if x.Status == "ok" {
+			fresh++
+		} else {
+			stale++
+		}
+	}
+	if stale != 1 || fresh != 1 {
+		t.Fatal("old identity remained fresh")
+	}
+}
+func TestNewDatabasePrivateMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s, e := OpenStore(path)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer s.Close()
+	s.Close()
+	info, e := os.Stat(path)
+	if e != nil || info.Mode().Perm()&0077 != 0 {
+		t.Fatal("database permissions too broad")
+	}
+}
+
+func TestAlertNewCycleAndRecovery(t *testing.T) {
+	s := newStore(t)
+	space, key := newKey(t, s)
 	var calls atomic.Int32
-	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) { calls.Add(1); return nil, context.DeadlineExceeded })}
-	svc := Service{C: Config{Discord: "https://discord.com/api/webhooks/test", Threshold: 80}, Store: s, Client: client}
-	m := Measurement{Account: "synthetic", Provider: "codex", Bucket: "codex", Window: "primary", Used: 90, CollectedAt: time.Now()}
-	for i := 0; i < 5; i++ {
-		svc.notify(context.Background(), m)
-		a, e := s.AlertState(key(m), "discord")
-		if e != nil {
-			t.Fatal(e)
-		}
-		a.PendingUntil = stamp(time.Now().Add(-time.Hour))
-		if e = s.SetAlert(key(m), "discord", a); e != nil {
-			t.Fatal(e)
-		}
+	svc := Service{C: Config{AlertSpace: space, Discord: "https://discord.com/api/webhooks/fixture", Interval: time.Minute, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+	})}}
+	h := svc.Handler()
+	now := time.Now().UTC()
+	oldReset := now.Add(-time.Second)
+	newReset := now.Add(time.Hour)
+	o := input("old", "src", "codex", now.Add(-2*time.Second), 90)
+	o.Windows[0].ResetsAt = &oldReset
+	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	o.ID = "new"
+	o.ObservedAt = now
+	o.Windows[0].ResetsAt = &newReset
+	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if calls.Load() != 2 {
+		t.Fatal("new cycle did not alert")
+	}
+	o.ID = "unknown-reset"
+	o.ObservedAt = now.Add(time.Millisecond)
+	o.Windows[0].ResetsAt = nil
+	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if calls.Load() != 2 {
+		t.Fatal("invented cycle")
+	}
+	o.ID = "recovery"
+	o.ObservedAt = now.Add(2 * time.Millisecond)
+	v := 40.0
+	o.Windows[0].Used = &v
+	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
+		t.Fatal(w.Code)
 	}
 	if calls.Load() != 3 {
-		t.Fatalf("unexpected retry count: %d", calls.Load())
+		t.Fatal("recovery missing")
 	}
 }

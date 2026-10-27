@@ -1,9 +1,8 @@
 package hub
 
 import (
-	"bytes"
 	"context"
-	"crypto/subtle"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,81 +16,19 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 type Config struct {
-	Listen, Token, DB, Instance, CodexBinary, Discord, TelegramToken, TelegramChat string
-	Enabled                                                                        bool
-	Interval, Timeout, Retention                                                   time.Duration
-	Threshold                                                                      float64
+	Listen, DB, CodexBinary, CodexSpace, CodexSource, CodexLabel, AlertSpace, Discord, TelegramToken, TelegramChat string
+	Enabled                                                                                                        bool
+	Interval, Timeout, Retention                                                                                   time.Duration
+	Threshold                                                                                                      float64
 }
 
-func ConfigFromEnv() (Config, error) {
-	c := Config{Listen: env("HUB_LISTEN", "127.0.0.1:8080"), Token: os.Getenv("HUB_TOKEN"), DB: env("HUB_DB", "./zanryo.db"), Instance: env("HUB_INSTANCE", "default"), CodexBinary: env("HUB_CODEX_BINARY", "codex"), Discord: os.Getenv("HUB_DISCORD_WEBHOOK"), TelegramToken: os.Getenv("HUB_TELEGRAM_TOKEN"), TelegramChat: os.Getenv("HUB_TELEGRAM_CHAT"), Interval: 15 * time.Minute, Timeout: 20 * time.Second, Retention: 90 * 24 * time.Hour, Threshold: 80}
-	var err error
-	if !safeName(c.Instance) || len(c.Instance) > 64 || strings.Contains(c.Instance, "/") {
-		return c, errors.New("invalid HUB_INSTANCE")
-	}
-	if c.Interval, err = duration("HUB_INTERVAL", c.Interval); err != nil {
-		return c, err
-	}
-	if c.Timeout, err = duration("HUB_TIMEOUT", c.Timeout); err != nil {
-		return c, err
-	}
-	if c.Retention, err = duration("HUB_RETENTION", c.Retention); err != nil {
-		return c, err
-	}
-	if v := os.Getenv("HUB_THRESHOLD"); v != "" {
-		c.Threshold, err = strconv.ParseFloat(v, 64)
-		if err != nil || math.IsNaN(c.Threshold) || math.IsInf(c.Threshold, 0) || c.Threshold <= 0 || c.Threshold > 100 {
-			return c, errors.New("HUB_THRESHOLD must be in (0,100]")
-		}
-	}
-	switch os.Getenv("HUB_CODEX_ENABLED") {
-	case "", "false":
-	case "true":
-		c.Enabled = true
-	default:
-		return c, errors.New("HUB_CODEX_ENABLED must be true or false")
-	}
-	if c.Interval < 5*time.Minute || c.Interval > 24*time.Hour || c.Timeout < time.Second || c.Timeout > time.Minute || c.Retention < 24*time.Hour || c.Retention > 3650*24*time.Hour {
-		return c, errors.New("interval 5m..24h, timeout 1s..1m and retention 24h..87600h required")
-	}
-	host, port, err := net.SplitHostPort(c.Listen)
-	if err != nil {
-		return c, errors.New("invalid HUB_LISTEN")
-	}
-	portNumber, e := strconv.Atoi(port)
-	if e != nil || portNumber < 1 || portNumber > 65535 {
-		return c, errors.New("HUB_LISTEN requires a port in 1..65535")
-	}
-	ip := net.ParseIP(host)
-	if host != "localhost" && (ip == nil || !ip.IsLoopback()) && invalidNetworkToken(c.Token) {
-		return c, errors.New("non-loopback HUB_LISTEN requires a non-placeholder HUB_TOKEN of at least 24 characters")
-	}
-	if c.Discord != "" {
-		u, e := url.Parse(c.Discord)
-		if e != nil || u.Scheme != "https" || u.Hostname() != "discord.com" || !strings.HasPrefix(u.Path, "/api/webhooks/") {
-			return c, errors.New("invalid Discord webhook URL")
-		}
-	}
-	if (c.TelegramToken == "") != (c.TelegramChat == "") || (c.TelegramToken != "" && (!safeName(c.TelegramToken) || !safeName(c.TelegramChat) || strings.ContainsAny(c.TelegramToken, "/?#"))) {
-		return c, errors.New("invalid Telegram configuration")
-	}
-	return c, nil
-}
-func invalidNetworkToken(token string) bool {
-	t := strings.ToLower(strings.TrimSpace(token))
-	if len(t) < 24 || strings.Contains(t, "replace") || strings.Contains(t, "placeholder") || strings.Contains(t, "example") || strings.Contains(t, "changeme") {
-		return true
-	}
-	if len(strings.Trim(t, string(t[0]))) == 0 {
-		return true
-	}
-	return false
-}
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
@@ -109,6 +46,87 @@ func duration(k string, d time.Duration) (time.Duration, error) {
 	}
 	return x, nil
 }
+func validID(s string) bool {
+	if len(s) < 1 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("._-", r)) {
+			return false
+		}
+	}
+	return true
+}
+func validLabel(s string) bool {
+	if len(s) < 1 || len(s) > 120 || strings.TrimSpace(s) != s {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+func ConfigFromEnv() (Config, error) {
+	c := Config{Listen: env("HUB_LISTEN", "127.0.0.1:7007"), DB: env("HUB_DB", "./zanryo.db"), CodexBinary: env("HUB_CODEX_BINARY", "codex"), CodexSpace: os.Getenv("HUB_CODEX_SPACE"), CodexSource: env("HUB_CODEX_SOURCE", "local-codex"), CodexLabel: env("HUB_CODEX_LABEL", "Codex local"), AlertSpace: os.Getenv("HUB_ALERT_SPACE"), Discord: os.Getenv("HUB_DISCORD_WEBHOOK"), TelegramToken: os.Getenv("HUB_TELEGRAM_TOKEN"), TelegramChat: os.Getenv("HUB_TELEGRAM_CHAT"), Interval: 15 * time.Minute, Timeout: 20 * time.Second, Retention: 90 * 24 * time.Hour, Threshold: 80}
+	if os.Getenv("HUB_TOKEN") != "" {
+		return c, errors.New("HUB_TOKEN is obsolete; create a private access key with key create")
+	}
+	var e error
+	if c.Interval, e = duration("HUB_INTERVAL", c.Interval); e != nil {
+		return c, e
+	}
+	if c.Timeout, e = duration("HUB_TIMEOUT", c.Timeout); e != nil {
+		return c, e
+	}
+	if c.Retention, e = duration("HUB_RETENTION", c.Retention); e != nil {
+		return c, e
+	}
+	if v := os.Getenv("HUB_THRESHOLD"); v != "" {
+		c.Threshold, e = strconv.ParseFloat(v, 64)
+		if e != nil || math.IsNaN(c.Threshold) || math.IsInf(c.Threshold, 0) || c.Threshold <= 0 || c.Threshold > 100 {
+			return c, errors.New("HUB_THRESHOLD must be in (0,100]")
+		}
+	}
+	switch os.Getenv("HUB_CODEX_ENABLED") {
+	case "", "false":
+	case "true":
+		c.Enabled = true
+	default:
+		return c, errors.New("HUB_CODEX_ENABLED must be true or false")
+	}
+	if c.Interval < 5*time.Minute || c.Interval > 24*time.Hour || c.Timeout < time.Second || c.Timeout > time.Minute || c.Retention < 24*time.Hour || c.Retention > 3650*24*time.Hour {
+		return c, errors.New("interval 5m..24h, timeout 1s..1m and retention 24h..87600h required")
+	}
+	_, port, e := net.SplitHostPort(c.Listen)
+	if e != nil {
+		return c, errors.New("invalid HUB_LISTEN")
+	}
+	n, e := strconv.Atoi(port)
+	if e != nil || n < 1 || n > 65535 {
+		return c, errors.New("HUB_LISTEN requires a port in 1..65535")
+	}
+	if !validID(c.CodexSource) || !validLabel(c.CodexLabel) {
+		return c, errors.New("invalid Codex source or label")
+	}
+	if c.Enabled && !validID(c.CodexSpace) {
+		return c, errors.New("HUB_CODEX_SPACE must identify an active key")
+	}
+	if c.Discord != "" {
+		u, e := url.Parse(c.Discord)
+		if e != nil || u.Scheme != "https" || u.Hostname() != "discord.com" || !strings.HasPrefix(u.Path, "/api/webhooks/") {
+			return c, errors.New("invalid Discord webhook URL")
+		}
+	}
+	if (c.TelegramToken == "") != (c.TelegramChat == "") || (c.TelegramToken != "" && (!safeName(c.TelegramToken) || !safeName(c.TelegramChat) || strings.ContainsAny(c.TelegramToken, "/?#"))) {
+		return c, errors.New("invalid Telegram configuration")
+	}
+	if (c.Discord != "" || c.TelegramToken != "") && !validID(c.AlertSpace) {
+		return c, errors.New("HUB_ALERT_SPACE must identify the one space receiving notifications")
+	}
+	return c, nil
+}
 
 type Service struct {
 	C        Config
@@ -116,7 +134,9 @@ type Service struct {
 	Client   *http.Client
 	Collect  func(context.Context, string) (Observation, error)
 	verified atomic.Bool
+	notifyMu sync.Mutex
 }
+type contextKey struct{}
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -125,36 +145,37 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(v)
 	}
+	space := func(r *http.Request) string { return r.Context().Value(contextKey{}).(string) }
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.Store.db.PingContext(r.Context()); err != nil {
+		if s.Store.db.PingContext(r.Context()) != nil {
 			http.Error(w, "database unavailable", 503)
 			return
 		}
 		write(w, map[string]string{"status": "ok"})
 	})
-	mux.HandleFunc("GET /v1/providers", func(w http.ResponseWriter, r *http.Request) {
-		d, e := s.Store.Diagnostic()
+	sources := func(w http.ResponseWriter, r *http.Request) {
+		v, e := s.Store.Sources(space(r))
 		if e != nil {
 			http.Error(w, "storage error", 500)
 			return
 		}
-		status := "disabled"
-		if s.C.Enabled {
-			status = "configured"
-			if d["error"] != "" {
-				status = "error"
-			}
-		}
-		write(w, []any{map[string]any{"provider": "codex", "source": "codex-app-server", "status": status, "diagnostic": d}})
-	})
+		write(w, v)
+	}
+	mux.HandleFunc("GET /v1/sources", sources)
+	mux.HandleFunc("GET /v1/providers", sources)
 	mux.HandleFunc("GET /v1/latest", func(w http.ResponseWriter, r *http.Request) {
-		v, e := s.Store.Latest(2 * s.C.Interval)
+		filter := r.URL.Query().Get("source")
+		if filter != "" && !validID(filter) {
+			http.Error(w, "invalid source", 400)
+			return
+		}
+		v, e := s.Store.Latest(space(r), filter, 2*s.C.Interval)
 		if e != nil {
 			http.Error(w, "storage error", 500)
 			return
 		}
-		if !s.C.Enabled || !s.verified.Load() {
-			for i := range v {
+		for i := range v {
+			if v[i].Origin == "hub" && (!s.C.Enabled || space(r) != s.C.CodexSpace || v[i].Source != s.C.CodexSource || !s.verified.Load()) {
 				v[i].Status = "stale"
 			}
 		}
@@ -170,35 +191,129 @@ func (s *Service) Handler() http.Handler {
 				return
 			}
 		}
-		v, e := s.Store.History(n, 0)
+		filter := r.URL.Query().Get("source")
+		if filter != "" && !validID(filter) {
+			http.Error(w, "invalid source", 400)
+			return
+		}
+		v, e := s.Store.History(space(r), filter, n)
 		if e != nil {
 			http.Error(w, "storage error", 500)
 			return
 		}
 		write(w, v)
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/health" && s.C.Token != "" {
-			header := r.Header.Get("Authorization")
-			v := strings.TrimPrefix(header, "Bearer ")
-			if !strings.HasPrefix(header, "Bearer ") || subtle.ConstantTimeCompare([]byte(v), []byte(s.C.Token)) != 1 {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-				http.Error(w, "unauthorized", 401)
-				return
+	mux.HandleFunc("POST /v1/observations", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		var input InputObservation
+		if e := dec.Decode(&input); e != nil {
+			http.Error(w, "invalid observation", 400)
+			return
+		}
+		var extra any
+		if e := dec.Decode(&extra); e != io.EOF {
+			http.Error(w, "invalid observation", 400)
+			return
+		}
+		ms, e := input.Measurements(time.Now())
+		if e != nil {
+			http.Error(w, "invalid observation", 400)
+			return
+		}
+		data, _ := json.Marshal(input)
+		hash := sha256.Sum256(data)
+		created, latest, e := s.Store.SaveObservation(space(r), input.SourceID, input.Label, input.Provider, "client", input.ID, input.ObservedAt, ms, hash[:], s.C.Retention)
+		if errors.Is(e, ErrConflict) {
+			http.Error(w, "source or observation conflict", 409)
+			return
+		}
+		if errors.Is(e, ErrUnauthorized) {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		if e != nil {
+			http.Error(w, "storage error", 500)
+			return
+		}
+		if created && latest && time.Since(input.ObservedAt) <= 2*s.C.Interval {
+			for _, m := range ms {
+				s.notify(r.Context(), space(r), m)
 			}
 		}
-		mux.ServeHTTP(w, r)
+		write(w, map[string]any{"accepted": true, "duplicate": !created})
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		header := r.Header.Get("Authorization")
+		if !strings.HasPrefix(header, "Bearer ") {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		id, e := s.Store.Authenticate(strings.TrimPrefix(header, "Bearer "))
+		if e != nil {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, id)))
 	})
 }
 
+type InputWindow struct {
+	Bucket        string     `json:"bucket"`
+	Window        string     `json:"window"`
+	Kind          string     `json:"kind"`
+	WindowMinutes int        `json:"window_minutes"`
+	Used          *float64   `json:"used_percent"`
+	ResetsAt      *time.Time `json:"resets_at,omitempty"`
+}
+type InputObservation struct {
+	ID         string        `json:"id"`
+	SourceID   string        `json:"source_id"`
+	Label      string        `json:"label"`
+	Provider   string        `json:"provider"`
+	ObservedAt time.Time     `json:"observed_at"`
+	Windows    []InputWindow `json:"windows"`
+}
+
+func (o InputObservation) Measurements(now time.Time) ([]Measurement, error) {
+	if !validID(o.ID) || !validID(o.SourceID) || !validID(o.Provider) || !validLabel(o.Label) || o.ObservedAt.IsZero() || o.ObservedAt.After(now.Add(2*time.Minute)) || o.ObservedAt.Before(now.Add(-365*24*time.Hour)) || len(o.Windows) == 0 || len(o.Windows) > 32 {
+		return nil, errors.New("invalid observation")
+	}
+	seen := map[string]bool{}
+	out := make([]Measurement, 0, len(o.Windows))
+	for _, w := range o.Windows {
+		if !validID(w.Bucket) || !validID(w.Window) || (w.Kind != "subscription" && w.Kind != "api" && w.Kind != "estimate") || w.WindowMinutes <= 0 || w.WindowMinutes > 5256000 || w.Used == nil || math.IsNaN(*w.Used) || math.IsInf(*w.Used, 0) || *w.Used < 0 || *w.Used > 100 {
+			return nil, errors.New("invalid window")
+		}
+		k := w.Bucket + "/" + w.Window
+		if seen[k] {
+			return nil, errors.New("duplicate window")
+		}
+		seen[k] = true
+		if w.ResetsAt != nil && (w.ResetsAt.IsZero() || w.ResetsAt.Before(now.Add(-365*24*time.Hour)) || w.ResetsAt.After(now.Add(10*365*24*time.Hour))) {
+			return nil, errors.New("invalid reset")
+		}
+		out = append(out, Measurement{Origin: "client", Provider: o.Provider, Source: o.SourceID, Kind: w.Kind, Bucket: w.Bucket, Window: w.Window, WindowMinutes: w.WindowMinutes, Unit: "percent", Used: *w.Used, Remaining: 100 - *w.Used, ResetsAt: w.ResetsAt, CollectedAt: o.ObservedAt.UTC(), Provenance: "client-reported; not verified by hub"})
+	}
+	return out, nil
+}
 func (s *Service) Run(ctx context.Context) {
-	if !s.C.Enabled {
+	if !s.C.Enabled && s.C.AlertSpace == "" {
 		return
 	}
 	for {
-		s.poll(ctx)
-		jitter := time.Duration(rand.Int64N(int64(s.C.Interval/10) + 1))
-		timer := time.NewTimer(s.C.Interval + jitter)
+		if s.C.Enabled {
+			s.poll(ctx)
+		}
+		s.retryAlerts(ctx)
+		timer := time.NewTimer(s.C.Interval + time.Duration(rand.Int64N(int64(s.C.Interval/10)+1)))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -207,198 +322,78 @@ func (s *Service) Run(ctx context.Context) {
 		}
 	}
 }
+
+// Retry only while the observation is fresh; no recovery is inferred from stale data.
+func (s *Service) retryAlerts(ctx context.Context) {
+	if s.C.AlertSpace == "" || !s.Store.Active(s.C.AlertSpace) {
+		return
+	}
+	rows, e := s.Store.Latest(s.C.AlertSpace, "", 2*s.C.Interval)
+	if e != nil {
+		return
+	}
+	for _, v := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		if v.Status != "ok" {
+			continue
+		}
+		if v.Origin == "hub" && (!s.C.Enabled || s.C.CodexSpace != s.C.AlertSpace || !s.verified.Load()) {
+			continue
+		}
+		s.notify(ctx, s.C.AlertSpace, v.Measurement)
+	}
+}
+
 func (s *Service) poll(ctx context.Context) {
 	s.verified.Store(false)
+	if !s.Store.Active(s.C.CodexSpace) {
+		log.Print("Codex space unavailable or revoked")
+		return
+	}
 	cctx, cancel := context.WithTimeout(ctx, s.C.Timeout)
-	observation, err := s.Collect(cctx, s.C.CodexBinary)
-	ms := observation.Measurements
+	obs, e := s.Collect(cctx, s.C.CodexBinary)
 	cancel()
 	if ctx.Err() != nil {
 		return
 	}
-	at := time.Now().UTC()
-	if err == nil && observation.identity == "" {
-		err = errors.New("identity unverified")
+	if e == nil && (obs.identity == "" || len(obs.Measurements) == 0) {
+		e = errors.New("identity or quota unavailable")
 	}
-	if err == nil {
-		alias, e := s.Store.IdentityAlias(observation.identity)
-		if e != nil {
-			err = errors.New("identity storage unavailable")
-		} else {
-			for i := range ms {
-				ms[i].Account = alias
-			}
-		}
-	}
-	if err == nil && len(ms) == 0 {
-		err = errors.New("no quota windows available")
-	}
-	for i := range ms {
-		ms[i].Instance = s.C.Instance
-	}
-	problem := ""
-	if err != nil {
-		problem = err.Error()
-		ms = nil
-		log.Printf("collection failed: %s", problem)
-	} else if len(ms) > 0 {
-		at = ms[0].CollectedAt
-	}
-	if err = s.Store.Save(ms, at, problem, s.C.Retention); err != nil {
-		log.Print("storage error saving collection")
+	if e != nil {
+		_ = s.Store.Failure(s.C.CodexSpace, s.C.CodexSource, s.C.CodexLabel, "codex", "hub", e.Error())
+		log.Print("Codex collection failed")
 		return
 	}
-	if problem != "" {
+	alias, e := s.Store.IdentityAlias(s.C.CodexSpace, obs.identity)
+	if e != nil {
+		log.Print("identity storage error")
+		return
+	}
+	at := obs.Measurements[0].CollectedAt
+	for i := range obs.Measurements {
+		m := &obs.Measurements[i]
+		m.Account = alias
+		m.Source = s.C.CodexSource
+		m.Instance = ""
+		m.Origin = "hub"
+	}
+	event, e := randomHex(16)
+	if e != nil {
+		return
+	}
+	b, _ := json.Marshal(obs.Measurements)
+	hash := sha256.Sum256(b)
+	_, latest, e := s.Store.SaveObservation(s.C.CodexSpace, s.C.CodexSource, s.C.CodexLabel, "codex", "hub", event, at, obs.Measurements, hash[:], s.C.Retention)
+	if e != nil {
+		log.Print("Codex storage failed")
 		return
 	}
 	s.verified.Store(true)
-	for _, m := range ms {
-		s.notify(ctx, m)
-	}
-}
-func (s *Service) notify(ctx context.Context, m Measurement) {
-	type dest struct {
-		name, url string
-		payload   any
-	}
-	text := fmt.Sprintf("Zanryo: %s %s %s %.1f%% used (threshold %.1f%%)", m.Provider, m.Bucket, m.Window, m.Used, s.C.Threshold)
-	ds := []dest{}
-	if s.C.Discord != "" {
-		ds = append(ds, dest{"discord", s.C.Discord, map[string]string{"content": text}})
-	}
-	if s.C.TelegramToken != "" {
-		ds = append(ds, dest{"telegram", "https://api.telegram.org/bot" + s.C.TelegramToken + "/sendMessage", map[string]string{"chat_id": s.C.TelegramChat, "text": text}})
-	}
-	for _, d := range ds {
-		now := time.Now()
-		cooldown, e := s.Store.Cooldown(d.name)
-		if e != nil || now.Before(cooldown) {
-			continue
-		}
-		a, e := s.Store.AlertState(key(m), d.name)
-		if e != nil {
-			log.Print("alert state unavailable")
-			continue
-		}
-		high := m.Used >= s.C.Threshold
-		cycle := ""
-		if m.ResetsAt != nil {
-			cycle = stamp(*m.ResetsAt)
-		}
-		newCycle := false
-		if high && a.High && a.Cycle != "" && cycle != "" {
-			previous, e1 := time.Parse(time.RFC3339Nano, a.Cycle)
-			next, e2 := time.Parse(time.RFC3339Nano, cycle)
-			newCycle = e1 == nil && e2 == nil && next.After(previous) && !m.CollectedAt.Before(previous)
-		}
-		if a.High == high && !newCycle {
-			if high && a.Cycle == "" && cycle != "" {
-				a.Cycle = cycle
-				_ = s.Store.SetAlert(key(m), d.name, a)
-			}
-			if a.Event != "" {
-				a.Event = ""
-				a.PendingUntil = ""
-				a.Attempts = 0
-				_ = s.Store.SetAlert(key(m), d.name, a)
-			}
-			continue
-		}
-		event := fmt.Sprintf("%t/%s", high, cycle)
-		// A moving reset timestamp alone is not a new period or a new retry budget.
-		prefix := fmt.Sprintf("%t/", high)
-		if a.Event != "" && strings.HasPrefix(a.Event, prefix) && a.Event != event {
-			oldCycle := strings.TrimPrefix(a.Event, prefix)
-			prior, e1 := time.Parse(time.RFC3339Nano, oldCycle)
-			next, e2 := time.Parse(time.RFC3339Nano, cycle)
-			if e1 != nil || e2 != nil || m.CollectedAt.Before(prior) || !next.After(prior) {
-				event = a.Event
-			}
-		}
-		if a.Event != event {
-			a.Event = event
-			a.Attempts = 0
-			a.PendingUntil = ""
-		}
-		if a.Attempts >= 3 {
-			continue
-		}
-		if until, e := time.Parse(time.RFC3339Nano, a.PendingUntil); e == nil && now.Before(until) {
-			continue
-		}
-		if !high {
-			text = fmt.Sprintf("Zanryo: %s %s %s below threshold: %.1f%% used", m.Provider, m.Bucket, m.Window, m.Used)
-			if d.name == "discord" {
-				d.payload = map[string]string{"content": text}
-			} else {
-				d.payload = map[string]string{"chat_id": s.C.TelegramChat, "text": text}
-			}
-		}
-		// Persist the attempt before sending: a crash or timeout has an uncertain outcome.
-		a.Attempts++
-		a.PendingUntil = stamp(now.Add(6 * time.Hour))
-		if e = s.Store.SetAlert(key(m), d.name, a); e != nil {
-			log.Print("alert state write failed")
-			continue
-		}
-		b, _ := json.Marshal(d.payload)
-		req, e := http.NewRequestWithContext(ctx, "POST", d.url, bytes.NewReader(b))
-		if e != nil {
-			log.Printf("%s alert configuration invalid", d.name)
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, e := s.Client.Do(req)
-		if e != nil {
-			log.Printf("%s alert delivery uncertain", d.name)
-			continue
-		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			if resp.StatusCode == http.StatusTooManyRequests {
-				until := now.Add(retryDelay(resp.Header.Get("Retry-After"), s.C.Interval))
-				a.PendingUntil = stamp(until)
-				if e = s.Store.SetCooldown(d.name, until); e != nil {
-					log.Print("alert cooldown write failed")
-				}
-				if e = s.Store.SetAlert(key(m), d.name, a); e != nil {
-					log.Print("alert state write failed")
-				}
-			}
-			log.Printf("%s alert rejected (HTTP %d)", d.name, resp.StatusCode)
-			continue
-		}
-		a.High = high
-		a.Cycle = cycle
-		a.Event = ""
-		a.PendingUntil = ""
-		a.Attempts = 0
-		if e = s.Store.SetAlert(key(m), d.name, a); e != nil {
-			log.Printf("%s alert state write failed; delivery uncertain", d.name)
+	if latest {
+		for _, m := range obs.Measurements {
+			s.notify(ctx, s.C.CodexSpace, m)
 		}
 	}
-}
-
-// retryDelay honours standard Retry-After values, with a bounded cooldown.
-func retryDelay(value string, fallback time.Duration) time.Duration {
-	if fallback <= 0 {
-		fallback = time.Minute
-	}
-	delay := fallback
-	if seconds, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && seconds >= 0 {
-		if seconds > 86400 {
-			seconds = 86400
-		}
-		delay = time.Duration(seconds) * time.Second
-	} else if when, err := http.ParseTime(value); err == nil {
-		delay = time.Until(when)
-	}
-	if delay < fallback {
-		delay = fallback
-	}
-	if delay > 24*time.Hour {
-		delay = 24 * time.Hour
-	}
-	return delay
 }

@@ -1,63 +1,73 @@
 # Zanryo Hub
 
-Service Go autonome ; aucune dépendance à Desktop. Le seul collecteur actuellement implémenté lit les limites d'abonnement ChatGPT signalées par `codex app-server`. Il est désactivé par défaut. Sans source, `/v1/providers` indique `disabled`, et les mesures sont des tableaux vides. Pas de collecte Claude ni de consommation API ; voir [recherche](../docs/hub-collection-research.md).
+Hub Go + SQLite autonome. Une clé Zanryo ouvre **un espace privé de quotas** : plusieurs appareils avec la même clé voient les mêmes sources ; chaque nouvelle clé crée un autre espace. Une clé Zanryo n'est pas un identifiant OpenAI ou Claude. Les routes de données exigent toujours `Authorization: Bearer <clé>`, même sur localhost ou derrière un proxy. `/health` révèle seulement la santé de SQLite. Aucune clé n'est créée automatiquement et un Hub vide reste sain.
 
-## Démarrage natif
+## Démarrer et créer une clé
 
-Avec Go 1.26.8 ou une version compatible et SQLite embarqué :
+Go 1.26.8 ou compatible :
 
 ```sh
 cd hub
-go run ./cmd/zanryo-hub
-curl http://127.0.0.1:8080/health
-curl http://127.0.0.1:8080/v1/providers
+go build -o bin/zanryo-hub ./cmd/zanryo-hub
+./bin/zanryo-hub key create "mon espace"
+./bin/zanryo-hub key list
+./bin/zanryo-hub
 ```
 
-Pour Codex, installer une version compatible de la CLI officielle, configurer sa session volontairement avec les moyens officiels, puis lancer le Hub sous le même utilisateur avec `HUB_CODEX_ENABLED=true`. `HUB_CODEX_BINARY` choisit le binaire. Le Hub lance `codex app-server`, sans prompt, et ne lit pas lui-même les fichiers d'authentification. Le processus Codex utilise néanmoins sa configuration et peut gérer ou renouveler sa session : exécuter uniquement si cela est acceptable. Ne pas activer simultanément plusieurs Hub sur la même session/source. Le collecteur vérifie `account/read` avant et après les limites, sans demander de renouvellement forcé. Il exige le type ChatGPT, un e-mail et `workspaceRouting.chatgptAccountId` (champ expérimental de la CLI). Si un champ manque ou change, la collecte échoue et les anciennes valeurs restent périmées. Aucun e-mail ni identifiant de workspace brut n'est enregistré : SQLite conserve une empreinte HMAC et un alias aléatoire par compte/workspace, avec une clé locale dans la même base. Cette pseudonymisation ne rend pas la base anonyme ; protégez et sauvegardez-la. Ce mécanisme dépend de la stabilité des champs de Codex et ne prouve pas une identité universelle : une version de CLI différente ou un compte sans e-mail peut être refusé. Avec la CLI 0.164.0, une lecture réelle native a été validée sur la VM. Les erreurs sont génériques.
+`key create` affiche une seule fois un JSON avec `id` et `key` (256 bits aléatoires). Copiez la clé dans un gestionnaire sûr ou dans le futur client ; le Hub n'en conserve qu'une empreinte SHA-256. `key list` affiche ID, libellé, création et révocation, jamais le secret. `zanryo-hub key revoke <id>` révoque immédiatement la clé pour les nouvelles requêtes. La révocation ne détruit pas l'espace ni son historique ; sans la clé, il n'est plus accessible par API. Aucun compte, mot de passe ou jeton d'administration global. Ces commandes exigent l'accès local au fichier SQLite ; protégez-le et limitez l'accès à l'hôte.
+
+Par défaut, le serveur écoute `127.0.0.1:7007` :
+
+```sh
+read -rs ZANRYO_KEY  # coller la clé, puis Entrée
+curl -H "Authorization: Bearer $ZANRYO_KEY" http://127.0.0.1:7007/v1/sources
+unset ZANRYO_KEY
+```
+
+Ne mettez pas les clés dans les URL, journaux, scripts partagés ou l'historique du shell. Un argument de commande peut être visible brièvement aux autres processus du même hôte ; utiliser un client qui protège les en-têtes en production. Gardez la clé et la sauvegarde SQLite privées. Un proxy accessible publiquement ne rend pas localhost privé : activez HTTPS et protégez aussi les chemins et journaux du proxy.
 
 ## Docker
 
-Depuis `hub/`, copier `.env.example` vers `.env`, remplacer le jeton par un secret aléatoire d'au moins 24 caractères, puis :
+Depuis `hub/` :
 
 ```sh
 docker compose up --build -d
-curl http://127.0.0.1:8080/health
-curl -H "Authorization: Bearer $HUB_TOKEN" http://127.0.0.1:8080/v1/providers
+docker compose exec hub zanryo-hub key create "mon espace"
+docker compose exec hub zanryo-hub key list
+# docker compose exec hub zanryo-hub key revoke <id>
 ```
 
-Exporter `HUB_TOKEN` dans le shell pour la commande curl ou utiliser un client adapté sans inscrire le jeton dans l'historique. Le port publié est limité à localhost ; le serveur écoute dans le réseau du conteneur et exige le jeton. Les valeurs fictives sont refusées. `HUB_HOST_PORT` et `HUB_CONTAINER_PORT` permettent de changer les ports ; le healthcheck utilise le port de `HUB_LISTEN`. L'image ne contient ni CLI ni session : l'activation seule ne suffit pas.
+Le port publié est `127.0.0.1:7007` ; `HUB_HOST_PORT` et `HUB_CONTAINER_PORT` changent respectivement les ports hôte et conteneur. Le healthcheck suit le port interne effectif. Le service tourne sans privilèges root, et le volume `hub-data` contient la base. `docker compose down` conserve le volume ; `down -v` le supprime : ne l'utiliser qu'après avoir identifié le volume Zanryo et décidé de perdre ses données. Pour une sauvegarde cohérente, arrêter le service et sauvegarder le volume complet ; il contient les quotas et des empreintes sensibles. Une base nouvellement créée reçoit les permissions 0600 ; vérifier séparément les permissions des répertoires et des bases existantes.
 
-### Codex dans Docker (facultatif)
+**Rupture de prototype : aucune migration.** Les bases Hub V1/V2 sont incompatibles avec ce schéma. Le Hub refuse de les ouvrir et ne les efface pas. Si elles doivent être abandonnées, arrêter le service, identifier puis sauvegarder ou supprimer manuellement uniquement son fichier SQLite et ses éventuels WAL/SHM, ou son volume dédié, avant de repartir avec une base vide. Les clés et l'historique antérieurs ne sont pas transférés.
 
-Préparer **une session distincte**, jamais le home ou les identifiants personnels existants. Fournir un exécutable Codex Linux statique ou compatible Alpine, fiable et compatible avec l'architecture du conteneur ; le wrapper Node de certaines installations n'est pas un tel exécutable. Préparer un répertoire vide privé destiné uniquement à cette session. Le fichier `compose.codex.yaml` monte le binaire en lecture seule et ce seul répertoire en lecture-écriture sous `CODEX_HOME` : Codex peut y écrire et renouveler sa session. Le répertoire doit être accessible à l'utilisateur non privilégié de l'image. Par exemple, après `docker compose build`, obtenir son UID/GID avec `docker compose run --rm --no-deps --entrypoint id hub` et attribuer les permissions nécessaires au répertoire dédié. Ne pas rendre les identifiants lisibles par d'autres utilisateurs.
+## Collecte Codex locale
 
-```sh
-export HUB_CODEX_BINARY_PATH=/chemin/absolu/vers/codex-compatible
-export HUB_CODEX_SESSION_DIR=/chemin/absolu/vers/session-dediee
-# L'opérateur peut authentifier cette session séparée par le mécanisme officiel.
-docker compose -f compose.yaml -f compose.codex.yaml run --rm --no-deps --entrypoint /opt/codex hub login --device-auth
-docker compose -f compose.yaml -f compose.codex.yaml up --build -d
+Pour rattacher une session locale à **un seul espace**, choisir son ID non secret dans `key list`, puis définir `HUB_CODEX_ENABLED=true` et `HUB_CODEX_SPACE=<id>`. `HUB_CODEX_SOURCE` (défaut `local-codex`) et `HUB_CODEX_LABEL` identifient la source ; `HUB_CODEX_BINARY` choisit la CLI. Le processus Codex doit être installé et authentifié pour l'utilisateur du Hub ; le Hub n'ouvre pas directement les fichiers de jetons et ne lance aucun prompt. Codex peut gérer et renouveler sa session. Le collecteur vérifie compte et workspace avant et après la lecture ; le champ workspace est expérimental, et une identité insuffisante est refusée. Les empreintes d'identité sont pseudonymisées par espace. Une modification d'identité crée un autre alias ; elle ne fusionne pas les historiques.
+
+L'image Docker ne contient ni CLI ni session. Le fichier facultatif `compose.codex.yaml` monte uniquement un binaire Codex Linux compatible Alpine en lecture seule et un répertoire `CODEX_HOME` **dédié** en lecture-écriture ; ne montez jamais tout le home. Configurez `HUB_CODEX_BINARY_PATH`, `HUB_CODEX_SESSION_DIR` et `HUB_CODEX_SPACE`, attribuez au répertoire les droits de l'utilisateur non root de l'image, puis authentifiez cette session distincte avec le mécanisme officiel avant de lancer `docker compose -f compose.yaml -f compose.codex.yaml up -d`. Le fonctionnement authentifié en conteneur n'a pas été validé ; le binaire doit être compatible avec l'architecture et les bibliothèques de l'image.
+
+## API et ingestion
+
+Toutes les requêtes de données utilisent la clé Bearer ; aucun identifiant d'espace fourni par le client n'est accepté comme autorité. Les données suivantes sont limitées à l'espace de cette clé :
+
+- `GET /v1/sources` (ou `/v1/providers`) : sources, libellés, provenance, dernier essai et erreur.
+- `GET /v1/latest?source=<id>` : dernières mesures et statut `ok`/`stale`. Le filtre `source` est facultatif et ne peut accéder qu'à cet espace. Une fenêtre absente d'une observation ultérieure, une erreur de collecte ou une valeur trop ancienne deviennent périmées.
+- `GET /v1/history?source=<id>&limit=100` : historique, maximum 500 ; le filtre est facultatif.
+- `POST /v1/observations` : observation normalisée d'un client. Taille maximale 64 Kio, une à 32 fenêtres. Identifiants `id`, `source_id`, `provider`, `bucket`, `window` : 1–64 caractères ASCII parmi lettres, chiffres, `.`, `_`, `-`. Libellé : 1–120 octets sans caractères de contrôle. Dates RFC 3339 ; l'observation ne peut pas dépasser deux minutes dans le futur ni dater de plus d'un an. Pour chaque fenêtre, `kind` vaut `subscription`, `api` ou `estimate`, `window_minutes` est positif et `used_percent` entre 0 et 100. `resets_at` est facultatif.
+
+Exemple de corps synthétique :
+
+```json
+{"id":"observation-1","source_id":"codex-pc","label":"Codex PC","provider":"codex","observed_at":"2026-10-27T10:00:00Z","windows":[{"bucket":"codex","window":"primary","kind":"subscription","window_minutes":300,"used_percent":25}]}
 ```
 
-Vérifier les permissions et la compatibilité de la CLI choisie ; ne pas copier la session personnelle dans l'image ou monter le home complet. Cette voie a été testée avec une CLI factice, pas avec une session Codex authentifiée dans Docker. Le mode natif est validé et reste la voie recommandée.
-Le volume nommé `hub-data` conserve SQLite. Pour sauvegarder de façon cohérente, arrêter le Hub puis copier le volume complet (base et éventuels fichiers WAL/SHM) ; restaurer dans un volume vide avec les mêmes permissions. Ne pas inclure ces fichiers dans Git. `docker compose down` conserve le volume ; `down -v` le supprime.
+Le client doit utiliser une date actuelle et un ID d'observation stable : répéter un ID avec le même contenu renvoie `duplicate: true`, le réutiliser avec un contenu différent renvoie 409. Une source a un ID stable propre à un compte/installation ; créer deux IDs pour deux comptes du même fournisseur. Un ID déjà lié à un fournisseur ou à une origine différente ne peut pas être repris. Les mesures envoyées par un client sont toujours étiquetées `origin: client`, `client-reported; not verified by hub` ; le Hub ne vérifie pas leur authenticité. Les mesures du collecteur local portent `origin: hub`. Ne jamais envoyer de cookies, de tokens fournisseur ou d'identifiants sensibles. Le client doit créer un nouvel ID de source lorsqu'il change de compte : l'API ne peut pas vérifier elle-même l'identité fournisseur rapportée. Les reçus d'ID sont conservés pour l'idempotence même après la rétention de l'historique.
 
-## Configuration
+## Alertes et configuration
 
-Variables : `HUB_LISTEN` (défaut `127.0.0.1:8080`), `HUB_TOKEN`, `HUB_DB` (défaut `./zanryo.db`), `HUB_CODEX_ENABLED` (`false`), `HUB_INSTANCE` (`default`, identifiant local choisi par l’opérateur), `HUB_CODEX_BINARY` (`codex`), `HUB_INTERVAL` (`15m`, `5m`–`24h`), `HUB_TIMEOUT` (`20s`, 1–60s), `HUB_RETENTION` (`2160h`, 24h–87600h), `HUB_THRESHOLD` (pourcentage utilisé, `80`). Une écoute non locale exige un jeton non fictif d'au moins 24 caractères. Prévoir TLS via un proxy de confiance pour tout trafic réseau ; le jeton bearer n'est pas chiffré par le Hub. Le healthcheck public ne révèle aucun quota.
+Les sorties globales facultatives sont **obligatoirement rattachées à un seul espace** par `HUB_ALERT_SPACE=<id>` : `HUB_DISCORD_WEBHOOK`, ou `HUB_TELEGRAM_TOKEN` et `HUB_TELEGRAM_CHAT`. Les autres espaces ne déclenchent aucune notification sur ces destinations. `HUB_THRESHOLD` règle le seuil de pourcentage utilisé (80 par défaut). Les alertes client indiquent leur origine rapportée. Une nouvelle période critique n'est annoncée qu'après preuve d'un reset ; une récupération exige une mesure fraîche sous le seuil. Une destination modifiée possède son propre état, identifié par HMAC sans stocker l'URL ou le token dans SQLite.
 
-Notifications facultatives : `HUB_DISCORD_WEBHOOK`, ou les deux `HUB_TELEGRAM_TOKEN` et `HUB_TELEGRAM_CHAT`. Une configuration partielle/invalide empêche le démarrage. L'état des transitions est conservé par compte, fenêtre et destination. Si un reset connu est passé et qu'un reset ultérieur est observé, une nouvelle période critique peut déclencher une nouvelle alerte ; sans preuve de période, aucune nouvelle période n'est supposée. Une récupération exige une mesure valide sous le seuil.
+Les 429 utilisent `Retry-After` et un backoff exponentiel borné ; ils ne consomment pas les trois tentatives prévues pour les résultats incertains. Les cooldowns sont persistants. Le Hub réessaie périodiquement tant que l'observation est fraîche ; en cas de timeout après réception, il attend six heures et limite les tentatives incertaines à trois par transition. Les webhooks ne garantissent pas une livraison exactement une fois. Ne surveillez pas la même source avec des alertes actives sur plusieurs appareils si les doublons sont indésirables.
 
-Avant chaque envoi, la tentative est enregistrée : un timeout ou un arrêt peut avoir livré le message sans confirmation. Le Hub attend six heures avant une nouvelle tentative incertaine et en limite le nombre à trois par transition. Pour HTTP 429, le délai `Retry-After` est respecté entre l'intervalle de collecte et 24 heures et conservé en base par destination. Un changement d'état peut abandonner une tentative non confirmée. Ces règles limitent les doublons et peuvent perdre une notification ; les webhooks ne garantissent pas l'exactement-une-fois. Éviter les notifications doubles en désactivant la même alerte sur Desktop ou sur Hub.
-## API en lecture seule
-
-`GET /health` vérifie SQLite. Les routes suivantes exigent `Authorization: Bearer <jeton>` si configuré :
-
-- `GET /v1/providers` : source, activation et dernier diagnostic.
-- `GET /v1/latest` : dernière mesure par compte local, bucket et fenêtre, avec `ok` ou `stale`, dernière tentative et erreur générique. Le nouveau champ `account` est un alias aléatoire local, stable tant que la base est conservée. Une fenêtre absente d'une réponse ultérieure devient périmée, sans être remplacée par zéro.
-- `GET /v1/history?limit=100` : observations les plus récentes, maximum 500.
-
-Les mesures indiquent abonnement, provenance, fenêtre, pourcentage **utilisé**, restant calculé et reset seulement s'il est fourni. La rétention est appliquée lors des collectes : 90 jours par défaut avec au moins la dernière mesure de chaque fenêtre. Les valeurs ne sont pas une preuve d'accès futur ni un budget API. Les échecs conservent la dernière valeur ; le diagnostic fournisseur indique l'erreur même sans mesure précédente. Une seule boucle séquentielle évite les collectes concurrentes ; les échecs, y compris une éventuelle limitation 429 transmise par la CLI, attendent au moins l'intervalle suivant avec jitter. Les réponses RPC ne fournissent pas de `Retry-After` exploitable par ce Hub. Aucun retry immédiat, aucune requête d'inférence.
-
-
-La migration automatique du schéma V1 vers V2 conserve les historiques et alertes existants. Les observations V1, sans identité vérifiable, restent visibles mais toujours `stale` ; elles ne sont pas fusionnées avec les nouvelles. Après un redémarrage, les valeurs sont périmées jusqu'à une nouvelle collecte valide. La conservation de la base complète préserve la clé locale et les alias ; une nouvelle base crée de nouveaux alias.
+Autres variables : `HUB_LISTEN`, `HUB_DB`, `HUB_INTERVAL` (15m, entre 5m et 24h), `HUB_TIMEOUT` (20s, 1–60s), `HUB_RETENTION` (2160h, 24h–87600h). `HUB_TOKEN` de l'ancien prototype est refusé. Pas de TLS intégré : voir [déploiement](../docs/deployment/hub.md) pour LAN, Nginx, Caddy et GoProxify. Pour tester avec une session Codex réelle déjà authentifiée, `HUB_LIVE_TEST=1 go test -run '^TestLiveCodexToPrivateAPI$' -count=1 -v ./internal/hub` ; ce test utilise une base temporaire et un transport d'alerte factice.

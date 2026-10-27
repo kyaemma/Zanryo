@@ -2,20 +2,22 @@ services:
   hub:
     build: .
     environment:
-      HUB_LISTEN: 0.0.0.0:${HUB_CONTAINER_PORT:-8080}
-      HUB_TOKEN: ${HUB_TOKEN:?Set HUB_TOKEN to a random value of at least 24 characters}
+      HUB_LISTEN: 0.0.0.0:${HUB_CONTAINER_PORT:-7007}
       HUB_CODEX_ENABLED: ${HUB_CODEX_ENABLED:-false}
-      HUB_INSTANCE: ${HUB_INSTANCE:-default}
+      HUB_CODEX_SPACE: ${HUB_CODEX_SPACE:-}
+      HUB_CODEX_SOURCE: ${HUB_CODEX_SOURCE:-local-codex}
+      HUB_CODEX_LABEL: ${HUB_CODEX_LABEL:-Codex local}
       HUB_INTERVAL: ${HUB_INTERVAL:-15m}
       HUB_TIMEOUT: ${HUB_TIMEOUT:-20s}
       HUB_RETENTION: ${HUB_RETENTION:-2160h}
       HUB_CODEX_BINARY: ${HUB_CODEX_BINARY:-codex}
       HUB_THRESHOLD: ${HUB_THRESHOLD:-80}
+      HUB_ALERT_SPACE: ${HUB_ALERT_SPACE:-}
       HUB_DISCORD_WEBHOOK: ${HUB_DISCORD_WEBHOOK:-}
       HUB_TELEGRAM_TOKEN: ${HUB_TELEGRAM_TOKEN:-}
       HUB_TELEGRAM_CHAT: ${HUB_TELEGRAM_CHAT:-}
     ports:
-      - "127.0.0.1:${HUB_HOST_PORT:-8080}:${HUB_CONTAINER_PORT:-8080}"
+      - "127.0.0.1:${HUB_HOST_PORT:-7007}:${HUB_CONTAINER_PORT:-7007}"
     volumes:
       - hub-data:/data
     restart: unless-stopped

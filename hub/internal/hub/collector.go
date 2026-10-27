@@ -15,6 +15,7 @@ import (
 
 // Measurement is an observed subscription window, never an inferred API budget.
 type Measurement struct {
+	Origin        string     `json:"origin"`
 	Account       string     `json:"account,omitempty"`
 	Instance      string     `json:"instance"`
 	Provider      string     `json:"provider"`
@@ -208,8 +209,4 @@ func CollectCodex(ctx context.Context, binary string) (Observation, error) {
 	return Observation{Measurements: ms, identity: identity}, nil
 }
 
-func key(m Measurement) string {
-	b, _ := json.Marshal([]string{m.Account, m.Instance, m.Provider, m.Source, m.Bucket, m.Window})
-	return string(b)
-}
 func safeName(s string) bool { return s != "" && !strings.ContainsAny(s, "\r\n") }

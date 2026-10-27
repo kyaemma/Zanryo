@@ -4,65 +4,50 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// Explicit opt-in: reads the existing Codex session and sends alerts only to a local fake.
-func TestLiveCodexToAPIAndLocalAlerts(t *testing.T) {
+// Explicit opt-in: reads the existing Codex session and uses only a local fake transport for alerts.
+func TestLiveCodexToPrivateAPI(t *testing.T) {
 	if os.Getenv("HUB_LIVE_TEST") != "1" {
 		t.Skip("requires explicit live quota-read opt-in")
 	}
-	var messages atomic.Int32
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { messages.Add(1); w.WriteHeader(http.StatusNoContent) }))
-	defer receiver.Close()
-	client := receiver.Client()
-	client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
-		r.URL.Scheme = "http"
-		r.URL.Host = strings.TrimPrefix(receiver.URL, "http://")
-		return http.DefaultTransport.RoundTrip(r)
-	})
-	store, e := OpenStore(filepath.Join(t.TempDir(), "live.db"))
-	if e != nil {
-		t.Fatal("temporary database unavailable")
-	}
-	defer store.Close()
-	svc := Service{C: Config{Enabled: true, Instance: "live-test", CodexBinary: "codex", Timeout: 30 * time.Second, Interval: 15 * time.Minute, Retention: 24 * time.Hour, Threshold: 0, Discord: "https://discord.com/api/webhooks/test", TelegramToken: "test", TelegramChat: "test"}, Store: store, Client: client, Collect: CollectCodex}
+	s := newStore(t)
+	space, key := newKey(t, s)
+	_, other := newKey(t, s)
+	var calls atomic.Int32
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+	})}
+	svc := Service{C: Config{Enabled: true, CodexBinary: "codex", CodexSpace: space, CodexSource: "local", CodexLabel: "local", AlertSpace: space, Discord: "https://discord.com/api/webhooks/fixture", Interval: 15 * time.Minute, Timeout: 30 * time.Second, Retention: 24 * time.Hour, Threshold: 0}, Store: s, Client: client, Collect: CollectCodex}
 	svc.poll(context.Background())
-	diag, e := store.Diagnostic()
-	if e != nil || diag["error"] != "" {
-		t.Fatalf("live collection failed: %s", diag["error"])
+	w := handlerCall(svc.Handler(), "GET", "/v1/latest", key, nil)
+	var v []Status
+	if json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v) == 0 {
+		t.Fatal("live Codex collection failed or unavailable")
 	}
-	w := httptest.NewRecorder()
-	svc.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/latest", nil))
-	var latest []Status
-	if e = json.Unmarshal(w.Body.Bytes(), &latest); e != nil || w.Code != 200 || len(latest) == 0 {
-		t.Fatal("live API returned no windows")
-	}
-	for _, v := range latest {
-		if v.Status != "ok" || v.Account == "" {
-			t.Fatal("live window not verified fresh")
+	for _, m := range v {
+		if m.Status != "ok" || m.Origin != "hub" || m.Account == "" {
+			t.Fatal("live state not fresh")
 		}
 	}
-	w = httptest.NewRecorder()
-	svc.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/history", nil))
+	w = handlerCall(svc.Handler(), "GET", "/v1/history", key, nil)
 	var history []json.RawMessage
-	if json.Unmarshal(w.Body.Bytes(), &history) != nil || len(history) != len(latest) {
+	if json.Unmarshal(w.Body.Bytes(), &history) != nil || len(history) != len(v) {
 		t.Fatal("live history mismatch")
 	}
-	if messages.Load() != int32(2*len(latest)) {
-		t.Fatal("fake notification count mismatch")
+	w = handlerCall(svc.Handler(), "GET", "/v1/latest", other, nil)
+	var isolated []Status
+	json.Unmarshal(w.Body.Bytes(), &isolated)
+	if len(isolated) != 0 {
+		t.Fatal("live data leaked")
 	}
-	for _, v := range latest {
-		svc.notify(context.Background(), v.Measurement)
+	if calls.Load() != int32(len(v)) {
+		t.Fatal("local fake notification mismatch")
 	}
-	if messages.Load() != int32(2*len(latest)) {
-		t.Fatal("live alert dedup failed")
-	}
-	t.Logf("live Codex: verified fresh windows=%d, history=%d, local fake deliveries=%d", len(latest), len(history), messages.Load())
+	t.Logf("live Codex: fresh windows=%d, history=%d, local fake alerts=%d, other space empty", len(v), len(history), calls.Load())
 }

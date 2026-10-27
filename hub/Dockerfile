@@ -11,6 +11,6 @@ RUN apk add --no-cache ca-certificates && addgroup -S hub && adduser -S -G hub h
 COPY --from=build /zanryo-hub /usr/local/bin/zanryo-hub
 USER hub
 ENV HUB_DB=/data/zanryo.db
-EXPOSE 8080
+EXPOSE 7007
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["zanryo-hub", "healthcheck"]
 ENTRYPOINT ["zanryo-hub"]

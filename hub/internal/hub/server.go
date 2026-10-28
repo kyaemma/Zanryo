@@ -131,14 +131,20 @@ func ConfigFromEnv() (Config, error) {
 }
 
 type Service struct {
-	C               Config
-	Store           *Store
-	Client          *http.Client
-	Collect         func(context.Context, string) (Observation, error)
-	verified        atomic.Bool
-	notifyMu        sync.Mutex
-	managedMu       sync.RWMutex
-	managedVerified map[string]bool
+	C                             Config
+	Store                         *Store
+	Client                        *http.Client
+	Collect                       func(context.Context, string) (Observation, error)
+	verified                      atomic.Bool
+	notifyMu                      sync.Mutex
+	managedMu                     sync.RWMutex
+	managedVerified               map[string]bool
+	deviceMu                      sync.Mutex
+	devices                       map[string]*deviceAttempt
+	deviceStarts                  map[string][]time.Time
+	deviceClosed                  bool
+	deviceWG                      sync.WaitGroup
+	deviceTTL, deviceStartTimeout time.Duration
 }
 
 func (s *Service) setManagedVerified(space, id string, verified bool) {
@@ -185,6 +191,7 @@ func (s *Service) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /v1/sources", sources)
 	mux.HandleFunc("GET /v1/providers", sources)
+	s.deviceRoutes(mux, space, write)
 	mux.HandleFunc("GET /v1/latest", func(w http.ResponseWriter, r *http.Request) {
 		filter := r.URL.Query().Get("source")
 		if filter != "" && !validID(filter) {
@@ -267,6 +274,7 @@ func (s *Service) Handler() http.Handler {
 		write(w, map[string]any{"accepted": true, "duplicate": !created})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.Path == "/health" {
 			mux.ServeHTTP(w, r)
 			return

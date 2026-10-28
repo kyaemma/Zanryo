@@ -74,6 +74,20 @@ func (s *Store) CreateManagedSource(c Config, space, id, label string) (string, 
 		err = ErrUnauthorized
 	}
 	if err == nil {
+		var count int
+		err = tx.QueryRow("SELECT count(*) FROM sources WHERE space=? AND id=?", space, id).Scan(&count)
+		if err == nil && count != 0 {
+			err = ErrConflict
+		}
+	}
+	if err == nil {
+		var count int
+		err = tx.QueryRow("SELECT count(*) FROM managed_codex WHERE space=?", space).Scan(&count)
+		if err == nil && count >= 128 {
+			err = ErrLimit
+		}
+	}
+	if err == nil {
 		_, err = tx.Exec("INSERT INTO sources(space,id,label,provider,origin) VALUES(?,?,?,'codex','hub')", space, id, label)
 	}
 	if err == nil {
@@ -87,6 +101,44 @@ func (s *Store) CreateManagedSource(c Config, space, id, label string) (string, 
 		return "", fmt.Errorf("cannot create managed source: %w", err)
 	}
 	return home, nil
+}
+
+func (s *Store) managedSource(space, id string) (managedSource, error) {
+	var x managedSource
+	err := s.db.QueryRow(`SELECT m.space,m.source,s.label,m.home_id,m.identity_alias FROM managed_codex m JOIN sources s ON s.space=m.space AND s.id=m.source JOIN spaces p ON p.id=m.space WHERE m.space=? AND m.source=? AND p.revoked=0`, space, id).Scan(&x.space, &x.id, &x.label, &x.homeID, &x.alias)
+	return x, err
+}
+
+func managedHome(c Config, x managedSource) (string, error) {
+	root, err := managedRoot(c)
+	if err != nil {
+		return "", err
+	}
+	if len(x.homeID) != 48 {
+		return "", errors.New("invalid Codex home")
+	}
+	for _, ch := range x.homeID {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+			return "", errors.New("invalid Codex home")
+		}
+	}
+	home := filepath.Join(root, x.homeID)
+	if err = privateDir(home, false); err != nil {
+		return "", err
+	}
+	return home, nil
+}
+
+func lockManagedHome(home string) (func(), error) {
+	fd, err := syscall.Open(filepath.Join(home, ".zanryo.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+	return func() { syscall.Flock(fd, syscall.LOCK_UN); syscall.Close(fd) }, nil
 }
 
 func (s *Store) managedSources() ([]managedSource, error) {
@@ -152,38 +204,17 @@ func (s *Service) collectManaged(ctx context.Context, x managedSource) {
 	if !s.Store.Active(x.space) {
 		return
 	}
-	root, err := managedRoot(s.C)
+	home, err := managedHome(s.C, x)
 	if err != nil {
-		s.managedFailure(x, errors.New("Codex data directory unavailable"))
-		return
-	}
-	// The name comes from random bytes persisted by the Hub, never from a client.
-	if len(x.homeID) != 48 {
-		s.managedFailure(x, errors.New("invalid Codex home"))
-		return
-	}
-	for _, c := range x.homeID {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			s.managedFailure(x, errors.New("invalid Codex home"))
-			return
-		}
-	}
-	home := filepath.Join(root, x.homeID)
-	if err = privateDir(home, false); err != nil {
 		s.managedFailure(x, errors.New("Codex home unavailable or insecure"))
 		return
 	}
-	fd, err := syscall.Open(filepath.Join(home, ".zanryo.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	unlock, err := lockManagedHome(home)
 	if err != nil {
-		s.managedFailure(x, errors.New("Codex home lock unavailable"))
-		return
-	}
-	defer syscall.Close(fd)
-	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		s.managedFailure(x, errors.New("Codex home busy"))
 		return
 	}
-	defer syscall.Flock(fd, syscall.LOCK_UN)
+	defer unlock()
 	cctx, cancel := context.WithTimeout(ctx, s.C.Timeout)
 	obs, err := collectCodex(cctx, s.C.CodexBinary, home)
 	cancel()

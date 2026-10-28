@@ -91,6 +91,7 @@ func main() {
 	defer cancel()
 	server.Shutdown(shutdown)
 	stop()
+	service.Close()
 	<-done
 	if failed {
 		os.Exit(1)

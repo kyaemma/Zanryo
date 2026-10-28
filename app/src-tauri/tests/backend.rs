@@ -464,6 +464,30 @@ async fn mock(mode: &str) -> Mock {
                         "{}".to_string(),
                         "Location: http://127.0.0.1:1/steal\r\n",
                     )
+                } else if [
+                    "get408",
+                    "get429",
+                    "latest408",
+                    "latest429",
+                    "post408",
+                    "post429",
+                ]
+                .contains(&mode.as_str())
+                    && ((mode.starts_with("get") && route.starts_with("GET /v1/sources "))
+                        || (mode.starts_with("latest") && route.starts_with("GET /v1/latest "))
+                        || (mode.starts_with("post") && route.starts_with("POST ")))
+                    && state
+                        .requests
+                        .iter()
+                        .filter(|request| request.0 == route)
+                        .count()
+                        == 1
+                {
+                    (
+                        if mode.ends_with("408") { 408 } else { 429 },
+                        "{}".to_string(),
+                        "",
+                    )
                 } else if mode == "post500" && route.starts_with("POST") {
                     (503, "{}".to_string(), "")
                 } else if mode == "409" && route.starts_with("POST") {
@@ -785,6 +809,72 @@ async fn prolonged_uncertain_posts_remain_retryable() {
         .collect();
     assert_eq!(posts.len(), 7);
     assert!(posts.iter().all(|p| p.2 == posts[0].2));
+}
+#[tokio::test]
+async fn http_408_and_429_are_retried_after_recovery() {
+    for mode in [
+        "get408",
+        "get429",
+        "latest408",
+        "latest429",
+        "post408",
+        "post429",
+    ] {
+        let mock = mock(mode).await;
+        let dir = tempfile::tempdir().unwrap();
+        let r = runtime(&dir);
+        r.save_config(Config {
+            hub: mock.config.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        r.set_key(KEY_A.into(), false).await.unwrap();
+        let obs = observation();
+        r.state.lock().await.data.pending.push(Pending {
+            observation: obs.clone(),
+            attempts: 0,
+            next_attempt: Utc::now(),
+            blocked: false,
+            error: None,
+        });
+        let error = r.hub_cycle(true).await.unwrap_err();
+        assert!(error.contains(&mode[mode.len() - 3..]), "{mode}: {error}");
+        {
+            let mut state = r.state.lock().await;
+            let pending = &mut state.data.pending[0];
+            assert!(!pending.blocked, "{mode}");
+            assert_eq!(
+                pending.attempts,
+                u32::from(mode.starts_with("post")),
+                "{mode}"
+            );
+            assert!(pending.next_attempt > Utc::now(), "{mode}");
+            assert_eq!(pending.observation, obs);
+            pending.next_attempt = Utc::now();
+        }
+        r.hub_cycle(true).await.unwrap();
+        assert_eq!(r.snapshot().await.pending_count, 0, "{mode}");
+        let state = mock.state.lock().await;
+        let posts: Vec<_> = state
+            .requests
+            .iter()
+            .filter(|request| request.0.starts_with("POST "))
+            .collect();
+        assert_eq!(
+            posts.len(),
+            if mode.starts_with("post") { 2 } else { 1 },
+            "{mode}"
+        );
+        assert!(
+            posts
+                .iter()
+                .all(|post| serde_json::from_slice::<Observation>(&post.2).unwrap() == obs)
+        );
+        if posts.len() == 2 {
+            assert_eq!(posts[0].2, posts[1].2);
+        }
+    }
 }
 #[tokio::test]
 async fn permanent_read_failure_blocks_without_post() {

@@ -129,7 +129,7 @@ l’historique ni de synchronisation des réglages/secrets.
 
 Retries persistants : mêmes IDs/corps, attente 60/120/240/480/900 s, puis 900 s
 entre les tentatives incertaines, dix observations dues par cycle. 401/409/autres
-4xx et redirections bloquent l’élément. Échec temporaire de lecture : attente de
+4xx (sauf 408 et 429 temporaires) et redirections bloquent l’élément. Échec temporaire de lecture : attente de
 60 s sans consommer de tentative POST ; refus permanent bloqué. Conflit visible
 sans boucle infinie ; abandon manuel de la file
 possible. File pleine : nouvelle mesure conservée uniquement localement avec

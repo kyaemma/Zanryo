@@ -138,6 +138,8 @@ impl Hub {
             match response.status().as_u16() {
                 200..=299 => (),
                 401 => return Err("Hub 401 : clé invalide ou révoquée.".into()),
+                408 => return Err("Hub 408 : délai dépassé ; réessayez plus tard.".into()),
+                429 => return Err("Hub 429 : trop de requêtes ; réessayez plus tard.".into()),
                 409 => {
                     return Err(
                         "Hub 409 : conflit de source ou d’observation ; envoi bloqué.".into(),

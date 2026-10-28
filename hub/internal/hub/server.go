@@ -24,6 +24,7 @@ import (
 
 type Config struct {
 	Listen, DB, CodexBinary, CodexSpace, CodexSource, CodexLabel, AlertSpace, Discord, TelegramToken, TelegramChat string
+	CodexDataDir                                                                                                   string
 	Enabled                                                                                                        bool
 	Interval, Timeout, Retention                                                                                   time.Duration
 	Threshold                                                                                                      float64
@@ -70,6 +71,7 @@ func validLabel(s string) bool {
 }
 func ConfigFromEnv() (Config, error) {
 	c := Config{Listen: env("HUB_LISTEN", "127.0.0.1:7007"), DB: env("HUB_DB", "./zanryo.db"), CodexBinary: env("HUB_CODEX_BINARY", "codex"), CodexSpace: os.Getenv("HUB_CODEX_SPACE"), CodexSource: env("HUB_CODEX_SOURCE", "local-codex"), CodexLabel: env("HUB_CODEX_LABEL", "Codex local"), AlertSpace: os.Getenv("HUB_ALERT_SPACE"), Discord: os.Getenv("HUB_DISCORD_WEBHOOK"), TelegramToken: os.Getenv("HUB_TELEGRAM_TOKEN"), TelegramChat: os.Getenv("HUB_TELEGRAM_CHAT"), Interval: 15 * time.Minute, Timeout: 20 * time.Second, Retention: 90 * 24 * time.Hour, Threshold: 80}
+	c.CodexDataDir = env("HUB_CODEX_DATA_DIR", c.DB+".codex")
 	if os.Getenv("HUB_TOKEN") != "" {
 		return c, errors.New("HUB_TOKEN is obsolete; create a private access key with key create")
 	}
@@ -129,13 +131,33 @@ func ConfigFromEnv() (Config, error) {
 }
 
 type Service struct {
-	C        Config
-	Store    *Store
-	Client   *http.Client
-	Collect  func(context.Context, string) (Observation, error)
-	verified atomic.Bool
-	notifyMu sync.Mutex
+	C               Config
+	Store           *Store
+	Client          *http.Client
+	Collect         func(context.Context, string) (Observation, error)
+	verified        atomic.Bool
+	notifyMu        sync.Mutex
+	managedMu       sync.RWMutex
+	managedVerified map[string]bool
 }
+
+func (s *Service) setManagedVerified(space, id string, verified bool) {
+	s.managedMu.Lock()
+	defer s.managedMu.Unlock()
+	if s.managedVerified == nil {
+		s.managedVerified = make(map[string]bool)
+	}
+	s.managedVerified[space+"/"+id] = verified
+}
+func (s *Service) isVerified(space, id string) bool {
+	if s.C.Enabled && space == s.C.CodexSpace && id == s.C.CodexSource && !s.Store.IsManaged(space, id) {
+		return s.verified.Load()
+	}
+	s.managedMu.RLock()
+	defer s.managedMu.RUnlock()
+	return s.managedVerified[space+"/"+id]
+}
+
 type contextKey struct{}
 
 func (s *Service) Handler() http.Handler {
@@ -175,7 +197,7 @@ func (s *Service) Handler() http.Handler {
 			return
 		}
 		for i := range v {
-			if v[i].Origin == "hub" && (!s.C.Enabled || space(r) != s.C.CodexSpace || v[i].Source != s.C.CodexSource || !s.verified.Load()) {
+			if v[i].Origin == "hub" && !s.isVerified(space(r), v[i].Source) {
 				v[i].Status = "stale"
 			}
 		}
@@ -305,13 +327,11 @@ func (o InputObservation) Measurements(now time.Time) ([]Measurement, error) {
 	return out, nil
 }
 func (s *Service) Run(ctx context.Context) {
-	if !s.C.Enabled && s.C.AlertSpace == "" {
-		return
-	}
 	for {
 		if s.C.Enabled {
 			s.poll(ctx)
 		}
+		s.pollManaged(ctx)
 		s.retryAlerts(ctx)
 		timer := time.NewTimer(s.C.Interval + time.Duration(rand.Int64N(int64(s.C.Interval/10)+1)))
 		select {
@@ -339,7 +359,7 @@ func (s *Service) retryAlerts(ctx context.Context) {
 		if v.Status != "ok" {
 			continue
 		}
-		if v.Origin == "hub" && (!s.C.Enabled || s.C.CodexSpace != s.C.AlertSpace || !s.verified.Load()) {
+		if v.Origin == "hub" && !s.isVerified(s.C.AlertSpace, v.Source) {
 			continue
 		}
 		s.notify(ctx, s.C.AlertSpace, v.Measurement)
@@ -348,6 +368,10 @@ func (s *Service) retryAlerts(ctx context.Context) {
 
 func (s *Service) poll(ctx context.Context) {
 	s.verified.Store(false)
+	if s.Store.IsManaged(s.C.CodexSpace, s.C.CodexSource) {
+		log.Print("Codex legacy source conflicts with managed source")
+		return
+	}
 	if !s.Store.Active(s.C.CodexSpace) {
 		log.Print("Codex space unavailable or revoked")
 		return
@@ -371,29 +395,36 @@ func (s *Service) poll(ctx context.Context) {
 		log.Print("identity storage error")
 		return
 	}
+	if e = s.saveCollected(ctx, s.C.CodexSpace, s.C.CodexSource, s.C.CodexLabel, alias, obs); e != nil {
+		log.Print("Codex storage failed")
+		return
+	}
+	s.verified.Store(true)
+}
+
+func (s *Service) saveCollected(ctx context.Context, space, source, label, alias string, obs Observation) error {
 	at := obs.Measurements[0].CollectedAt
 	for i := range obs.Measurements {
 		m := &obs.Measurements[i]
 		m.Account = alias
-		m.Source = s.C.CodexSource
+		m.Source = source
 		m.Instance = ""
 		m.Origin = "hub"
 	}
 	event, e := randomHex(16)
 	if e != nil {
-		return
+		return e
 	}
 	b, _ := json.Marshal(obs.Measurements)
 	hash := sha256.Sum256(b)
-	_, latest, e := s.Store.SaveObservation(s.C.CodexSpace, s.C.CodexSource, s.C.CodexLabel, "codex", "hub", event, at, obs.Measurements, hash[:], s.C.Retention)
+	_, latest, e := s.Store.SaveObservation(space, source, label, "codex", "hub", event, at, obs.Measurements, hash[:], s.C.Retention)
 	if e != nil {
-		log.Print("Codex storage failed")
-		return
+		return e
 	}
-	s.verified.Store(true)
 	if latest {
 		for _, m := range obs.Measurements {
-			s.notify(ctx, s.C.CodexSpace, m)
+			s.notify(ctx, space, m)
 		}
 	}
+	return nil
 }

@@ -63,7 +63,7 @@ func OpenStore(path string) (*Store, error) {
 		return fail(e)
 	}
 	const appID = 1514234447
-	if !((version == 0 && app == 0 && tables == 0) || (version == 3 && app == appID)) {
+	if !((version == 0 && app == 0 && tables == 0) || ((version == 3 || version == 4) && app == appID)) {
 		return fail(errors.New("incompatible database schema; stop the hub and manually reset its database after backup if desired"))
 	}
 	if _, e = db.Exec("PRAGMA journal_mode=WAL"); e != nil {
@@ -100,6 +100,21 @@ PRAGMA application_id=1514234447; PRAGMA user_version=3;`)
 		if e = tx.Commit(); e != nil {
 			return fail(e)
 		}
+		version = 3
+	}
+	if version == 3 {
+		tx, err := db.Begin()
+		if err != nil {
+			return fail(err)
+		}
+		_, err = tx.Exec(`CREATE TABLE managed_codex (space TEXT NOT NULL, source TEXT NOT NULL, home_id TEXT NOT NULL UNIQUE, identity_alias TEXT NOT NULL DEFAULT '', PRIMARY KEY(space,source), FOREIGN KEY(space,source) REFERENCES sources(space,id)); PRAGMA user_version=4;`)
+		if err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+		if err = tx.Commit(); err != nil {
+			return fail(err)
+		}
 	}
 	// Fail closed on malformed or partially initialized databases as well as old versions.
 	for _, q := range []string{
@@ -107,6 +122,7 @@ PRAGMA application_id=1514234447; PRAGMA user_version=3;`)
 		"SELECT space,id,label,provider,origin,last_observed,last_event,last_attempt,error FROM sources LIMIT 0",
 		"SELECT space,source,event,digest FROM events LIMIT 0", "SELECT id,space,source,event,metric,observed_at,data FROM measurements LIMIT 0",
 		"SELECT space,metric,destination,high,cycle,pending_until,event,attempts FROM alerts LIMIT 0", "SELECT space,destination,until_at,rate_count FROM cooldowns LIMIT 0",
+		"SELECT space,source,home_id,identity_alias FROM managed_codex LIMIT 0",
 	} {
 		rows, err := db.Query(q)
 		if err != nil {

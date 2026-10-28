@@ -47,6 +47,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "source" {
+		if err := sourceCommand(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	c, err := hub.ConfigFromEnv()
 	if err != nil {
 		log.Fatal(err)
@@ -89,6 +95,26 @@ func main() {
 	if failed {
 		os.Exit(1)
 	}
+}
+
+func sourceCommand(args []string) error {
+	if len(args) != 4 || args[0] != "create" {
+		return fmt.Errorf("usage: source create <space-id> <source-id> <label>")
+	}
+	c, err := hub.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	store, err := hub.OpenStore(c.DB)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	home, err := store.CreateManagedSource(c, args[1], args[2], args[3])
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]string{"id": args[2], "label": args[3], "codex_home": home})
 }
 
 func keyCommand(args []string) error {

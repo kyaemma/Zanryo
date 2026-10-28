@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -118,7 +119,14 @@ func accountIdentity(data []byte) (string, error) {
 
 // CollectCodex never logs RPC responses or persists raw account identifiers.
 func CollectCodex(ctx context.Context, binary string) (Observation, error) {
+	return collectCodex(ctx, binary, "")
+}
+
+func collectCodex(ctx context.Context, binary, home string) (Observation, error) {
 	cmd := exec.CommandContext(ctx, binary, "app-server", "--listen", "stdio://")
+	if home != "" {
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CODEX_HOME=" + home, "LANG=C.UTF-8"}
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return Observation{}, errors.New("cannot open codex stdin")

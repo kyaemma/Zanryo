@@ -1,0 +1,217 @@
+package hub
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+type managedSource struct{ space, id, label, homeID, alias string }
+
+// privateDir refuses symlinks, other owners, and group/world access.
+func privateDir(path string, create bool) error {
+	if create {
+		if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 || int(st.Uid) != os.Geteuid() {
+		return errors.New("Codex data directory must be private, owned by the Hub user, and not a symlink")
+	}
+	return nil
+}
+
+func managedRoot(c Config) (string, error) {
+	root, err := filepath.Abs(c.CodexDataDir)
+	if err != nil || c.CodexDataDir == "" {
+		return "", errors.New("invalid Codex data directory")
+	}
+	if err = privateDir(root, true); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+// CreateManagedSource is an operator-only local action. No credentials are copied.
+func (s *Store) CreateManagedSource(c Config, space, id, label string) (string, error) {
+	if !validID(space) || !validID(id) || !validLabel(label) || !s.Active(space) {
+		return "", errors.New("invalid source or inactive space")
+	}
+	if c.Enabled && c.CodexSpace == space && c.CodexSource == id {
+		return "", ErrConflict
+	}
+	root, err := managedRoot(c)
+	if err != nil {
+		return "", err
+	}
+	homeID, err := randomHex(24)
+	if err != nil {
+		return "", err
+	}
+	home := filepath.Join(root, homeID)
+	if err = os.Mkdir(home, 0700); err != nil {
+		return "", err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		os.Remove(home)
+		return "", err
+	}
+	defer tx.Rollback()
+	var active int
+	err = tx.QueryRow("SELECT count(*) FROM spaces WHERE id=? AND revoked=0", space).Scan(&active)
+	if err == nil && active != 1 {
+		err = ErrUnauthorized
+	}
+	if err == nil {
+		_, err = tx.Exec("INSERT INTO sources(space,id,label,provider,origin) VALUES(?,?,?,'codex','hub')", space, id, label)
+	}
+	if err == nil {
+		_, err = tx.Exec("INSERT INTO managed_codex(space,source,home_id) VALUES(?,?,?)", space, id, homeID)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		os.Remove(home)
+		return "", fmt.Errorf("cannot create managed source: %w", err)
+	}
+	return home, nil
+}
+
+func (s *Store) managedSources() ([]managedSource, error) {
+	rows, err := s.db.Query(`SELECT m.space,m.source,s.label,m.home_id,m.identity_alias FROM managed_codex m JOIN sources s ON s.space=m.space AND s.id=m.source JOIN spaces p ON p.id=m.space WHERE p.revoked=0 ORDER BY m.space,m.source`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []managedSource
+	for rows.Next() {
+		var x managedSource
+		if err = rows.Scan(&x.space, &x.id, &x.label, &x.homeID, &x.alias); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) pinManagedIdentity(x managedSource, alias string) error {
+	res, err := s.db.Exec(`UPDATE managed_codex SET identity_alias=? WHERE space=? AND source=? AND (identity_alias='' OR identity_alias=?)`, alias, x.space, x.id, alias)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("Codex identity changed; create a new source")
+	}
+	return nil
+}
+
+func (s *Service) pollManaged(ctx context.Context) {
+	rows, err := s.Store.managedSources()
+	if err != nil {
+		logManagedFailure()
+		return
+	}
+	for _, x := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		// The legacy collector owns its configured source, even after configuration changes.
+		if s.C.Enabled && x.space == s.C.CodexSpace && x.id == s.C.CodexSource {
+			s.managedFailure(x, errors.New("source conflicts with legacy collector"))
+			continue
+		}
+		s.collectManaged(ctx, x)
+	}
+}
+
+func logManagedFailure() { log.Print("managed Codex source listing failed") }
+
+func (s *Service) managedFailure(x managedSource, err error) {
+	s.setManagedVerified(x.space, x.id, false)
+	_ = s.Store.Failure(x.space, x.id, x.label, "codex", "hub", err.Error())
+}
+
+func (s *Service) collectManaged(ctx context.Context, x managedSource) {
+	s.setManagedVerified(x.space, x.id, false)
+	if !s.Store.Active(x.space) {
+		return
+	}
+	root, err := managedRoot(s.C)
+	if err != nil {
+		s.managedFailure(x, errors.New("Codex data directory unavailable"))
+		return
+	}
+	// The name comes from random bytes persisted by the Hub, never from a client.
+	if len(x.homeID) != 48 {
+		s.managedFailure(x, errors.New("invalid Codex home"))
+		return
+	}
+	for _, c := range x.homeID {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			s.managedFailure(x, errors.New("invalid Codex home"))
+			return
+		}
+	}
+	home := filepath.Join(root, x.homeID)
+	if err = privateDir(home, false); err != nil {
+		s.managedFailure(x, errors.New("Codex home unavailable or insecure"))
+		return
+	}
+	fd, err := syscall.Open(filepath.Join(home, ".zanryo.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		s.managedFailure(x, errors.New("Codex home lock unavailable"))
+		return
+	}
+	defer syscall.Close(fd)
+	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		s.managedFailure(x, errors.New("Codex home busy"))
+		return
+	}
+	defer syscall.Flock(fd, syscall.LOCK_UN)
+	cctx, cancel := context.WithTimeout(ctx, s.C.Timeout)
+	obs, err := collectCodex(cctx, s.C.CodexBinary, home)
+	cancel()
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil || obs.identity == "" || len(obs.Measurements) == 0 {
+		s.managedFailure(x, errors.New("Codex collection failed"))
+		return
+	}
+	alias, err := s.Store.IdentityAlias(x.space, obs.identity)
+	if err != nil {
+		s.managedFailure(x, errors.New("identity storage error"))
+		return
+	}
+	if err = s.Store.pinManagedIdentity(x, alias); err != nil {
+		s.managedFailure(x, errors.New("Codex identity changed or unavailable; create a new source"))
+		return
+	}
+	if err = s.saveCollected(ctx, x.space, x.id, x.label, alias, obs); err != nil {
+		s.managedFailure(x, errors.New("Codex storage failed"))
+		return
+	}
+	s.setManagedVerified(x.space, x.id, true)
+}
+
+func (s *Store) IsManaged(space, id string) bool {
+	var n int
+	err := s.db.QueryRow("SELECT 1 FROM managed_codex WHERE space=? AND source=?", space, id).Scan(&n)
+	return err == nil || !errors.Is(err, sql.ErrNoRows)
+}

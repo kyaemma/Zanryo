@@ -39,9 +39,26 @@ docker compose exec hub zanryo-hub key list
 
 Le port publié est `127.0.0.1:7007` ; `HUB_HOST_PORT` et `HUB_CONTAINER_PORT` changent respectivement les ports hôte et conteneur. Le healthcheck suit le port interne effectif. Le service tourne sans privilèges root, et le volume `hub-data` contient la base. `docker compose down` conserve le volume ; `down -v` le supprime : ne l'utiliser qu'après avoir identifié le volume Zanryo et décidé de perdre ses données. Pour une sauvegarde cohérente, arrêter le service et sauvegarder le volume complet ; il contient les quotas et des empreintes sensibles. Une base nouvellement créée reçoit les permissions 0600 ; vérifier séparément les permissions des répertoires et des bases existantes.
 
-**Rupture de prototype : aucune migration.** Les bases Hub V1/V2 sont incompatibles avec ce schéma. Le Hub refuse de les ouvrir et ne les efface pas. Si elles doivent être abandonnées, arrêter le service, identifier puis sauvegarder ou supprimer manuellement uniquement son fichier SQLite et ses éventuels WAL/SHM, ou son volume dédié, avant de repartir avec une base vide. Les clés et l'historique antérieurs ne sont pas transférés.
+Les bases Hub V1/V2 sont incompatibles. Le Hub refuse de les ouvrir et ne les efface pas. Les bases V3 sont migrées automatiquement et transactionnellement vers V4, sans supprimer clés, historique ou alertes. Sauvegardez la base avant toute mise à jour ; une ancienne version du Hub ne sait pas ouvrir une base V4.
 
 ## Collecte Codex locale
+
+### Sources gérées par le Hub (Linux)
+
+Depuis l'hôte, avec le même `HUB_DB` et le même `HUB_CODEX_DATA_DIR` que le serveur :
+
+```sh
+./bin/zanryo-hub key list
+./bin/zanryo-hub source create <id-espace> <id-source> "Mon Codex"
+```
+
+La commande locale crée une source vide et affiche son `codex_home` privé pour l'opérateur. Les ID source sont uniques dans leur espace et peuvent être identiques dans deux espaces. Chaque répertoire est distinct et créé en mode 0700 sous `HUB_CODEX_DATA_DIR` (par défaut `HUB_DB` suivi de `.codex`). Le parent doit déjà exister et être un emplacement de confiance, accessible uniquement à l'utilisateur du Hub ; le répertoire de données et les répertoires de session doivent lui appartenir, sans accès groupe ou autres, et ne peuvent pas être des liens symboliques. Conserver ce répertoire privé avec la base et conserver le même chemin de données après redémarrage. Sa perte ou son changement rend les sessions indisponibles ; aucune session n'est importée automatiquement.
+
+Cette étape ne fournit pas de connexion interactive par API. Pour utiliser une source, l'opérateur doit authentifier séparément le Codex Linux officiel avec le `CODEX_HOME` affiché, sous l'utilisateur du Hub, en arrêtant le Hub pendant cette opération. Ne copiez pas votre session habituelle. Aucun test de connexion réelle n'est inclus ici. Le serveur lance ensuite un `app-server` éphémère pour chaque source active au démarrage puis à chaque intervalle. Le binaire est choisi uniquement par `HUB_CODEX_BINARY`, et les processus gérés reçoivent un environnement limité avec leur propre `HOME` et `CODEX_HOME`. Une clé révoquée suspend les collectes de son espace sans effacer les fichiers ni l'historique. Après un redémarrage, les mesures restent périmées jusqu'à une collecte réussie. Si l'identité vérifiée change, la source passe en erreur et conserve son historique : créer une autre source pour le nouveau compte.
+
+La collecte historique `HUB_CODEX_ENABLED` décrite ci-dessous reste indépendante. Ne lui attribuez pas l'ID d'une source gérée dans le même espace ; en cas de conflit, les deux collectes sont suspendues pour cette source. Ne pointez pas le `CODEX_HOME` hérité vers un répertoire géré. Les alertes héritées restent limitées à `HUB_ALERT_SPACE` et peuvent notifier ses sources gérées.
+
+### Collecteur historique
 
 Pour rattacher une session locale à **un seul espace**, choisir son ID non secret dans `key list`, puis définir `HUB_CODEX_ENABLED=true` et `HUB_CODEX_SPACE=<id>`. `HUB_CODEX_SOURCE` (défaut `local-codex`) et `HUB_CODEX_LABEL` identifient la source ; `HUB_CODEX_BINARY` choisit la CLI. Le processus Codex doit être installé et authentifié pour l'utilisateur du Hub ; le Hub n'ouvre pas directement les fichiers de jetons et ne lance aucun prompt. Codex peut gérer et renouveler sa session. Le collecteur vérifie compte et workspace avant et après la lecture ; le champ workspace est expérimental, et une identité insuffisante est refusée. Les empreintes d'identité sont pseudonymisées par espace. Une modification d'identité crée un autre alias ; elle ne fusionne pas les historiques.
 

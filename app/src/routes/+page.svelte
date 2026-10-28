@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { fade } from 'svelte/transition';
   import { onMount } from 'svelte';
   import { app } from '$lib/store.svelte';
-  import { dur } from '$lib/motion';
   import { hubConfigured } from '$lib/model';
   import type { View } from '$lib/nav';
   import Ambient from '$lib/ui/Ambient.svelte';
@@ -102,7 +100,7 @@
             </p>
           {/if}
           {#key view}
-            <div class="view" in:fade={{ duration: dur(260), delay: dur(60) }}>
+            <div class="view">
               {#if view === 'overview'}
                 <Overview {go} />
               {:else if view === 'sources'}
@@ -306,6 +304,34 @@
     display: flex;
     flex-direction: column;
     gap: 18px;
+  }
+  /*
+   * Entrée d’une vue. Un parent en opacité < 1 isole le backdrop-filter de ses enfants : les cartes
+   * perdraient leur flou pendant le fondu puis le retrouveraient d’un coup. La vue ne fait donc
+   * qu’un léger glissement (la transformation n’isole pas), et ce sont les cartes elles-mêmes qui
+   * apparaissent en fondu. Pas de remplissage final : plus aucune animation une fois terminée.
+   */
+  .view {
+    animation: view-in 0.38s var(--ease) backwards;
+  }
+  .view :global(.panel),
+  .view :global(h1),
+  .view :global(.eyebrow),
+  .view :global(.lede) {
+    animation: panel-in 0.34s var(--ease) backwards;
+  }
+  .view :global(.panel .panel) {
+    animation: none;
+  }
+  @keyframes view-in {
+    from {
+      transform: translateY(8px);
+    }
+  }
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+    }
   }
   .loading {
     display: flex;

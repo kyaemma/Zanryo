@@ -160,6 +160,99 @@ fn freshness_and_retention_are_honest() {
     assert_eq!(data.history.len(), 999);
 }
 #[test]
+fn reset_freshness_preserves_values_for_multiple_windows() {
+    let now = Utc::now();
+    let source = source(String::new(), None);
+    let mut obs = observation();
+    obs.observed_at = now - chrono::Duration::minutes(1);
+    let reset = now + chrono::Duration::seconds(1);
+    obs.windows[0].resets_at = Some(reset);
+    let mut other = obs.windows[0].clone();
+    other.window = "secondary".into();
+    other.resets_at = None;
+    obs.windows.push(other);
+    let mut record = Record {
+        latest: Some(obs),
+        ..Default::default()
+    };
+    assert!(matches!(
+        freshness(&source, &record, 15, now),
+        Freshness::Fresh
+    ));
+    assert!(matches!(
+        freshness(&source, &record, 15, reset),
+        Freshness::Stale
+    ));
+    assert!(matches!(
+        freshness(&source, &record, 15, reset + chrono::Duration::seconds(1)),
+        Freshness::Stale
+    ));
+    assert_eq!(
+        record.latest.as_ref().unwrap().windows[0].used_percent,
+        25.0
+    );
+    record.latest.as_mut().unwrap().observed_at = reset;
+    assert!(matches!(
+        freshness(&source, &record, 15, reset),
+        Freshness::Fresh
+    ));
+    record.latest.as_mut().unwrap().windows[0].resets_at = None;
+    assert!(matches!(
+        freshness(&source, &record, 15, reset + chrono::Duration::minutes(31)),
+        Freshness::Stale
+    ));
+}
+#[tokio::test]
+async fn imported_sources_are_inert_across_restart_until_enabled() {
+    let profile = profile("");
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let src = source(
+        fixture_binary(),
+        Some(profile.path().to_string_lossy().into_owned()),
+    );
+    let config = Config {
+        sources: vec![src.clone()],
+        hub: HubConfig {
+            url: "http://127.0.0.1:7007".into(),
+            enabled: true,
+            sync_enabled: true,
+            allow_insecure_local: true,
+        },
+        ..Default::default()
+    };
+    r.set_key(KEY_A.into(), false).await.unwrap();
+    let text = serde_json::to_string(&config).unwrap();
+    assert!(r.import("{invalid", true).await.is_err());
+    assert!(r.snapshot().await.has_hub_key);
+    r.import(&text, true).await.unwrap();
+    let snap = r.snapshot().await;
+    assert!(
+        !snap.config.sources[0].enabled
+            && !snap.config.hub.enabled
+            && !snap.config.hub.sync_enabled
+            && !snap.has_hub_key
+    );
+    assert_eq!(snap.config.sources[0].binary, src.binary);
+    assert!(
+        !std::fs::read_to_string(&r.storage.path)
+            .unwrap()
+            .contains(KEY_A)
+    );
+    let restored = Arc::new(runtime(&dir));
+    let task = tokio::spawn(restored.clone().run());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!profile.path().join("calls").exists());
+    assert!(restored.refresh(&src.id).await.is_err());
+    let mut config = restored.snapshot().await.config;
+    config.sources[0].enabled = true;
+    restored.save_config(config).await.unwrap();
+    restored.refresh(&src.id).await.unwrap();
+    assert!(profile.path().join("calls").exists());
+    restored.cancel.cancel();
+    task.await.unwrap();
+}
+#[test]
 fn import_validation_excludes_secrets_and_versions() {
     let config = Config::default();
     let value = serde_json::to_string(&config).unwrap();
@@ -371,9 +464,11 @@ async fn mock(mode: &str) -> Mock {
                         "{}".to_string(),
                         "Location: http://127.0.0.1:1/steal\r\n",
                     )
+                } else if mode == "post500" && route.starts_with("POST") {
+                    (503, "{}".to_string(), "")
                 } else if mode == "409" && route.starts_with("POST") {
                     (409, "{}".to_string(), "")
-                } else if mode == "500" {
+                } else if mode == "500" || (mode == "recover" && state.requests.len() <= 6) {
                     (503, "{}".to_string(), "")
                 } else if route.starts_with("GET /v1/sources ") {
                     (
@@ -600,8 +695,8 @@ async fn uncertain_delivery_retries_identical_body_after_restart() {
     assert_eq!(state.events.len(), 1);
 }
 #[tokio::test]
-async fn retries_are_bounded_and_disabled_sync_does_not_consume_them() {
-    let mock = mock("500").await;
+async fn failed_reads_do_not_consume_attempts_and_recover_after_restart() {
+    let mock = mock("recover").await;
     let dir = tempfile::tempdir().unwrap();
     let r = runtime(&dir);
     r.save_config(Config {
@@ -611,31 +706,118 @@ async fn retries_are_bounded_and_disabled_sync_does_not_consume_them() {
     .await
     .unwrap();
     r.set_key(KEY_A.into(), false).await.unwrap();
-    {
-        let mut state = r.state.lock().await;
-        state.data.pending.push(Pending {
-            observation: observation(),
-            attempts: 0,
-            next_attempt: Utc::now(),
-            blocked: false,
-            error: None,
-        });
-        state.data.config.hub.sync_enabled = false;
-    }
-    assert!(r.hub_cycle(true).await.is_err());
-    assert_eq!(r.state.lock().await.data.pending[0].attempts, 0);
-    r.state.lock().await.data.config.hub.sync_enabled = true;
-    for expected in 1..=5 {
+    let obs = observation();
+    r.state.lock().await.data.pending.push(Pending {
+        observation: obs.clone(),
+        attempts: 0,
+        next_attempt: Utc::now(),
+        blocked: false,
+        error: None,
+    });
+    for _ in 0..6 {
         r.state.lock().await.data.pending[0].next_attempt = Utc::now();
         assert!(r.hub_cycle(true).await.is_err());
-        assert_eq!(r.state.lock().await.data.pending[0].attempts, expected);
+        let state = r.state.lock().await;
+        assert_eq!(state.data.pending[0].attempts, 0);
+        assert!(!state.data.pending[0].blocked);
+        assert!(state.data.pending[0].next_attempt > Utc::now());
+        assert_eq!(state.data.pending[0].observation, obs);
     }
-    assert_eq!(r.snapshot().await.blocked_count, 1);
-    let id = r.state.lock().await.data.pending[0].observation.id.clone();
-    assert!(r.hub_cycle(true).await.is_err());
+    assert!(
+        !mock
+            .state
+            .lock()
+            .await
+            .requests
+            .iter()
+            .any(|r| r.0.starts_with("POST"))
+    );
+    let restored = runtime(&dir);
+    {
+        let mut state = restored.state.lock().await;
+        state.key = Some(zeroize::Zeroizing::new(KEY_A.into()));
+        state.data.pending[0].next_attempt = Utc::now();
+    }
+    restored.hub_cycle(true).await.unwrap();
+    assert_eq!(restored.snapshot().await.pending_count, 0);
+    let state = mock.state.lock().await;
+    let post = state
+        .requests
+        .iter()
+        .find(|r| r.0.starts_with("POST"))
+        .unwrap();
+    assert_eq!(serde_json::from_slice::<Observation>(&post.2).unwrap(), obs);
+}
+#[tokio::test]
+async fn prolonged_uncertain_posts_remain_retryable() {
+    let mock = mock("post500").await;
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    r.save_config(Config {
+        hub: mock.config.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    r.set_key(KEY_A.into(), false).await.unwrap();
+    let obs = observation();
+    r.state.lock().await.data.pending.push(Pending {
+        observation: obs.clone(),
+        attempts: 0,
+        next_attempt: Utc::now(),
+        blocked: false,
+        error: None,
+    });
+    for _ in 0..7 {
+        r.state.lock().await.data.pending[0].next_attempt = Utc::now();
+        assert!(r.hub_cycle(true).await.is_err());
+    }
     let state = r.state.lock().await;
     assert_eq!(state.data.pending[0].attempts, 5);
-    assert_eq!(state.data.pending[0].observation.id, id);
+    assert!(!state.data.pending[0].blocked);
+    assert_eq!(state.data.pending[0].observation, obs);
+    drop(state);
+    let state = mock.state.lock().await;
+    let posts: Vec<_> = state
+        .requests
+        .iter()
+        .filter(|r| r.0.starts_with("POST"))
+        .collect();
+    assert_eq!(posts.len(), 7);
+    assert!(posts.iter().all(|p| p.2 == posts[0].2));
+}
+#[tokio::test]
+async fn permanent_read_failure_blocks_without_post() {
+    let mock = mock("401").await;
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    r.save_config(Config {
+        hub: mock.config.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    r.set_key(KEY_A.into(), false).await.unwrap();
+    r.state.lock().await.data.pending.push(Pending {
+        observation: observation(),
+        attempts: 0,
+        next_attempt: Utc::now(),
+        blocked: false,
+        error: None,
+    });
+    assert!(r.hub_cycle(true).await.is_err());
+    let snapshot = r.snapshot().await;
+    assert_eq!(snapshot.blocked_count, 1);
+    assert!(snapshot.sync_error.unwrap().contains("401"));
+    assert!(
+        !mock
+            .state
+            .lock()
+            .await
+            .requests
+            .iter()
+            .any(|r| r.0.starts_with("POST"))
+    );
 }
 #[tokio::test]
 async fn native_scheduler_and_local_collection_survive_hub_failure() {
@@ -699,6 +881,18 @@ async fn remote_cache_becomes_stale_on_failed_fetch_or_disable() {
         };
     }
     assert_eq!(r.snapshot().await.remote.latest[0].status, "ok");
+    {
+        let mut s = r.state.lock().await;
+        s.remote.latest[0].collected_at = Utc::now() - chrono::Duration::seconds(10);
+        s.remote.latest[0].resets_at = Some(Utc::now() - chrono::Duration::seconds(1));
+    }
+    let snap = r.snapshot().await;
+    assert_eq!(snap.remote.latest[0].status, "stale");
+    assert_eq!(snap.remote.latest[0].used, 12.0);
+    {
+        let mut s = r.state.lock().await;
+        s.remote.latest[0].resets_at = None;
+    }
     r.state.lock().await.remote.error = Some("offline".into());
     assert_eq!(r.snapshot().await.remote.latest[0].status, "stale");
     {
@@ -853,7 +1047,9 @@ async fn confirmed_import_replaces_settings_and_requires_hub_reactivation() {
         .await
         .unwrap();
     let snapshot = r.snapshot().await;
-    assert_eq!(snapshot.config.sources, config.sources);
+    let mut expected_sources = config.sources.clone();
+    expected_sources[0].enabled = false;
+    assert_eq!(snapshot.config.sources, expected_sources);
     assert_eq!(snapshot.history_count, 0);
     assert!(!snapshot.has_hub_key);
     assert!(!snapshot.config.hub.enabled);

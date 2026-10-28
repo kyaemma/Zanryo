@@ -50,7 +50,8 @@ Deux sources du même compte/workspace sont refusées comme doublons. Un changem
 de compte exige une nouvelle source, sans réattribuer l’ancienne mesure.
 
 `freshness` : `missing`, `fresh`, `stale`. Échec, changement des réglages de source,
-désactivation ou ancienneté de deux intervalles rendent la dernière mesure périmée.
+désactivation, reset passé depuis la mesure d’une fenêtre ou ancienneté de deux
+intervalles rendent la dernière mesure périmée.
 Son pourcentage reste conservé. Aucune valeur manquante n’est transformée en zéro ;
 les fenêtres sans durée/pourcentage exploitable sont omises. Un reset absent reste
 absent. Chaque nouvelle observation remplace toutes les fenêtres courantes.
@@ -102,7 +103,8 @@ un avertissement. Aucun secret fournisseur n’est transmis au Hub.
 Export : version, sources, libellés, intervalle, timeout, réglages/URL Hub uniquement.
 Sans clé, alias d’identité, historique ou référence de coffre. JSON affichable et
 téléchargeable manuellement. Import : validation stricte, aperçu et confirmation,
-puis remplacement ; caches/historique/file retirés, clé oubliée et Hub désactivé.
+puis remplacement ; caches/historique/file retirés, clé oubliée, sources et Hub
+désactivés. Les sources exigent une réactivation volontaire.
 Adapter les chemins au nouveau système. Champs inconnus `key`/`token` rejetés.
 
 ## Hub facultatif et reprise
@@ -118,16 +120,18 @@ explicite et localhost/IP privée ou link-local ; autres noms LAN en HTTPS.
 URL d’origine sans chemin, userinfo, query ou fragment. Aucun proxy d’environnement
 ni redirection suivie. Le test de connexion lit les données authentifiées, pas health.
 
-Cache distant distinct, non persisté ; le `stale` du Hub est conservé. Erreur de
+Cache distant distinct, non persisté ; le `stale` du Hub est conservé et un reset
+passé depuis la collecte rend aussi la fenêtre périmée. Erreur de
 lecture, désactivation ou ancienneté rendent aussi le cache périmé. Consultation
 en arrière-plan au plus une fois/minute ; test manuel possible. Seules les futures
 collectes avec connexion + sync + clé sont mises en file. Pas de replay de tout
 l’historique ni de synchronisation des réglages/secrets.
 
-Retries persistants : mêmes IDs/corps, attente 60/120/240/480/900 s, maximum cinq
-tentatives, dix observations dues par cycle. 401/409/autres 4xx et redirections
-bloquent l’élément. Échec de lecture : budget de reprise consommé seulement si
-sync active. Conflit visible sans boucle infinie ; abandon manuel de la file
+Retries persistants : mêmes IDs/corps, attente 60/120/240/480/900 s, puis 900 s
+entre les tentatives incertaines, dix observations dues par cycle. 401/409/autres
+4xx et redirections bloquent l’élément. Échec temporaire de lecture : attente de
+60 s sans consommer de tentative POST ; refus permanent bloqué. Conflit visible
+sans boucle infinie ; abandon manuel de la file
 possible. File pleine : nouvelle mesure conservée uniquement localement avec
 erreur visible, anciens reçus incertains conservés.
 

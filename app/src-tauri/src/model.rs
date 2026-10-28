@@ -236,12 +236,22 @@ pub enum Freshness {
     Fresh,
     Stale,
 }
+pub fn reset_expired(
+    reset: Option<DateTime<Utc>>,
+    observed: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> bool {
+    reset.is_some_and(|at| observed < at && now >= at)
+}
 pub fn freshness(source: &Source, record: &Record, interval: u32, now: DateTime<Utc>) -> Freshness {
     match &record.latest {
         None => Freshness::Missing,
         Some(o)
             if source.enabled
                 && record.error.is_none()
+                && o.windows
+                    .iter()
+                    .all(|w| !reset_expired(w.resets_at, o.observed_at, now))
                 && o.observed_at <= now + chrono::Duration::minutes(2)
                 && now - o.observed_at <= chrono::Duration::minutes(i64::from(interval) * 2) =>
         {

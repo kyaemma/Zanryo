@@ -127,7 +127,8 @@ impl Runtime {
         let mut remote = s.remote.clone();
         let now = Utc::now();
         for w in &mut remote.latest {
-            if !s.data.config.hub.enabled
+            if reset_expired(w.resets_at, w.collected_at, now)
+                || !s.data.config.hub.enabled
                 || remote.error.is_some()
                 || remote.checked_at.is_none_or(|at| {
                     now - at
@@ -278,6 +279,9 @@ impl Runtime {
         let old_credential = s.data.credential_ref.clone();
         let mut next = s.data.clone();
         next.config = config;
+        for source in &mut next.config.sources {
+            source.enabled = false;
+        }
         next.config.hub.enabled = false;
         next.config.hub.sync_enabled = false;
         next.records.clear();
@@ -422,7 +426,7 @@ impl Runtime {
                 s.data
                     .pending
                     .iter()
-                    .filter(|p| !p.blocked && p.attempts < 5 && p.next_attempt <= Utc::now())
+                    .filter(|p| !p.blocked && p.next_attempt <= Utc::now())
                     .take(10)
                     .cloned()
                     .collect::<Vec<_>>()
@@ -442,6 +446,7 @@ impl Runtime {
             Ok(c) => c.read(&key, &self.cancel).await,
             Err(e) => Err(e.clone()),
         };
+        let initial_read_failed = read_result.is_err();
         let mut outcomes = vec![];
         if read_result.is_ok()
             && let Ok(client) = &client
@@ -478,12 +483,13 @@ impl Runtime {
                     }
                     Err(error) => {
                         let p = &mut next.pending[index];
-                        p.attempts += 1;
-                        p.blocked = p.attempts >= 5
-                            || error.contains("409")
+                        p.attempts = (p.attempts + 1).min(5);
+                        p.blocked = error.contains("409")
                             || error.contains("4xx")
                             || error.contains("401")
-                            || error.contains("redirection");
+                            || error.contains("redirection")
+                            || error.contains("Observation locale invalide")
+                            || error.contains("observation non acceptée");
                         p.next_attempt = Utc::now()
                             + chrono::Duration::seconds((30_i64 * 2_i64.pow(p.attempts)).min(900));
                         p.error = Some(error.clone());
@@ -492,9 +498,10 @@ impl Runtime {
                 }
             }
         }
-        // Read failures also back off queued work, even when no POST was attempted.
-        if let Err(error) = &read_result
+        // A failed GET did not send anything: keep the POST attempt budget intact.
+        if initial_read_failed
             && config.sync_enabled
+            && let Err(error) = &read_result
         {
             for p in next
                 .pending
@@ -502,13 +509,11 @@ impl Runtime {
                 .filter(|p| !p.blocked && p.next_attempt <= Utc::now())
                 .take(10)
             {
-                p.attempts += 1;
-                p.blocked = p.attempts >= 5
-                    || error.contains("401")
+                p.blocked = error.contains("401")
+                    || error.contains("409")
                     || error.contains("redirection")
                     || error.contains("4xx");
-                p.next_attempt = Utc::now()
-                    + chrono::Duration::seconds((30_i64 * 2_i64.pow(p.attempts)).min(900));
+                p.next_attempt = Utc::now() + chrono::Duration::seconds(60);
                 p.error = Some(error.clone());
             }
         }

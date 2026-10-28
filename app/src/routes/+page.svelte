@@ -152,7 +152,7 @@
       <p>Clé : {snapshot.has_hub_key ? (snapshot.key_persisted ? 'coffre système' : 'temporaire en mémoire') : 'absente'}. Une clé ouvre un espace privé.</p>
       {#if snapshot.secret_warning}<p role="status">{snapshot.secret_warning}</p>{/if}
       <button disabled={busy || snapshot.hub_busy || !snapshot.config.hub.enabled || !snapshot.has_hub_key || snapshot.read_only} onclick={() => action(async () => { snapshot = await backend.testHub(); notice = 'Accès authentifié aux données du Hub confirmé.'; })}>{snapshot.hub_busy ? 'Hub en cours…' : 'Tester et consulter le Hub / synchroniser'}</button>
-      <p>Sync : {snapshot.pending_count} en attente, dont {snapshot.blocked_count} bloquées. Au maximum cinq tentatives par observation, avec les mêmes IDs.</p>
+      <p>Sync : {snapshot.pending_count} en attente, dont {snapshot.blocked_count} bloquées. Les envois incertains sont réessayés avec les mêmes IDs et une attente bornée.</p>
       {#if snapshot.sync_error}<p role="alert" class="error">{snapshot.sync_error}</p>{/if}
       {#if snapshot.pending_count > 0}<button disabled={busy || snapshot.hub_busy} onclick={() => action(async () => { snapshot = await backend.clearPending(); notice = 'File de sync vidée ; historique local conservé.'; })}>Abandonner les envois en attente</button>{/if}
     </section>
@@ -182,8 +182,10 @@
       <button disabled={busy || !transfer || snapshot.read_only} onclick={() => action(async () => { preview = await backend.previewImport(transfer); previewText = transfer; })}>Valider avant import</button>
       {#if preview}
         <div class="confirmation"><p>Remplacer les réglages par {preview.sources.length} sources, intervalle {preview.interval_minutes} min et Hub {preview.hub.url || 'absent'} ?</p>
+        <p>Toutes les sources seront désactivées après import et devront être réactivées volontairement.</p>
+        <ul>{#each preview.sources as source (source.id)}<li><strong>{source.label}</strong> · Binaire : {source.binary || 'Découverte automatique'} · Profil : {source.codex_home || 'Profil de la machine'} · Désactivée après import</li>{/each}</ul>
         <p>Les mesures et la file locales seront retirées. La clé sera retirée et le Hub désactivé jusqu’à une nouvelle configuration explicite.</p>
-        <button disabled={busy || transfer !== previewText} onclick={() => action(async () => { snapshot = await backend.importConfig(previewText, true); settings(snapshot); preview = null; notice = 'Configuration importée ; Hub désactivé et clé à saisir de nouveau.'; })}>Confirmer le remplacement</button>
+        <button disabled={busy || transfer !== previewText} onclick={() => action(async () => { snapshot = await backend.importConfig(previewText, true); settings(snapshot); preview = null; notice = 'Configuration importée ; sources et Hub désactivés, clé à saisir de nouveau.'; })}>Confirmer le remplacement</button>
         <button onclick={() => { preview = null; }}>Annuler</button></div>
       {/if}
     </section>

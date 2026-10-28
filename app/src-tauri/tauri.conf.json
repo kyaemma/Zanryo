@@ -13,10 +13,13 @@
     "windows": [
       {
         "title": "Zanryo",
-        "width": 1000,
-        "height": 800,
-        "minWidth": 640,
-        "minHeight": 480
+        "width": 1120,
+        "height": 780,
+        "minWidth": 720,
+        "minHeight": 520,
+        "center": true,
+        "decorations": false,
+        "backgroundColor": "#12081a"
       }
     ],
     "security": {

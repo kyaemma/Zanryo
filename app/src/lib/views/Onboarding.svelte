@@ -1,19 +1,24 @@
 <script lang="ts">
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
-  import type { View } from '$lib/nav';
+  import OnboardHub from './OnboardHub.svelte';
+  import OnboardLocal from './OnboardLocal.svelte';
 
-  let { go }: { go: (view: View) => void } = $props();
+  /** Première configuration : remplace toute l’interface tant que le parcours n’est pas terminé. */
+  let { finish }: { finish: () => void } = $props();
 
-  const choices: { view: View; icon: IconName; title: string; tag: string; text: string }[] = [
+  type Path = 'choose' | 'local' | 'hub';
+  let path = $state<Path>('choose');
+
+  const choices: { path: Path; icon: IconName; title: string; tag: string; text: string }[] = [
     {
-      view: 'sources',
+      path: 'local',
       icon: 'sources',
       title: 'Application seule',
       tag: 'Local uniquement',
       text: 'Zanryo lit les quotas de votre abonnement Codex depuis cet ordinateur. Rien n’est envoyé ailleurs, aucun serveur n’est nécessaire.',
     },
     {
-      view: 'hub',
+      path: 'hub',
       icon: 'hub',
       title: 'Avec un Hub',
       tag: 'Collecte continue et alertes',
@@ -22,46 +27,85 @@
   ];
 </script>
 
-<section class="welcome" aria-labelledby="w-title">
-  <div class="logo" aria-hidden="true">
-    <span class="tile"><span class="kanji">残</span></span>
-    <span class="word">Zanryo</span>
-  </div>
+<div class="onboard">
+  <div class="inner">
+    <div class="logo" class:small={path !== 'choose'} aria-hidden="true">
+      <span class="tile"><span class="kanji">残</span></span>
+      <span class="word">Zanryo</span>
+    </div>
 
-  <div class="title">
-    <h1 id="w-title">Comment voulez-vous utiliser Zanryo&nbsp;?</h1>
-    <p class="muted">Vous pourrez changer d’avis plus tard, dans le Hub ou les Sources locales.</p>
-  </div>
+    {#key path}
+      <div class="step">
+        {#if path === 'choose'}
+          <section class="choose" aria-labelledby="ob-choose">
+            <div class="title">
+              <h1 id="ob-choose">Comment voulez-vous utiliser Zanryo&nbsp;?</h1>
+              <p class="muted">Ce n’est pas un choix définitif : vous pourrez ajouter un Hub ou des sources locales plus tard.</p>
+            </div>
 
-  <div class="choices">
-    {#each choices as choice (choice.view)}
-      <button type="button" class="choice" onclick={() => go(choice.view)}>
-        <span class="ico"><Icon name={choice.icon} size={22} /></span>
-        <span class="tag">{choice.tag}</span>
-        <strong>{choice.title}</strong>
-        <span class="text">{choice.text}</span>
-        <span class="go" aria-hidden="true"><Icon name="chevron" size={16} /></span>
-      </button>
-    {/each}
+            <div class="choices">
+              {#each choices as choice (choice.path)}
+                <button type="button" class="choice" onclick={() => (path = choice.path)}>
+                  <span class="ico"><Icon name={choice.icon} size={22} /></span>
+                  <span class="tag">{choice.tag}</span>
+                  <strong>{choice.title}</strong>
+                  <span class="text">{choice.text}</span>
+                  <span class="go" aria-hidden="true"><Icon name="chevron" size={16} /></span>
+                </button>
+              {/each}
+            </div>
+
+            <button class="btn quiet later" type="button" onclick={finish}>Passer pour l’instant</button>
+          </section>
+        {:else if path === 'local'}
+          <OnboardLocal back={() => (path = 'choose')} {finish} other={() => (path = 'hub')} />
+        {:else}
+          <OnboardHub back={() => (path = 'choose')} {finish} other={() => (path = 'local')} />
+        {/if}
+      </div>
+    {/key}
   </div>
-</section>
+</div>
 
 <style>
-  .welcome {
-    max-width: 760px;
-    margin: 0 auto;
-    padding-top: clamp(8px, 4vh, 40px);
+  /* Occupe toute la fenêtre sous la barre de titre ; le contenu est centré, défilable si la fenêtre est basse. */
+  .onboard {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    padding: 0 32px 36px;
+  }
+  .inner {
+    margin: auto;
+    width: min(760px, 100%);
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 34px;
-    text-align: center;
+    gap: 30px;
   }
+  .step {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    animation: step-in 0.45s var(--ease) backwards;
+  }
+  @keyframes step-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+
   .logo {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 14px;
+    transition: gap 0.4s var(--ease);
   }
   .tile {
     display: grid;
@@ -74,6 +118,10 @@
       inset 0 0 0 1px rgba(246, 185, 210, 0.34),
       inset 0 1px 0 rgba(255, 232, 245, 0.25),
       0 18px 36px -18px rgba(216, 66, 127, 0.8);
+    transition:
+      width 0.45s var(--ease),
+      height 0.45s var(--ease),
+      border-radius 0.45s var(--ease);
   }
   .kanji {
     font: 400 38px/1 var(--font-kanji);
@@ -81,6 +129,7 @@
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
+    transition: font-size 0.45s var(--ease);
   }
   .word {
     font: 400 13px/1 var(--font-display);
@@ -89,10 +138,37 @@
     color: var(--text-2);
     padding-left: 0.34em;
   }
+  .logo.small {
+    gap: 10px;
+  }
+  .logo.small .tile {
+    width: 50px;
+    height: 50px;
+    border-radius: 15px;
+  }
+  .logo.small .kanji {
+    font-size: 28px;
+  }
+
+  .choose {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 30px;
+    text-align: center;
+  }
   .title {
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .title h1 {
+    font-size: 31px;
+  }
+  .title p {
+    max-width: 52ch;
+    margin-inline: auto;
   }
   .choices {
     width: 100%;
@@ -190,5 +266,8 @@
     color: #fff;
     background: linear-gradient(135deg, var(--berry), var(--berry-deep));
     box-shadow: none;
+  }
+  .later {
+    color: var(--text-3);
   }
 </style>

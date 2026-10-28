@@ -2,12 +2,14 @@
   import { onMount } from 'svelte';
   import { app } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
+  import { onboarding } from '$lib/onboarding.svelte';
   import type { View } from '$lib/nav';
   import Ambient from '$lib/ui/Ambient.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
   import TitleBar from '$lib/ui/TitleBar.svelte';
   import Toasts from '$lib/ui/Toasts.svelte';
   import Hub from '$lib/views/Hub.svelte';
+  import Onboarding from '$lib/views/Onboarding.svelte';
   import Overview from '$lib/views/Overview.svelte';
   import Settings from '$lib/views/Settings.svelte';
   import Sources from '$lib/views/Sources.svelte';
@@ -35,7 +37,13 @@
     stage?.scrollTo({ top: 0 });
   }
 
+  // Décidé avant le premier rendu du snapshot, pour ne jamais laisser entrevoir l’interface habituelle.
+  $effect.pre(() => {
+    if (snapshot) onboarding.decide(snapshot);
+  });
+
   function shortcut(event: KeyboardEvent) {
+    if (onboarding.active) return;
     if (!event.ctrlKey || event.altKey || event.shiftKey) return;
     const index = Number(event.key) - 1;
     if (index >= 0 && index < items.length) {
@@ -50,9 +58,12 @@
 <svelte:window onkeydown={shortcut} />
 
 <div class="shell">
-  <Ambient {view} />
+  <Ambient view={onboarding.active ? 'onboarding' : view} />
   <TitleBar />
 
+  {#if snapshot && onboarding.active}
+    <Onboarding finish={() => onboarding.finish()} />
+  {:else}
   <div class="body">
     {#snippet entry(item: (typeof items)[number])}
       <li>
@@ -70,6 +81,7 @@
       </li>
     {/snippet}
 
+    {#if snapshot || app.loadError}
     <nav class="rail" aria-label="Navigation principale">
       <ul class="main">
         {#each main as item (item.id)}
@@ -89,6 +101,7 @@
       {/if}
       </div>
     </nav>
+    {/if}
 
     <main class="stage" bind:this={stage} tabindex="-1">
       <div class="content">
@@ -131,6 +144,7 @@
       </div>
     </main>
   </div>
+  {/if}
 
   <Toasts />
 </div>

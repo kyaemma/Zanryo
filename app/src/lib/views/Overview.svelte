@@ -5,7 +5,6 @@
   import { hubConfigured, localSources, remoteSources, type Health } from '$lib/model';
   import Icon from '$lib/ui/Icon.svelte';
   import SourcePanel from '$lib/ui/SourcePanel.svelte';
-  import Welcome from './Welcome.svelte';
   import type { View } from '$lib/nav';
 
   let { go }: { go: (view: View) => void } = $props();
@@ -34,8 +33,6 @@
     ].filter(Boolean),
   );
   const total = $derived(local.length + remote.length);
-  // Rien n’est configuré : on propose le choix de départ plutôt qu’un tableau de bord vide.
-  const fresh = $derived(total === 0 && !hubUrlSet);
 
   async function refreshAll() {
     await app.run(
@@ -55,9 +52,6 @@
     app.run('hub-test', async () => (app.snapshot = await backend.testHub()), 'Données du Hub actualisées.');
 </script>
 
-{#if fresh}
-  <Welcome {go} />
-{:else}
 <div class="stack page">
   <header class="head">
     <div class="stack tight">
@@ -78,6 +72,22 @@
       </button>
     {/if}
   </header>
+
+  {#if total === 0 && !hubUrlSet}
+    <section class="panel welcome">
+      <div class="stack" style="gap: 10px">
+        <h2 class="big">Rien n’est encore configuré</h2>
+        <p class="muted">
+          Zanryo lit les quotas de votre abonnement Codex <strong>depuis cet ordinateur</strong>, sans rien envoyer
+          ailleurs. Un Hub est facultatif.
+        </p>
+      </div>
+      <div class="row wrap">
+        <button class="btn primary" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />Ajouter une source locale</button>
+        <button class="btn quiet" type="button" onclick={() => go('hub')}>Connecter un Hub (facultatif)</button>
+      </div>
+    </section>
+  {/if}
 
   {#if local.length > 0 || (total === 0 && hubUrlSet)}
     <section class="group" aria-labelledby="g-local">
@@ -184,7 +194,6 @@
     {/if}
   </section>
 </div>
-{/if}
 
 <style>
   .page {
@@ -202,6 +211,16 @@
   }
   .lede {
     min-height: 21px;
+  }
+  .welcome {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding: 28px;
+    max-width: 640px;
+  }
+  .big {
+    font: 300 24px/1.25 var(--font-display);
   }
   /* Une carte seule occupe la largeur (jauges en lignes) ; à plusieurs, deux colonnes compactes. */
   .cards {

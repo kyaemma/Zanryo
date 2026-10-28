@@ -1,0 +1,102 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
+  import Stepper from './Stepper.svelte';
+
+  /**
+   * Cadre commun des étapes de première configuration : progression, titre, corps, erreur lisible
+   * et pied de page avec Retour à gauche, actions à droite. `plain` : le corps porte sa propre carte.
+   */
+  let {
+    steps,
+    current,
+    title,
+    lead,
+    error = '',
+    plain = false,
+    back,
+    children,
+    actions,
+  }: {
+    steps: string[];
+    current: number;
+    title: string;
+    lead?: string;
+    error?: string;
+    plain?: boolean;
+    back?: { label: string; run: () => void; disabled?: boolean };
+    children: Snippet;
+    actions?: Snippet;
+  } = $props();
+</script>
+
+<section class="frame" aria-labelledby="ob-title">
+  <Stepper {steps} {current} />
+
+  <div class="head">
+    <h1 id="ob-title">{title}</h1>
+    {#if lead}<p class="muted">{lead}</p>{/if}
+  </div>
+
+  <div class={plain ? 'plain' : 'panel body stack'}>
+    {@render children()}
+  </div>
+
+  {#if error}
+    <p class="callout bad selectable" role="alert">
+      <Icon name="warn" size={16} />
+      <span>{error}</span>
+    </p>
+  {/if}
+
+  <footer>
+    {#if back}
+      <button class="btn quiet back" type="button" disabled={back.disabled} onclick={back.run}>
+        <Icon name="chevron" size={14} />{back.label}
+      </button>
+    {:else}
+      <span></span>
+    {/if}
+    <div class="row">{@render actions?.()}</div>
+  </footer>
+</section>
+
+<style>
+  .frame {
+    width: min(560px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .head {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: center;
+  }
+  .head h1 {
+    font-size: 27px;
+  }
+  .head p {
+    max-width: 48ch;
+    margin-inline: auto;
+  }
+  .body {
+    padding: 24px 26px;
+    gap: 18px;
+  }
+  .plain {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .back :global(svg) {
+    transform: rotate(180deg);
+  }
+</style>

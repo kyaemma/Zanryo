@@ -86,36 +86,52 @@
     text-transform: uppercase;
     color: var(--text-2);
   }
+
+  /* Chaque contrôle occupe toute la hauteur de la barre : la surface qui s’éclaire au survol est
+     exactement la surface cliquable, jusqu’au bord de la fenêtre. */
   .controls {
     display: flex;
+    align-items: stretch;
+    height: 100%;
   }
   .controls button {
     appearance: none;
     border: 0;
-    background: none;
+    margin: 0;
+    padding: 0;
+    background: transparent;
     width: 48px;
     height: 100%;
     display: grid;
     place-items: center;
     color: #fff;
-    opacity: 0.72;
     cursor: default;
-    transition:
-      opacity 0.15s,
-      filter 0.15s;
+    transition: background-color 0.14s;
+  }
+  .controls svg {
+    opacity: 0.78;
+    transition: opacity 0.14s;
   }
   .controls button:hover {
+    background: rgba(255, 232, 245, 0.14);
+  }
+  .controls button:active {
+    background: rgba(255, 232, 245, 0.08);
+  }
+  .controls button:hover svg,
+  .controls button:focus-visible svg {
     opacity: 1;
-    filter: drop-shadow(0 0 6px rgba(255, 220, 240, 0.7));
   }
   .controls button.close:hover {
-    color: #ff9aab;
-    filter: drop-shadow(0 0 6px rgba(255, 132, 152, 0.75));
+    background: linear-gradient(180deg, #ff8d9d, #e4546d);
+  }
+  .controls button.close:active {
+    background: #c9435a;
   }
   .controls button:focus-visible {
     outline: 1px solid var(--rose);
-    outline-offset: -6px;
-    border-radius: 2px;
-    opacity: 1;
+    outline-offset: -4px;
+    border-radius: 0;
+    background: rgba(255, 232, 245, 0.1);
   }
 </style>

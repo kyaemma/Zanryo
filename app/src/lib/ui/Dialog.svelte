@@ -51,7 +51,7 @@
   dialog {
     padding: 0;
     border: 1px solid var(--edge-hi);
-    border-radius: 22px;
+    border-radius: 12px;
     color: var(--text);
     width: min(480px, calc(100vw - 40px));
     max-height: calc(100vh - 56px);

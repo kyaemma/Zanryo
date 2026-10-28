@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * Décor commun à toutes les vues : 残量 géant, flou et diffus, qui glisse doucement
-   * d’une vue à l’autre derrière le contenu. Purement décoratif.
+   * Décor commun à toutes les vues : 残量 immense, centré et immobile derrière le contenu. Seules
+   * les lueurs bougent, très peu, d’une vue à l’autre ; le kanji respire à peine. Décoratif.
    */
   let { view }: { view: string } = $props();
 </script>
@@ -10,8 +10,9 @@
   <div class="glow g1"></div>
   <div class="glow g2"></div>
   <div class="kanji">
-    <span class="far">残量</span>
-    <span class="near">残量</span>
+    <span class="halo">残量</span>
+    <span class="form">残量</span>
+    <span class="edge">残量</span>
   </div>
   <div class="grain"></div>
 </div>
@@ -27,45 +28,29 @@
       radial-gradient(120% 90% at 8% 0%, #2c1236 0%, transparent 55%),
       radial-gradient(90% 80% at 100% 100%, #3a1230 0%, transparent 60%),
       linear-gradient(180deg, var(--ink-1), var(--ink-0));
-    /* Placement du kanji par vue, interpolé par la transition CSS. */
-    --kx: 38%;
-    --ky: 52%;
-    --kr: -8deg;
-    --ks: 1;
+    /* Les lueurs se décalent de quelques points seulement entre les vues. */
     --g1x: 78%;
-    --g1y: 18%;
+    --g1y: 20%;
     --g2x: 14%;
-    --g2y: 86%;
+    --g2y: 84%;
   }
   .ambient[data-view='sources'] {
-    --kx: 8%;
-    --ky: 58%;
-    --kr: 5deg;
-    --ks: 1.08;
-    --g1x: 22%;
-    --g1y: 24%;
-    --g2x: 86%;
+    --g1x: 72%;
+    --g1y: 26%;
+    --g2x: 19%;
     --g2y: 80%;
   }
   .ambient[data-view='hub'] {
-    --kx: 52%;
-    --ky: 30%;
-    --kr: -3deg;
-    --ks: 0.95;
-    --g1x: 90%;
-    --g1y: 60%;
-    --g2x: 20%;
-    --g2y: 30%;
+    --g1x: 82%;
+    --g1y: 32%;
+    --g2x: 16%;
+    --g2y: 76%;
   }
   .ambient[data-view='settings'] {
-    --kx: 20%;
-    --ky: 70%;
-    --kr: 9deg;
-    --ks: 1.12;
-    --g1x: 70%;
-    --g1y: 40%;
-    --g2x: 40%;
-    --g2y: 10%;
+    --g1x: 74%;
+    --g1y: 16%;
+    --g2x: 22%;
+    --g2y: 88%;
   }
 
   .glow {
@@ -75,8 +60,8 @@
     border-radius: 50%;
     filter: blur(70px);
     transition:
-      left 1.4s var(--ease),
-      top 1.4s var(--ease);
+      left 2.4s var(--ease),
+      top 2.4s var(--ease);
     transform: translate(-50%, -50%);
   }
   .g1 {
@@ -92,45 +77,42 @@
     animation: breathe 24s ease-in-out infinite reverse;
   }
 
+  /* Trois calques superposés : une brume large, la forme à peine adoucie, un contour très fin. */
   .kanji {
-    position: absolute;
-    left: var(--kx);
-    top: var(--ky);
-    transform: translate(-50%, -50%) rotate(var(--kr)) scale(var(--ks));
-    transition:
-      left 1.6s var(--ease),
-      top 1.6s var(--ease),
-      transform 1.6s var(--ease);
-    font-family: var(--font-kanji);
-    font-size: clamp(340px, 78vmin, 880px);
-    line-height: 0.9;
-    letter-spacing: -0.06em;
-    white-space: nowrap;
-    animation: drift 40s ease-in-out infinite;
-  }
-  .kanji span {
     position: absolute;
     left: 50%;
     top: 50%;
-    transform: translate(-50%, -50%);
-    background: linear-gradient(115deg, #f6b9d2 8%, #d8427f 48%, #7a2f8f 92%);
+    display: grid;
+    translate: -50% -50%;
+    font-family: var(--font-kanji);
+    font-weight: 700;
+    font-size: min(41vw, 76vh);
+    line-height: 1;
+    letter-spacing: -0.05em;
+    white-space: nowrap;
+    animation: ink 16s ease-in-out infinite;
+  }
+  .kanji span {
+    grid-area: 1 / 1;
+    background: linear-gradient(112deg, #f8c6dc 6%, #e0558f 46%, #8a3a9c 94%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
   }
-  /* Une couche très floue pour la brume, une plus nette pour la forme. */
-  .far {
-    filter: blur(38px);
-    opacity: 0.36;
+  .halo {
+    filter: blur(34px);
+    opacity: 0.34;
   }
-  .near {
-    filter: blur(12px);
-    opacity: 0.17;
+  .form {
+    filter: blur(2.2px);
+    opacity: 0.16;
   }
-  /* Réserve la taille du bloc (les spans sont en absolu). */
-  .kanji::before {
-    content: '残量';
-    visibility: hidden;
+  .edge {
+    background: none !important;
+    color: transparent !important;
+    -webkit-text-stroke: 1.2px rgba(250, 200, 224, 0.5);
+    filter: blur(0.5px);
+    opacity: 0.2;
   }
 
   .grain {
@@ -141,13 +123,15 @@
     background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='140' height='140' filter='url(%23n)'/></svg>");
   }
 
-  @keyframes drift {
+  @keyframes ink {
     0%,
     100% {
-      margin: 0 0 0 0;
+      opacity: 0.9;
+      scale: 1;
     }
     50% {
-      margin: -14px 0 0 18px;
+      opacity: 1;
+      scale: 1.012;
     }
   }
   @keyframes breathe {

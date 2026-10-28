@@ -16,12 +16,15 @@
 
   let view = $state<View>('overview');
 
-  const items: { id: View; label: string; icon: IconName }[] = [
-    { id: 'overview', label: 'Aperçu', icon: 'overview' },
+  // L’ordre fixe aussi les raccourcis Ctrl+1 à Ctrl+4.
+  const items: { id: View; label: string; icon: IconName; group?: string }[] = [
+    { id: 'overview', label: 'Aperçu', icon: 'overview', group: 'Quotas' },
     { id: 'sources', label: 'Sources locales', icon: 'sources' },
-    { id: 'hub', label: 'Hub', icon: 'hub' },
+    { id: 'hub', label: 'Hub', icon: 'hub', group: 'Connexion' },
     { id: 'settings', label: 'Réglages', icon: 'settings' },
   ];
+  const main = items.slice(0, 3);
+  const settings = items[3];
 
   const snapshot = $derived(app.snapshot);
   const hubOn = $derived(snapshot ? hubConfigured(snapshot) : false);
@@ -53,30 +56,40 @@
   <TitleBar />
 
   <div class="body">
+    {#snippet entry(item: (typeof items)[number])}
+      <li>
+        {#if item.group}<p class="group" aria-hidden="true">{item.group}</p>{/if}
+        <button
+          type="button"
+          class:current={view === item.id}
+          aria-current={view === item.id ? 'page' : undefined}
+          title={`${item.label} (Ctrl+${items.indexOf(item) + 1})`}
+          onclick={() => go(item.id)}
+        >
+          <Icon name={item.icon} size={18} />
+          <span>{item.label}</span>
+        </button>
+      </li>
+    {/snippet}
+
     <nav class="rail" aria-label="Navigation principale">
-      <ul>
-        {#each items as item, i (item.id)}
-          <li>
-            <button
-              type="button"
-              class:current={view === item.id}
-              aria-current={view === item.id ? 'page' : undefined}
-              title={`${item.label} (Ctrl+${i + 1})`}
-              onclick={() => go(item.id)}
-            >
-              <Icon name={item.icon} size={19} />
-              <span>{item.label}</span>
-            </button>
-          </li>
+      <ul class="main">
+        {#each main as item (item.id)}
+          {@render entry(item)}
         {/each}
       </ul>
 
+      <div class="bottom">
+        <ul>
+          {@render entry(settings)}
+        </ul>
       {#if snapshot}
         <div class="status" aria-label="État des connexions">
           <p><i class:on={active > 0}></i><span>{active > 0 ? `${active} source${active > 1 ? 's' : ''} locale${active > 1 ? 's' : ''} active${active > 1 ? 's' : ''}` : 'Aucune source active'}</span></p>
           <p><i class:on={hubOn && !hubDown} class:down={hubDown}></i><span>{hubDown ? 'Hub injoignable' : hubOn ? 'Hub connecté' : 'Hub non connecté'}</span></p>
         </div>
       {/if}
+      </div>
     </nav>
 
     <main class="stage" bind:this={stage} tabindex="-1">
@@ -143,8 +156,8 @@
   /* ——— Rail de navigation ——— */
   .rail {
     flex: none;
-    width: 216px;
-    padding: 10px 14px 18px 14px;
+    width: 224px;
+    padding: 8px 14px 16px 14px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -156,45 +169,85 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
+  }
+  .rail .main {
+    gap: 2px;
+  }
+  /* Intitulés de groupe : une hiérarchie discrète au-dessus des entrées. */
+  .group {
+    margin: 16px 0 6px;
+    padding: 0 12px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+  .main > li:first-child .group {
+    margin-top: 4px;
   }
   .rail button {
     appearance: none;
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 13px;
-    padding: 11px 14px;
+    gap: 12px;
+    padding: 10px 12px;
     border: 0;
-    border-radius: 14px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-2);
     font: 500 14px/1 var(--font-ui);
     text-align: left;
     cursor: pointer;
     position: relative;
+    box-shadow: inset 0 0 0 1px transparent;
     transition:
       color 0.2s,
-      background 0.3s var(--ease);
+      background 0.28s var(--ease),
+      box-shadow 0.28s var(--ease);
+  }
+  .rail button :global(svg) {
+    flex: none;
+    transition:
+      color 0.2s,
+      transform 0.28s var(--ease);
   }
   .rail button:hover {
     color: var(--text);
-    background: rgba(255, 224, 240, 0.05);
+    background: rgba(255, 224, 240, 0.06);
   }
+  .rail button:hover :global(svg) {
+    transform: translateX(1px) scale(1.06);
+  }
+  .rail button:active {
+    background: rgba(255, 224, 240, 0.1);
+  }
+  /* Entrée active : fond lumineux, contour fin, barre d’accent qui se déploie. */
   .rail button.current {
     color: #fff;
-    background: linear-gradient(100deg, rgba(246, 185, 210, 0.16), rgba(216, 66, 127, 0.07));
+    font-weight: 600;
+    background: linear-gradient(95deg, rgba(246, 185, 210, 0.2), rgba(216, 66, 127, 0.09));
+    box-shadow:
+      inset 0 0 0 1px rgba(246, 185, 210, 0.26),
+      0 8px 20px -14px rgba(216, 66, 127, 0.9);
   }
-  .rail button.current::before {
+  .rail button::before {
     content: '';
     position: absolute;
-    left: -14px;
-    top: 10px;
-    bottom: 10px;
+    left: 0;
+    top: 9px;
+    bottom: 9px;
     width: 3px;
     border-radius: 0 3px 3px 0;
     background: linear-gradient(var(--rose), var(--berry));
     box-shadow: 0 0 12px rgba(236, 134, 178, 0.8);
+    transform: scaleY(0);
+    transition: transform 0.32s var(--ease);
+  }
+  .rail button.current::before {
+    transform: scaleY(1);
   }
   .rail button.current :global(svg) {
     color: var(--rose);
@@ -202,11 +255,17 @@
   .rail button:focus-visible {
     outline-offset: -2px;
   }
+  .bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
   .status {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 0 14px;
+    padding: 14px 12px 0;
+    border-top: 1px solid var(--edge);
     font-size: 12px;
     color: var(--text-3);
   }
@@ -279,12 +338,16 @@
       clip-path: inset(50%);
       white-space: nowrap;
     }
-    .rail button.current::before {
-      left: -10px;
+    .group {
+      font-size: 0;
+      margin: 10px 8px 6px;
+      height: 1px;
+      padding: 0;
+      background: var(--edge);
     }
     .status {
       align-items: center;
-      padding: 0;
+      padding: 14px 0 0;
     }
     .content {
       padding-inline: 8px 22px;

@@ -85,8 +85,8 @@
     display: inline-flex;
     align-self: flex-start;
     gap: 4px;
-    padding: 4px;
-    border-radius: 999px;
+    padding: 3px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--edge);
     background: rgba(14, 5, 20, 0.35);
     max-width: 100%;
@@ -100,7 +100,7 @@
     font: 600 13px/1 var(--font-ui);
     color: var(--text-2);
     padding: 9px 16px;
-    border-radius: 999px;
+    border-radius: 5px;
     white-space: nowrap;
     transition:
       color 0.18s,

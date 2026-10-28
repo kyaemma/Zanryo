@@ -5,6 +5,7 @@
   import { localSources } from '$lib/model';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
+  import ProviderMark from '$lib/ui/ProviderMark.svelte';
   import StatusChip from '$lib/ui/StatusChip.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
 
@@ -64,6 +65,7 @@
 
 <article class="panel row-card" class:off={!view.source.enabled}>
   <div class="top">
+    <ProviderMark provider={info.provider} size={36} />
     <div class="grow stack" style="gap: 4px">
       <input
         class="ghost"
@@ -181,8 +183,8 @@
   }
   .top {
     display: flex;
-    gap: 16px;
-    align-items: flex-start;
+    gap: 14px;
+    align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
   }
@@ -191,7 +193,7 @@
     width: 100%;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: 6px;
     padding: 3px 8px;
     margin-left: -9px;
     font: 400 19px/1.3 var(--font-display);

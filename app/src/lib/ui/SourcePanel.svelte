@@ -2,8 +2,11 @@
   import type { Snippet } from 'svelte';
   import type { QuotaSource } from '$lib/model';
   import { ago } from '$lib/format';
+  import { prefs } from '$lib/prefs.svelte';
+  import { providerOf } from '$lib/providers';
   import Gauge from './Gauge.svelte';
   import Icon from './Icon.svelte';
+  import ProviderMark from './ProviderMark.svelte';
   import StatusChip from './StatusChip.svelte';
 
   let {
@@ -20,16 +23,18 @@
         ? 'Collectée par le Hub'
         : 'Synchronisée depuis un Desktop',
   );
+  const provider = $derived(providerOf(source.provider));
 </script>
 
-<section class="panel source" class:dim={source.health === 'disabled'} aria-label={source.label}>
+<section class="panel source" class:dim={source.health === 'disabled'} aria-label={source.label} style:--pv={provider.accent}>
   <header>
+    <ProviderMark provider={source.provider} />
     <div class="grow">
       <h3 class="selectable">{source.label}</h3>
       <p class="meta">
         <span>{originNote}</span>
         <span aria-hidden="true">·</span>
-        <span>{source.provider === 'codex' ? 'Codex' : source.provider}</span>
+        <span>{provider.name}</span>
         {#if source.observedAt}
           <span aria-hidden="true">·</span>
           <span>mesure {ago(source.observedAt, now)}</span>
@@ -51,7 +56,7 @@
   {/if}
 
   {#if source.gauges.length > 0}
-    <div class="gauges">
+    <div class="gauges" class:bars={prefs.gauge === 'bars'}>
       {#each source.gauges as gauge (gauge.key)}
         <Gauge {gauge} health={source.health} {now} />
       {/each}
@@ -59,7 +64,7 @@
   {:else if source.health === 'disabled'}
     <p class="empty muted small">Source désactivée et sans mesure conservée.</p>
   {:else if !source.error}
-    <div class="gauges">
+    <div class="gauges" class:bars={prefs.gauge === 'bars'}>
       <Gauge
         gauge={null}
         health={source.health}
@@ -76,17 +81,38 @@
   .source {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 20px;
+    /* Signature du fournisseur : un halo discret dans l’angle et un liseré, sans changer la carte. */
+    background-image:
+      radial-gradient(90% 120% at 0% 0%, color-mix(in srgb, var(--pv) 11%, transparent), transparent 58%),
+      linear-gradient(160deg, rgba(255, 255, 255, 0.045), transparent 38%);
+  }
+  .source::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 16px;
+    bottom: 16px;
+    width: 2px;
+    border-radius: 0 2px 2px 0;
+    background: linear-gradient(var(--pv), color-mix(in srgb, var(--pv) 15%, transparent));
+    opacity: 0.8;
   }
   .dim {
     opacity: 0.78;
   }
   header {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
+    align-items: center;
+    gap: 14px;
     flex-wrap: wrap;
+  }
+  header > .grow {
+    flex: 1 1 180px;
+  }
+  header > .row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   h3 {
     font: 400 18px/1.3 var(--font-display);
@@ -114,6 +140,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 22px 34px;
+  }
+  .gauges.bars {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 420px));
+    gap: 22px 44px;
   }
   @keyframes spin {
     to {

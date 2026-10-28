@@ -3,6 +3,7 @@
   import { backend, type Config } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { plural } from '$lib/format';
+  import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
@@ -20,6 +21,11 @@
   const intervalOk = $derived(Number.isInteger(interval) && interval >= 5 && interval <= 1440);
   const timeoutOk = $derived(Number.isInteger(timeout) && timeout >= 1 && timeout <= 60);
   const collectDirty = $derived(interval !== savedInterval || timeout !== savedTimeout);
+
+  const gaugeModes: { id: GaugeStyle; label: string; hint: string }[] = [
+    { id: 'bars', label: 'Barres', hint: 'Fines et lisibles : le pourcentage restant en grand, la barre dessous.' },
+    { id: 'rings', label: 'Anneaux', hint: 'Les jauges circulaires, avec le pourcentage restant au centre.' },
+  ];
 
   let version = $state('');
   onMount(() => {
@@ -114,6 +120,32 @@
       <span>Le stockage est en lecture seule : aucune modification n’est possible. {snapshot.storage_error ?? 'Réparez ou sauvegardez le fichier de données, puis relancez Zanryo.'}</span>
     </p>
   {/if}
+
+  <section class="panel stack" aria-labelledby="st-look">
+    <div class="stack" style="gap: 3px">
+      <h2 id="st-look">Affichage des quotas</h2>
+      <p class="faint small">Forme des jauges, pour les sources locales comme pour celles du Hub. Réglage visuel, conservé sur cet ordinateur.</p>
+    </div>
+    <div class="modes" role="radiogroup" aria-label="Forme des jauges">
+      {#each gaugeModes as mode (mode.id)}
+        <label class="mode" class:on={prefs.gauge === mode.id}>
+          <input type="radio" name="gauge-style" value={mode.id} checked={prefs.gauge === mode.id} onchange={() => prefs.setGauge(mode.id)} />
+          <span class="demo" aria-hidden="true">
+            {#if mode.id === 'bars'}
+              <i class="b b1"></i><i class="b b2"></i>
+            {:else}
+              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="15" class="t" /><circle cx="20" cy="20" r="15" class="a" transform="rotate(-90 20 20)" /></svg>
+            {/if}
+          </span>
+          <span class="mt">
+            <strong>{mode.label}</strong>
+            <span class="faint small">{mode.hint}</span>
+          </span>
+          <span class="dot" aria-hidden="true"></span>
+        </label>
+      {/each}
+    </div>
+  </section>
 
   <form class="panel stack" onsubmit={saveCollect}>
     <div class="stack" style="gap: 3px">
@@ -248,6 +280,116 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
     gap: 16px;
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+  }
+  .mode {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 16px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--edge);
+    background: rgba(14, 5, 20, 0.3);
+    cursor: pointer;
+    transition:
+      border-color 0.2s,
+      background 0.25s var(--ease),
+      box-shadow 0.25s var(--ease);
+  }
+  .mode:hover {
+    border-color: var(--edge-hi);
+    background: rgba(255, 224, 240, 0.05);
+  }
+  .mode.on {
+    border-color: rgba(246, 185, 210, 0.5);
+    background: linear-gradient(95deg, rgba(246, 185, 210, 0.14), rgba(216, 66, 127, 0.06));
+    box-shadow: 0 10px 24px -16px rgba(216, 66, 127, 0.8);
+  }
+  .mode:has(input:focus-visible) {
+    outline: 2px solid var(--rose);
+    outline-offset: 2px;
+  }
+  .mode input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .dot {
+    flex: none;
+    margin-left: auto;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1.5px solid var(--edge-hi);
+    transition:
+      border-color 0.2s,
+      background 0.2s,
+      box-shadow 0.2s;
+  }
+  .mode.on .dot {
+    border-color: var(--rose);
+    background: radial-gradient(circle, var(--rose) 0 38%, transparent 42%);
+    box-shadow: 0 0 10px rgba(236, 134, 178, 0.6);
+  }
+  .mt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  /* Aperçus abstraits : aucune valeur, juste la forme. */
+  .demo {
+    flex: none;
+    width: 64px;
+    height: 44px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 9px;
+  }
+  .b {
+    display: block;
+    height: 5px;
+    border-radius: 3px;
+    background: rgba(255, 214, 235, 0.12);
+    position: relative;
+    overflow: hidden;
+  }
+  .b::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--w);
+    border-radius: 3px;
+    background: linear-gradient(90deg, var(--berry), var(--rose));
+  }
+  .b1 {
+    --w: 78%;
+  }
+  .b2 {
+    --w: 42%;
+  }
+  .demo svg {
+    width: 44px;
+    height: 44px;
+    margin-inline: auto;
+  }
+  .demo circle {
+    fill: none;
+    stroke-width: 4.5;
+  }
+  .demo .t {
+    stroke: rgba(255, 214, 235, 0.12);
+  }
+  .demo .a {
+    stroke: var(--rose-2);
+    stroke-linecap: round;
+    stroke-dasharray: 66 95;
   }
   .sep {
     padding-top: 18px;

@@ -348,7 +348,7 @@
     font: 500 34px/1 var(--font-mono);
     letter-spacing: 0.18em;
     padding: 12px 18px;
-    border-radius: 14px;
+    border-radius: var(--radius);
     background: linear-gradient(135deg, rgba(246, 185, 210, 0.14), rgba(216, 66, 127, 0.14));
     border: 1px solid rgba(246, 185, 210, 0.35);
     color: #fff;

@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { backend, type HubAlertPatch, type HubAlertSettings } from '$lib/backend';
   import { app, errorMessage } from '$lib/store.svelte';
+  import { percent } from '$lib/format';
+  import { remaining } from '$lib/gauge';
   import { hubConfigured } from '$lib/model';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -127,7 +129,11 @@
         </label>
         <button class="btn primary" type="button" disabled={!thresholdDirty || !thresholdValid || app.busy['alerts']} onclick={saveThreshold}>Enregistrer</button>
       </div>
-      {#if !thresholdValid}<p class="faint small">Entre 1 et 100 %.</p>{/if}
+      {#if thresholdValid}
+        <p class="faint small">Alerte à {percent(threshold)} % utilisé, soit quand il reste {percent(remaining(threshold) ?? 0)} % ou moins.</p>
+      {:else}
+        <p class="faint small">Entre 1 et 100 %.</p>
+      {/if}
     </section>
 
     <section class="panel stack" aria-labelledby="al-dc">

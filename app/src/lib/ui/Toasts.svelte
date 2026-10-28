@@ -38,7 +38,7 @@
     gap: 11px;
     align-items: flex-start;
     padding: 12px 12px 12px 14px;
-    border-radius: 14px;
+    border-radius: var(--radius);
     font-size: 13px;
     background: rgba(36, 16, 46, 0.9);
     border: 1px solid var(--edge-hi);

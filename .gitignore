@@ -13,6 +13,7 @@
 *.sqlite
 *.sqlite3
 *.alerts.key
+*.codex/
 
 # Desktop
 /desktop/node_modules/

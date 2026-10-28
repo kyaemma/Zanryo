@@ -14,12 +14,17 @@ import (
 )
 
 func (s *Service) notify(ctx context.Context, space string, m Measurement) {
-	if space != s.C.AlertSpace || (s.C.Discord == "" && s.C.TelegramToken == "") {
-		return
-	}
 	s.notifyMu.Lock()
 	defer s.notifyMu.Unlock()
 	if !s.Store.Active(space) {
+		return
+	}
+	c, _, e := s.effectiveAlerts(space)
+	if e != nil {
+		log.Print("alert settings unavailable")
+		return
+	}
+	if c.Discord == "" && c.TelegramToken == "" {
 		return
 	}
 	// Concurrent or delayed ingests must not alert on an observation superseded in SQLite.
@@ -41,13 +46,13 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 		kind, url, identity string
 		payload             any
 	}
-	text := fmt.Sprintf("Zanryo (%s): %s %s %s %.1f%% used (threshold %.1f%%)", m.Origin, m.Provider, m.Bucket, m.Window, m.Used, s.C.Threshold)
+	text := fmt.Sprintf("Zanryo (%s): %s %s %s %.1f%% used (threshold %.1f%%)", m.Origin, m.Provider, m.Bucket, m.Window, m.Used, c.Threshold)
 	ds := []destination{}
-	if s.C.Discord != "" {
-		ds = append(ds, destination{"discord", s.C.Discord, s.C.Discord, map[string]string{"content": text}})
+	if c.Discord != "" {
+		ds = append(ds, destination{"discord", c.Discord, c.Discord, map[string]string{"content": text}})
 	}
-	if s.C.TelegramToken != "" {
-		ds = append(ds, destination{"telegram", "https://api.telegram.org/bot" + s.C.TelegramToken + "/sendMessage", s.C.TelegramToken + "/" + s.C.TelegramChat, map[string]string{"chat_id": s.C.TelegramChat, "text": text}})
+	if c.TelegramToken != "" {
+		ds = append(ds, destination{"telegram", "https://api.telegram.org/bot" + c.TelegramToken + "/sendMessage", c.TelegramToken + "/" + c.TelegramChat, map[string]string{"chat_id": c.TelegramChat, "text": text}})
 	}
 	for _, d := range ds {
 		dest, e := s.Store.secretHash("destination", space, d.kind, d.identity)
@@ -66,7 +71,7 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 			log.Print("alert state unavailable")
 			continue
 		}
-		high := m.Used >= s.C.Threshold
+		high := m.Used >= c.Threshold
 		cycle := ""
 		if m.ResetsAt != nil {
 			cycle = stamp(*m.ResetsAt)
@@ -115,7 +120,7 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 			if d.kind == "discord" {
 				d.payload = map[string]string{"content": text}
 			} else {
-				d.payload = map[string]string{"chat_id": s.C.TelegramChat, "text": text}
+				d.payload = map[string]string{"chat_id": c.TelegramChat, "text": text}
 			}
 		}
 		a.Attempts++

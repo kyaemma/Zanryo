@@ -12,6 +12,7 @@
 *.db-wal
 *.sqlite
 *.sqlite3
+*.alerts.key
 
 # Desktop
 /desktop/node_modules/

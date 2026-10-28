@@ -174,7 +174,7 @@ func TestManagedMigrationAndInsecureHome(t *testing.T) {
 	if w := handlerCall(svcOld.Handler(), "POST", "/v1/observations", key, input("old", "old", "codex", time.Now().UTC(), 34)); w.Code != 200 {
 		t.Fatal("failed to seed history", w.Code)
 	}
-	if _, err = s.db.Exec("DROP TABLE managed_codex; PRAGMA user_version=3"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE alert_settings; DROP TABLE managed_codex; PRAGMA user_version=3"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

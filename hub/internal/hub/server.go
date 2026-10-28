@@ -25,6 +25,7 @@ import (
 type Config struct {
 	Listen, DB, CodexBinary, CodexSpace, CodexSource, CodexLabel, AlertSpace, Discord, TelegramToken, TelegramChat string
 	CodexDataDir                                                                                                   string
+	AlertKeyFile                                                                                                   string
 	Enabled                                                                                                        bool
 	Interval, Timeout, Retention                                                                                   time.Duration
 	Threshold                                                                                                      float64
@@ -72,6 +73,7 @@ func validLabel(s string) bool {
 func ConfigFromEnv() (Config, error) {
 	c := Config{Listen: env("HUB_LISTEN", "127.0.0.1:7007"), DB: env("HUB_DB", "./zanryo.db"), CodexBinary: env("HUB_CODEX_BINARY", "codex"), CodexSpace: os.Getenv("HUB_CODEX_SPACE"), CodexSource: env("HUB_CODEX_SOURCE", "local-codex"), CodexLabel: env("HUB_CODEX_LABEL", "Codex local"), AlertSpace: os.Getenv("HUB_ALERT_SPACE"), Discord: os.Getenv("HUB_DISCORD_WEBHOOK"), TelegramToken: os.Getenv("HUB_TELEGRAM_TOKEN"), TelegramChat: os.Getenv("HUB_TELEGRAM_CHAT"), Interval: 15 * time.Minute, Timeout: 20 * time.Second, Retention: 90 * 24 * time.Hour, Threshold: 80}
 	c.CodexDataDir = env("HUB_CODEX_DATA_DIR", c.DB+".codex")
+	c.AlertKeyFile = env("HUB_ALERT_KEY_FILE", c.DB+".alerts.key")
 	if os.Getenv("HUB_TOKEN") != "" {
 		return c, errors.New("HUB_TOKEN is obsolete; create a private access key with key create")
 	}
@@ -192,6 +194,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sources", sources)
 	mux.HandleFunc("GET /v1/providers", sources)
 	s.deviceRoutes(mux, space, write)
+	s.alertRoutes(mux, space, write)
 	mux.HandleFunc("GET /v1/latest", func(w http.ResponseWriter, r *http.Request) {
 		filter := r.URL.Query().Get("source")
 		if filter != "" && !validID(filter) {
@@ -353,24 +356,34 @@ func (s *Service) Run(ctx context.Context) {
 
 // Retry only while the observation is fresh; no recovery is inferred from stale data.
 func (s *Service) retryAlerts(ctx context.Context) {
-	if s.C.AlertSpace == "" || !s.Store.Active(s.C.AlertSpace) {
-		return
-	}
-	rows, e := s.Store.Latest(s.C.AlertSpace, "", 2*s.C.Interval)
+	spaces, e := s.Store.alertSpaces()
 	if e != nil {
+		log.Print("alert spaces unavailable")
 		return
 	}
-	for _, v := range rows {
+	if s.C.AlertSpace != "" {
+		spaces[s.C.AlertSpace] = true
+	}
+	for space := range spaces {
 		if ctx.Err() != nil {
 			return
 		}
-		if v.Status != "ok" {
+		if !s.Store.Active(space) {
 			continue
 		}
-		if v.Origin == "hub" && !s.isVerified(s.C.AlertSpace, v.Source) {
+		rows, e := s.Store.Latest(space, "", 2*s.C.Interval)
+		if e != nil {
 			continue
 		}
-		s.notify(ctx, s.C.AlertSpace, v.Measurement)
+		for _, v := range rows {
+			if ctx.Err() != nil {
+				return
+			}
+			if v.Status != "ok" || (v.Origin == "hub" && !s.isVerified(space, v.Source)) {
+				continue
+			}
+			s.notify(ctx, space, v.Measurement)
+		}
 	}
 }
 

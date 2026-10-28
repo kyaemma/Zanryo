@@ -1,0 +1,233 @@
+<script lang="ts">
+  import { backend, type SourceView } from '$lib/backend';
+  import { app } from '$lib/store.svelte';
+  import { ago, clock } from '$lib/format';
+  import { localSources } from '$lib/model';
+  import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
+  import Icon from '$lib/ui/Icon.svelte';
+  import StatusChip from '$lib/ui/StatusChip.svelte';
+  import Toggle from '$lib/ui/Toggle.svelte';
+
+  let { view }: { view: SourceView } = $props();
+
+  const id = $derived(view.source.id);
+  const readOnly = $derived(app.snapshot!.read_only);
+  const info = $derived(localSources({ ...app.snapshot!, sources: [view] })[0]);
+
+  let label = $state('');
+  let binary = $state('');
+  let home = $state('');
+  let advanced = $state(false);
+  let confirmRemove = $state(false);
+
+  // Les brouillons suivent la configuration enregistrée, jamais l’inverse. Les valeurs dérivées
+  // évitent d’écraser une saisie quand le snapshot est relu avec des valeurs identiques.
+  const savedLabel = $derived(view.source.label);
+  const savedBinary = $derived(view.source.binary);
+  const savedHome = $derived(view.source.codex_home ?? '');
+  $effect(() => {
+    label = savedLabel;
+  });
+  $effect(() => {
+    binary = savedBinary;
+    home = savedHome;
+  });
+
+  const labelBytes = $derived(new TextEncoder().encode(label.trim()).length);
+  const labelValid = $derived(labelBytes >= 1 && labelBytes <= 120);
+  const labelDirty = $derived(label.trim() !== view.source.label);
+  const advancedDirty = $derived(binary.trim() !== view.source.binary || (home.trim() || null) !== view.source.codex_home);
+
+  const patch = (change: (s: SourceView['source']) => void, success?: string) =>
+    app.saveConfig(
+      `source:${id}`,
+      (config) => {
+        const target = config.sources.find((s) => s.id === id);
+        if (target) change(target);
+      },
+      success,
+    );
+
+  async function saveLabel() {
+    if (!labelDirty) return;
+    if (!labelValid) {
+      label = view.source.label;
+      app.fail('Le libellé doit contenir entre 1 et 120 octets.');
+      return;
+    }
+    await patch((s) => (s.label = label.trim()), 'Libellé enregistré.');
+  }
+  const refresh = () => app.run(`refresh:${id}`, async () => (app.snapshot = await backend.refresh(id)));
+  const remove = () =>
+    app.saveConfig(`remove:${id}`, (config) => (config.sources = config.sources.filter((s) => s.id !== id)), 'Source retirée.');
+</script>
+
+<article class="panel row-card" class:off={!view.source.enabled}>
+  <div class="top">
+    <div class="grow stack" style="gap: 4px">
+      <input
+        class="ghost"
+        aria-label="Libellé de la source"
+        maxlength="120"
+        bind:value={label}
+        disabled={readOnly}
+        onblur={saveLabel}
+        onkeydown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') {
+            label = view.source.label;
+            e.currentTarget.blur();
+          }
+        }}
+      />
+      <p class="faint small">
+        <StatusChip health={info.health} />
+        <span aria-hidden="true">·</span>
+        {#if view.collecting}Collecte en cours…{:else}dernier essai {ago(view.last_attempt, app.now)}{/if}
+        {#if view.latest}<span aria-hidden="true">·</span> mesure du {clock(view.latest.observed_at)}{/if}
+      </p>
+    </div>
+    <div class="row">
+      <button class="btn small" type="button" disabled={!view.source.enabled || view.collecting || readOnly || app.busy[`refresh:${id}`]} onclick={refresh}>
+        <Icon name="refresh" size={14} />{view.collecting || app.busy[`refresh:${id}`] ? 'Collecte…' : 'Actualiser'}
+      </button>
+    </div>
+  </div>
+
+  {#if view.error}
+    <p class="callout bad selectable" role="alert"><Icon name="warn" size={16} /><span>{view.error}</span></p>
+  {/if}
+
+  <div class="row spread wrap">
+    <Toggle
+      checked={view.source.enabled}
+      label="Collecte activée"
+      hint={view.source.enabled ? 'Relevée selon l’intervalle des réglages.' : 'En pause : la dernière mesure est conservée comme périmée.'}
+      disabled={readOnly || app.busy[`source:${id}`]}
+      onchange={(value) => patch((s) => (s.enabled = value), value ? 'Source activée.' : 'Source désactivée.')}
+    />
+    <div class="row">
+      <button class="btn quiet small" type="button" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
+        <span class="chev" class:open={advanced}><Icon name="chevron" size={14} /></span>Avancé
+      </button>
+      <button class="btn quiet small danger" type="button" disabled={readOnly} onclick={() => (confirmRemove = true)}>
+        <Icon name="trash" size={14} />Retirer
+      </button>
+    </div>
+  </div>
+
+  {#if advanced}
+    <div class="advanced stack">
+      <p class="faint small">
+        Zanryo lit une session Codex <strong>déjà authentifiée</strong> ; il ne connecte aucun compte. Laissez vide pour la
+        découverte automatique et le profil de cette machine.
+      </p>
+      <label class="field">
+        <span class="label">Binaire Codex (facultatif)</span>
+        <input class="input mono" bind:value={binary} placeholder="Découverte automatique" disabled={readOnly} spellcheck="false" />
+        <span class="hint">Chemin vers le vrai exécutable ; les raccourcis .cmd, .bat et .ps1 sont refusés.</span>
+      </label>
+      <label class="field">
+        <span class="label">CODEX_HOME (facultatif)</span>
+        <input class="input mono" bind:value={home} placeholder="Profil de cette machine" disabled={readOnly} spellcheck="false" />
+        <span class="hint">Chemin absolu d’un profil Codex déjà connecté.</span>
+      </label>
+      {#if view.identity}
+        <p class="faint small">Empreinte pseudonyme du compte : <span class="mono">{view.identity.slice(0, 12)}…</span> (aucune adresse e-mail n’est conservée).</p>
+      {/if}
+      <div class="row">
+        <button
+          class="btn primary small"
+          type="button"
+          disabled={!advancedDirty || readOnly || app.busy[`source:${id}`]}
+          onclick={() =>
+            patch((s) => {
+              s.binary = binary.trim();
+              s.codex_home = home.trim() || null;
+            }, 'Réglages avancés enregistrés. Actualisez pour revérifier la source.')}
+        >
+          Enregistrer
+        </button>
+        {#if advancedDirty}
+          <button
+            class="btn quiet small"
+            type="button"
+            onclick={() => {
+              binary = view.source.binary;
+              home = view.source.codex_home ?? '';
+            }}>Rétablir</button
+          >
+        {/if}
+      </div>
+    </div>
+  {/if}
+</article>
+
+<ConfirmDialog bind:open={confirmRemove} title="Retirer cette source ?" confirmLabel="Retirer la source" danger onconfirm={remove}>
+  <p>
+    <strong>{view.source.label}</strong> ne sera plus collectée et sa dernière mesure disparaîtra de l’écran. L’historique local déjà
+    enregistré et votre session Codex ne sont pas touchés.
+  </p>
+</ConfirmDialog>
+
+<style>
+  .row-card {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .off {
+    opacity: 0.85;
+  }
+  .top {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .ghost {
+    appearance: none;
+    width: 100%;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 3px 8px;
+    margin-left: -9px;
+    font: 400 19px/1.3 var(--font-display);
+    letter-spacing: -0.005em;
+    color: var(--text);
+    transition:
+      border-color 0.18s,
+      background 0.18s;
+  }
+  .ghost:hover:not(:disabled) {
+    border-color: var(--edge);
+  }
+  .ghost:focus-visible {
+    outline: none;
+    background: var(--field);
+    border-color: var(--rose-2);
+    box-shadow: 0 0 0 3px rgba(236, 134, 178, 0.2);
+  }
+  .top p {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .chev {
+    display: inline-flex;
+    transition: transform 0.22s var(--ease);
+  }
+  .chev.open {
+    transform: rotate(90deg);
+  }
+  .advanced {
+    padding: 16px 18px;
+    border-radius: var(--radius-sm);
+    background: rgba(14, 5, 20, 0.34);
+    border: 1px solid var(--edge);
+    gap: 14px;
+  }
+</style>

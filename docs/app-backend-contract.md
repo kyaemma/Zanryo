@@ -1,6 +1,6 @@
 # Zanryo Desktop — contrat backend V1
 
-L’UI de test est remplaçable. Le contrat public est `app/src/lib/backend.ts` ;
+L’interface Svelte V1 consomme ce contrat et reste remplaçable. Le contrat public est `app/src/lib/backend.ts` ;
 collecteur, persistance et planificateur résident dans `app/src-tauri/src/`.
 Le Hub Go reste inchangé.
 

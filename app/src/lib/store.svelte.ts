@@ -1,0 +1,116 @@
+import { backend, type Config, type Snapshot } from './backend';
+
+export interface Toast {
+  id: number;
+  kind: 'ok' | 'bad';
+  text: string;
+}
+
+/** Dans un navigateur simple (aperçu Vite), aucune commande native n’existe. */
+const native = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+/** Les rejets IPC sont des chaînes françaises assainies ; tout le reste reçoit un message neutre. */
+function message(e: unknown): string {
+  if (typeof e === 'string') return e;
+  if (e instanceof Error && e.message) return e.message;
+  return 'Opération impossible.';
+}
+
+class App {
+  native = native;
+  snapshot = $state<Snapshot | null>(null);
+  /** Échec de lecture du snapshot, distinct des erreurs d’action (toasts). */
+  loadError = $state('');
+  now = $state(Date.now());
+  toasts = $state<Toast[]>([]);
+  busy = $state<Record<string, boolean>>({});
+  #toastId = 0;
+
+  /** Démarre le rafraîchissement d’affichage. La collecte reste celle du planificateur Rust. */
+  start(): () => void {
+    if (!native) {
+      this.loadError = 'Le backend natif n’est pas disponible dans un navigateur.';
+      return () => {};
+    }
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void this.reload();
+    backend
+      .onChange(() => void this.reload())
+      .then((stop) => (disposed ? stop() : (unlisten = stop)))
+      .catch((e) => !disposed && (this.loadError = message(e)));
+    const reloadTimer = setInterval(() => void this.reload(), 30_000);
+    const clockTimer = setInterval(() => (this.now = Date.now()), 10_000);
+    return () => {
+      disposed = true;
+      unlisten?.();
+      clearInterval(reloadTimer);
+      clearInterval(clockTimer);
+    };
+  }
+
+  async reload(): Promise<void> {
+    try {
+      this.snapshot = await backend.snapshot();
+      this.loadError = '';
+      this.now = Date.now();
+    } catch (e) {
+      // Un snapshot déjà affiché reste visible ; seule la première lecture bloque l’écran.
+      if (!this.snapshot) this.loadError = message(e);
+    }
+  }
+
+  notify(text: string): void {
+    const id = ++this.#toastId;
+    this.toasts = [...this.toasts, { id, kind: 'ok', text }];
+    setTimeout(() => this.dismiss(id), 5000);
+  }
+
+  fail(text: string): void {
+    const id = ++this.#toastId;
+    this.toasts = [...this.toasts.filter((t) => t.text !== text), { id, kind: 'bad', text }];
+  }
+
+  dismiss(id: number): void {
+    this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  /**
+   * Exécute une action backend. Les erreurs sont montrées ; après un rejet le snapshot est relu
+   * car l’état natif a pu changer (contrat). `key` sert aux états « en cours » ciblés.
+   */
+  async run<T>(key: string, work: () => Promise<T>, success?: string): Promise<{ value: T } | null> {
+    if (this.busy[key]) return null;
+    this.busy[key] = true;
+    try {
+      const value = await work();
+      if (success) this.notify(success);
+      return { value };
+    } catch (e) {
+      this.fail(message(e));
+      void this.reload();
+      return null;
+    } finally {
+      this.busy[key] = false;
+    }
+  }
+
+  /** Clone la configuration courante, applique la modification et la sauvegarde. */
+  async saveConfig(key: string, change: (config: Config) => void, success?: string): Promise<boolean> {
+    return (
+      (await this.run(
+        key,
+        async () => {
+          if (!this.snapshot) throw 'Backend indisponible.';
+          const config = structuredClone($state.snapshot(this.snapshot.config));
+          change(config);
+          this.snapshot = await backend.saveConfig(config);
+        },
+        success,
+      )) !== null
+    );
+  }
+}
+
+export const app = new App();
+export { message as errorMessage };

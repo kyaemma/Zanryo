@@ -12,6 +12,12 @@ Le premier démarrage ne contient aucune source ni donnée fictive. Ajoutez une
 source Codex ; le binaire natif est découvert automatiquement ou choisi par chemin.
 Une session ChatGPT CLI déjà authentifiée est requise ; Zanryo ne lance aucun login.
 
+La fenêtre est sans décoration native (`decorations: false`) : la barre de titre, ses
+trois contrôles et la zone de déplacement sont dessinés par l’interface Svelte. Les
+permissions `core:window:allow-{minimize,toggle-maximize,close,start-dragging}` de
+`capabilities/default.json` suffisent. Ouvert dans un simple navigateur, l’aperçu Vite
+n’affiche aucune donnée fictive : le backend natif est requis.
+
 ```powershell
 bun run check
 bun run build

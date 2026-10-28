@@ -1,4 +1,4 @@
-use crate::model::{HubConfig, Observation, Result};
+use crate::model::{HubConfig, Observation, Result, valid_id, valid_label};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use reqwest::{Client, Method, Url};
@@ -87,6 +87,133 @@ struct Receipt {
     duplicate: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginPhase {
+    Idle,
+    Starting,
+    Pending,
+    Cancelling,
+    Cancelled,
+    Finalizing,
+    Succeeded,
+    Expired,
+    Failed,
+}
+#[derive(Serialize, Deserialize)]
+pub struct LoginState {
+    pub state: LoginPhase,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+impl LoginState {
+    fn checked(mut self) -> Result<Self> {
+        // Never expose arbitrary server error text or instructions outside pending.
+        self.error = self
+            .error
+            .map(|_| "Échec de l’autorisation sur le Hub.".into());
+        if matches!(self.state, LoginPhase::Pending) {
+            if self.verification_url.as_deref() != Some("https://auth.openai.com/codex/device")
+                || self.user_code.as_ref().is_none_or(|c| {
+                    c.is_empty()
+                        || c.len() > 64
+                        || !c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                || self.expires_at.is_none()
+            {
+                return Err("Réponse Hub incompatible avec le contrat attendu.".into());
+            }
+        } else {
+            self.verification_url = None;
+            self.user_code = None;
+            self.expires_at = None;
+        }
+        Ok(self)
+    }
+}
+#[derive(Serialize, Deserialize)]
+pub struct ManagedSource {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub origin: String,
+}
+#[derive(Serialize, Deserialize)]
+pub struct ManagedSourceDetail {
+    #[serde(flatten)]
+    pub source: ManagedSource,
+    pub login: LoginState,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertSource {
+    None,
+    Environment,
+    Space,
+}
+#[derive(Serialize, Deserialize)]
+pub struct AlertSettings {
+    pub source: AlertSource,
+    pub threshold: f64,
+    pub discord_configured: bool,
+    pub telegram_configured: bool,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelegramPatch {
+    pub token: String,
+    pub chat_id: String,
+}
+fn double_option<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlertPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub discord_webhook: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub telegram: Option<Option<TelegramPatch>>,
+}
+fn source_path(id: &str) -> Result<String> {
+    if !valid_id(id) || id == "." || id == ".." {
+        return Err("ID de source Hub invalide.".into());
+    }
+    Ok(format!("/v1/codex-sources/{id}"))
+}
+impl ManagedSource {
+    fn checked(self, id: &str) -> Result<Self> {
+        if self.id != id
+            || !valid_label(&self.label)
+            || self.provider != "codex"
+            || self.origin != "hub"
+        {
+            return Err("Réponse Hub incompatible avec le contrat attendu.".into());
+        }
+        Ok(self)
+    }
+}
+
 pub struct Hub {
     client: Client,
     base: Url,
@@ -108,7 +235,8 @@ impl Hub {
         key: &str,
         method: Method,
         path: &str,
-        body: Option<&Observation>,
+        body: Option<&serde_json::Value>,
+        expected: u16,
         cancel: &CancellationToken,
     ) -> Result<T> {
         if !valid_key(key) {
@@ -122,9 +250,6 @@ impl Hub {
             )
             .bearer_auth(key);
         if let Some(body) = body {
-            if !body.validate(Utc::now()) {
-                return Err("Observation locale invalide ; envoi refusé.".into());
-            }
             request = request.json(body);
         }
         let work = async {
@@ -136,19 +261,22 @@ impl Hub {
                 }
             })?;
             match response.status().as_u16() {
-                200..=299 => (),
+                status if status == expected => (),
+                200..=299 => return Err("Hub : statut de réponse inattendu.".into()),
+                400 => return Err("Hub 400 : requête ou réglages invalides.".into()),
                 401 => return Err("Hub 401 : clé invalide ou révoquée.".into()),
+                404 => return Err("Hub 404 : source introuvable.".into()),
                 408 => return Err("Hub 408 : délai dépassé ; réessayez plus tard.".into()),
                 429 => return Err("Hub 429 : trop de requêtes ; réessayez plus tard.".into()),
                 409 => {
                     return Err(
-                        "Hub 409 : conflit de source ou d’observation ; envoi bloqué.".into(),
+                        "Hub 409 : conflit ou opération impossible dans l’état actuel.".into(),
                     );
                 }
                 300..=399 => {
                     return Err("Hub : redirection refusée pour protéger la clé Bearer.".into());
                 }
-                400..=499 => {
+                402..=403 | 405..=407 | 410..=428 | 430..=499 => {
                     return Err(
                         "Hub 4xx : requête refusée ; vérifiez le contrat et la configuration."
                             .into(),
@@ -170,13 +298,100 @@ impl Hub {
         };
         tokio::select! { _ = cancel.cancelled() => Err("Requête Hub annulée.".into()), result = work => result }
     }
+
+    pub async fn create_source(
+        &self,
+        key: &str,
+        id: &str,
+        label: &str,
+        cancel: &CancellationToken,
+    ) -> Result<ManagedSource> {
+        source_path(id)?;
+        if !valid_label(label) {
+            return Err("Libellé de source Hub invalide.".into());
+        }
+        let body = serde_json::json!({"id": id, "label": label});
+        let source: ManagedSource = self
+            .request(
+                key,
+                Method::POST,
+                "/v1/codex-sources",
+                Some(&body),
+                201,
+                cancel,
+            )
+            .await?;
+        source.checked(id)
+    }
+    pub async fn source(
+        &self,
+        key: &str,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<ManagedSourceDetail> {
+        let path = source_path(id)?;
+        let detail: ManagedSourceDetail = self
+            .request(key, Method::GET, &path, None, 200, cancel)
+            .await?;
+        Ok(ManagedSourceDetail {
+            source: detail.source.checked(id)?,
+            login: detail.login.checked()?,
+        })
+    }
+    pub async fn login(
+        &self,
+        key: &str,
+        id: &str,
+        method: Method,
+        cancel: &CancellationToken,
+    ) -> Result<LoginState> {
+        let path = format!("{}/login", source_path(id)?);
+        let starting = method == Method::POST;
+        let expected = if starting { 202 } else { 200 };
+        let state: LoginState = self
+            .request(key, method, &path, None, expected, cancel)
+            .await?;
+        if starting && !matches!(state.state, LoginPhase::Starting) {
+            return Err("Réponse Hub incompatible avec le contrat attendu.".into());
+        }
+        state.checked()
+    }
+    pub async fn alerts(
+        &self,
+        key: &str,
+        patch: Option<&AlertPatch>,
+        cancel: &CancellationToken,
+    ) -> Result<AlertSettings> {
+        let body = patch
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|_| "Réglages d’alerte invalides.")?;
+        let result: AlertSettings = self
+            .request(
+                key,
+                if patch.is_some() {
+                    Method::PATCH
+                } else {
+                    Method::GET
+                },
+                "/v1/alert-settings",
+                body.as_ref(),
+                200,
+                cancel,
+            )
+            .await?;
+        if !result.threshold.is_finite() || result.threshold <= 0.0 || result.threshold > 100.0 {
+            return Err("Réponse Hub incompatible avec le contrat attendu.".into());
+        }
+        Ok(result)
+    }
     pub async fn read(&self, key: &str, cancel: &CancellationToken) -> Result<Remote> {
         // Success is authenticated data access, never /health.
         let sources = self
-            .request(key, Method::GET, "/v1/sources", None, cancel)
+            .request(key, Method::GET, "/v1/sources", None, 200, cancel)
             .await?;
         let latest: Vec<RemoteWindow> = self
-            .request(key, Method::GET, "/v1/latest", None, cancel)
+            .request(key, Method::GET, "/v1/latest", None, 200, cancel)
             .await?;
         if latest.iter().any(|w| {
             !w.used.is_finite()
@@ -198,12 +413,17 @@ impl Hub {
         observation: &Observation,
         cancel: &CancellationToken,
     ) -> Result<bool> {
+        if !observation.validate(Utc::now()) {
+            return Err("Observation locale invalide ; envoi refusé.".into());
+        }
+        let body = serde_json::to_value(observation).map_err(|_| "Observation locale invalide.")?;
         let receipt: Receipt = self
             .request(
                 key,
                 Method::POST,
                 "/v1/observations",
-                Some(observation),
+                Some(&body),
+                200,
                 cancel,
             )
             .await?;

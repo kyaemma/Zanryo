@@ -383,6 +383,7 @@ const KEY_B: &str = "zry_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 struct MockState {
     requests: Vec<(String, String, Vec<u8>)>,
     events: HashMap<(String, String), Value>,
+    alerts: Option<Value>,
 }
 struct Mock {
     config: HubConfig,
@@ -464,6 +465,57 @@ async fn mock(mode: &str) -> Mock {
                         "{}".to_string(),
                         "Location: http://127.0.0.1:1/steal\r\n",
                     )
+                } else if mode == "managed" {
+                    if route.starts_with("POST /v1/codex-sources ") {
+                        (201, r#"{"id":"fixture","label":"Fixture","provider":"codex","origin":"hub"}"#.into(), "")
+                    } else if route.starts_with("GET /v1/codex-sources/fixture ") {
+                        (200, r#"{"id":"fixture","label":"Fixture","provider":"codex","origin":"hub","login":{"state":"idle"}}"#.into(), "")
+                    } else if route.starts_with("POST /v1/codex-sources/fixture/login ") {
+                        assert!(body.is_empty());
+                        (202, r#"{"state":"starting"}"#.into(), "")
+                    } else if route.starts_with("GET /v1/codex-sources/fixture/login ") {
+                        let count = state.requests.iter().filter(|r| r.0 == route).count();
+                        let response = match count {
+                            1 => {
+                                r#"{"state":"pending","verification_url":"https://auth.openai.com/codex/device","user_code":"ABCD-EFGH","expires_at":"2026-10-28T12:15:00Z"}"#
+                            }
+                            2 => r#"{"state":"succeeded"}"#,
+                            _ => r#"{"state":"expired"}"#,
+                        };
+                        (200, response.into(), "")
+                    } else if route.starts_with("DELETE /v1/codex-sources/fixture/login ") {
+                        (200, r#"{"state":"cancelled"}"#.into(), "")
+                    } else if route.contains("/v1/alert-settings ") {
+                        let mut settings = state.alerts.clone().unwrap_or(json!({"source":"space","threshold":80,"discord_configured":true,"telegram_configured":true}));
+                        if route.starts_with("PATCH ") {
+                            let patch: Value = serde_json::from_slice(&body).unwrap();
+                            if let Some(v) = patch.get("threshold") {
+                                settings["threshold"] = v.clone();
+                            }
+                            if let Some(v) = patch.get("discord_webhook") {
+                                settings["discord_configured"] = json!(!v.is_null());
+                            }
+                            if let Some(v) = patch.get("telegram") {
+                                settings["telegram_configured"] = json!(!v.is_null());
+                            }
+                            state.alerts = Some(settings.clone());
+                        }
+                        (200, settings.to_string(), "")
+                    } else {
+                        (404, "{}".into(), "")
+                    }
+                } else if mode == "invalid" {
+                    (200, "not json sensitive".into(), "")
+                } else if mode == "oversized" {
+                    (200, "x".repeat(2 * 1024 * 1024 + 1), "")
+                } else if mode == "unexpected" {
+                    (201, "{}".into(), "")
+                } else if mode == "429" {
+                    (429, "secret".into(), "")
+                } else if mode == "400" || mode == "404" {
+                    (mode.parse::<u16>().unwrap(), "{}".into(), "")
+                } else if mode == "conflict" {
+                    (409, "secret".into(), "")
                 } else if [
                     "get408",
                     "get429",
@@ -545,6 +597,125 @@ async fn mock(mode: &str) -> Mock {
         task,
     }
 }
+#[tokio::test]
+async fn managed_routes_and_alert_patch() {
+    let mock = mock("managed").await;
+    let hub = Hub::new(&mock.config, 2).unwrap();
+    let c = CancellationToken::new();
+    assert_eq!(
+        hub.create_source(KEY_A, "fixture", "Fixture", &c)
+            .await
+            .unwrap()
+            .origin,
+        "hub"
+    );
+    assert_eq!(
+        hub.source(KEY_A, "fixture", &c).await.unwrap().source.id,
+        "fixture"
+    );
+    assert!(matches!(
+        hub.login(KEY_A, "fixture", reqwest::Method::POST, &c)
+            .await
+            .unwrap()
+            .state,
+        hub::LoginPhase::Starting
+    ));
+    let pending = hub
+        .login(KEY_A, "fixture", reqwest::Method::GET, &c)
+        .await
+        .unwrap();
+    assert_eq!(pending.user_code.as_deref(), Some("ABCD-EFGH"));
+    for expected in ["succeeded", "expired"] {
+        let v = serde_json::to_value(
+            hub.login(KEY_A, "fixture", reqwest::Method::GET, &c)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["state"], expected);
+        assert!(v.get("user_code").is_none());
+    }
+    assert!(matches!(
+        hub.login(KEY_A, "fixture", reqwest::Method::DELETE, &c)
+            .await
+            .unwrap()
+            .state,
+        hub::LoginPhase::Cancelled
+    ));
+    assert!(
+        hub.create_source(KEY_A, "../evil", "Fixture", &c)
+            .await
+            .is_err()
+    );
+    let settings = hub.alerts(KEY_A, None, &c).await.unwrap();
+    assert!(settings.discord_configured && settings.telegram_configured);
+    let patch: hub::AlertPatch = serde_json::from_value(json!({"discord_webhook":null})).unwrap();
+    let settings = hub.alerts(KEY_A, Some(&patch), &c).await.unwrap();
+    assert!(!settings.discord_configured && settings.telegram_configured);
+    assert_eq!(settings.threshold, 80.0);
+    let patch: hub::AlertPatch = serde_json::from_value(
+        json!({"threshold":85,"telegram":{"token":"synthetic-token","chat_id":"synthetic-chat"}}),
+    )
+    .unwrap();
+    let settings = hub.alerts(KEY_A, Some(&patch), &c).await.unwrap();
+    assert_eq!(settings.threshold, 85.0);
+    assert!(!settings.discord_configured && settings.telegram_configured);
+    let patch: hub::AlertPatch = serde_json::from_value(json!({"telegram":null})).unwrap();
+    let settings = hub.alerts(KEY_A, Some(&patch), &c).await.unwrap();
+    assert!(!settings.discord_configured && !settings.telegram_configured);
+    assert!(serde_json::from_value::<hub::AlertPatch>(json!({"telegram":{"token":"x"}})).is_err());
+    let state = mock.state.lock().await;
+    assert!(state.requests.iter().all(|r| r.1 == KEY_A));
+    let sent = state
+        .requests
+        .iter()
+        .find(|r| r.0.starts_with("PATCH"))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&sent.2).unwrap(),
+        json!({"discord_webhook":null})
+    );
+}
+
+#[tokio::test]
+async fn managed_errors_are_sanitized() {
+    for (mode, expected) in [
+        ("401", "401"),
+        ("429", "429"),
+        ("conflict", "409"),
+        ("redirect", "redirection"),
+        ("invalid", "contrat"),
+        ("oversized", "volumineuse"),
+        ("unexpected", "statut"),
+    ] {
+        let mock = mock(mode).await;
+        let hub = Hub::new(&mock.config, 2).unwrap();
+        let error = hub
+            .login(
+                KEY_A,
+                "fixture",
+                reqwest::Method::GET,
+                &CancellationToken::new(),
+            )
+            .await
+            .err()
+            .unwrap();
+        assert!(error.contains(expected), "{mode}: {error}");
+        assert!(
+            !error.contains(KEY_A) && !error.contains("secret") && !error.contains("sensitive")
+        );
+    }
+    let mock = mock("managed").await;
+    let hub = Hub::new(&mock.config, 2).unwrap();
+    assert!(
+        hub.source(KEY_A, "missing", &CancellationToken::new())
+            .await
+            .err()
+            .unwrap()
+            .contains("404")
+    );
+}
+
 #[tokio::test]
 async fn hub_authenticated_isolated_exact_payload_and_idempotent() {
     let mock = mock("").await;
@@ -908,6 +1079,31 @@ async fn permanent_read_failure_blocks_without_post() {
             .iter()
             .any(|r| r.0.starts_with("POST"))
     );
+}
+
+#[tokio::test]
+async fn explicit_bad_request_and_missing_route_block_sync() {
+    for mode in ["400", "404"] {
+        let mock = mock(mode).await;
+        let dir = tempfile::tempdir().unwrap();
+        let r = runtime(&dir);
+        r.save_config(Config {
+            hub: mock.config.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        r.set_key(KEY_A.into(), false).await.unwrap();
+        r.state.lock().await.data.pending.push(Pending {
+            observation: observation(),
+            attempts: 0,
+            next_attempt: Utc::now(),
+            blocked: false,
+            error: None,
+        });
+        assert!(r.hub_cycle(true).await.is_err());
+        assert_eq!(r.snapshot().await.blocked_count, 1);
+    }
 }
 #[tokio::test]
 async fn native_scheduler_and_local_collection_survive_hub_failure() {

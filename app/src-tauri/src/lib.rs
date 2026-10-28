@@ -61,6 +61,78 @@ async fn import_config(
     Ok(runtime.snapshot().await)
 }
 
+#[tauri::command]
+async fn create_hub_codex_source(
+    id: String,
+    label: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::ManagedSource> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub
+        .create_source(&key, &id, &label, &runtime.cancel)
+        .await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn get_hub_codex_source(
+    id: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::ManagedSourceDetail> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.source(&key, &id, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+async fn hub_login(
+    id: String,
+    method: reqwest::Method,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::LoginState> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.login(&key, &id, method, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn start_hub_codex_login(
+    id: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::LoginState> {
+    hub_login(id, reqwest::Method::POST, runtime).await
+}
+#[tauri::command]
+async fn get_hub_codex_login(
+    id: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::LoginState> {
+    hub_login(id, reqwest::Method::GET, runtime).await
+}
+#[tauri::command]
+async fn cancel_hub_codex_login(
+    id: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::LoginState> {
+    hub_login(id, reqwest::Method::DELETE, runtime).await
+}
+#[tauri::command]
+async fn get_hub_alert_settings(runtime: State<'_, Arc<Runtime>>) -> Result<hub::AlertSettings> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.alerts(&key, None, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn patch_hub_alert_settings(
+    patch: hub::AlertPatch,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::AlertSettings> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.alerts(&key, Some(&patch), &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -92,7 +164,14 @@ pub fn run() {
             clear_pending,
             export_config,
             preview_import,
-            import_config
+            import_config,
+            create_hub_codex_source,
+            get_hub_codex_source,
+            start_hub_codex_login,
+            get_hub_codex_login,
+            cancel_hub_codex_login,
+            get_hub_alert_settings,
+            patch_hub_alert_settings
         ])
         .build(tauri::generate_context!())
         .expect("Unable to initialize Zanryo desktop");

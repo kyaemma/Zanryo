@@ -409,6 +409,24 @@ impl Runtime {
         self.emit();
         Ok(())
     }
+    pub async fn hub_context(&self) -> Result<(Hub, Zeroizing<String>, u64)> {
+        let s = self.state.lock().await;
+        if !s.data.config.hub.enabled {
+            return Err("Connexion Hub désactivée.".into());
+        }
+        let key = s.key.clone().ok_or("Clé Hub requise.")?;
+        Ok((
+            Hub::new(&s.data.config.hub, s.data.config.timeout_seconds)?,
+            key,
+            s.hub_revision,
+        ))
+    }
+    pub async fn check_hub_revision(&self, revision: u64) -> Result<()> {
+        if self.state.lock().await.hub_revision != revision {
+            return Err("Configuration Hub modifiée pendant la requête ; résultat ignoré.".into());
+        }
+        Ok(())
+    }
     pub async fn hub_cycle(&self, manual: bool) -> Result<()> {
         let (config, key, timeout, revision, queue) = {
             let mut s = self.state.lock().await;
@@ -485,6 +503,8 @@ impl Runtime {
                         let p = &mut next.pending[index];
                         p.attempts = (p.attempts + 1).min(5);
                         p.blocked = error.contains("409")
+                            || error.contains("400")
+                            || error.contains("404")
                             || error.contains("4xx")
                             || error.contains("401")
                             || error.contains("redirection")
@@ -510,6 +530,8 @@ impl Runtime {
                 .take(10)
             {
                 p.blocked = error.contains("401")
+                    || error.contains("400")
+                    || error.contains("404")
                     || error.contains("409")
                     || error.contains("redirection")
                     || error.contains("4xx");

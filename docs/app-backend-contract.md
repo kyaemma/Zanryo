@@ -137,8 +137,8 @@ erreur visible, anciens reçus incertains conservés.
 
 ## Validation et limites
 
-Pas d’autres fournisseurs, notifications/alertes, tray, historique graphique,
-authentification interactive ni design définitif. UI : ajout, renommage et activation
+Pas d’autres fournisseurs, notifications natives, tray, historique graphique
+ni design définitif. Le backend expose les alertes Hub et le Device Code ci-dessous. UI : ajout, renommage et activation
 des sources ; autres changements via `saveConfig` ou import confirmé. Aucun
 multi-compte promis sans identités réellement vérifiables.
 
@@ -157,3 +157,34 @@ uniquement ; aucun VPS réel ni Linux exécuté. Le rapport local détaille les 
 Références : [Codex app-server](https://learn.chatgpt.com/docs/app-server),
 [instance Tauri unique](https://v2.tauri.app/plugin/single-instance/),
 [Common Controls Windows](https://learn.microsoft.com/en-us/windows/win32/controls/common-control-versions).
+
+## Sources Codex et alertes gérées par le Hub
+
+Les appels suivants exigent un Hub activé et sa clé déjà configurée. Ils utilisent le client Rust existant et renvoient une erreur française assainie si la requête échoue. La création n'ajoute aucune source locale : `origin: hub` apparaît dans `snapshot.remote` après `backend.testHub()`, qui rafraîchit aussi les quotas et peut synchroniser la file existante. Il n'existe pas de suppression distante.
+
+| Méthode TypeScript (commande Tauri) | Résultat |
+| --- | --- |
+| `createHubCodexSource(id, label)` (`create_hub_codex_source`) | `HubCodexSource` : `id`, `label`, `provider: codex`, `origin: hub` |
+| `getHubCodexSource(id)` (`get_hub_codex_source`) | même objet avec `login: HubLoginState` |
+| `startHubCodexLogin(id)` (`start_hub_codex_login`) | `HubLoginState`, normalement `starting` ; POST sans corps |
+| `getHubCodexLogin(id)` (`get_hub_codex_login`) | état courant |
+| `cancelHubCodexLogin(id)` (`cancel_hub_codex_login`) | état après demande d'annulation ; 409 si impossible |
+| `getHubAlertSettings()` (`get_hub_alert_settings`) | `HubAlertSettings` |
+| `patchHubAlertSettings(patch)` (`patch_hub_alert_settings`) | réglages non sensibles après modification |
+
+L'ID contient 1 à 64 caractères ASCII alphanumériques, point, tiret ou souligné ; `.` et `..` sont interdits. Libellé : 1 à 120 octets, sans caractères de contrôle ni espaces aux extrémités. Les états Device Code sont `idle`, `starting`, `pending`, `cancelling`, `cancelled`, `finalizing`, `succeeded`, `expired`, `failed`. `idle` après redémarrage signifie absence de tentative courante, pas déconnexion. En `pending`, `verification_url`, `user_code` et `expires_at` sont disponibles ; ils sont temporaires, à afficher sans journalisation ni persistance. L'utilisatrice approuve elle-même dans son navigateur. Sonder uniquement pendant l'écran d'autorisation, à cadence raisonnable, sans relancer automatiquement le démarrage ; un 429 impose d'attendre. Un 409 peut signaler une tentative active ou une finalisation déjà engagée. 401 indique une clé invalide ou révoquée, 404 une source absente ; délais, 429 et 5xx peuvent être temporaires.
+
+`HubAlertSettings` contient `source` (`none`, `environment`, `space`), `threshold` et les booléens `discord_configured`, `telegram_configured`. Les secrets existants ne sont jamais renvoyés. `HubAlertPatch` accepte `threshold` (> 0 et ≤ 100), `discord_webhook?: string | null` et `telegram?: {token: string; chat_id: string} | null` : champ absent inchangé, `null` désactive, remplacement Telegram avec les deux champs. Le premier PATCH crée une configuration d'espace qui remplace les réglages d'environnement effectifs. Ne pas conserver les valeurs saisies ni les inclure dans les journaux ou exports.
+
+Exemple minimal (gérer les erreurs et nettoyer les valeurs temporaires à la fermeture de l'écran) :
+
+```ts
+const source = await backend.createHubCodexSource('codex-bureau', 'Codex bureau');
+await backend.startHubCodexLogin(source.id);
+const login = await backend.getHubCodexLogin(source.id);
+if (login.state === 'pending') {
+  // Afficher login.verification_url, login.user_code et login.expires_at.
+}
+await backend.patchHubAlertSettings({ threshold: 85, discord_webhook: null });
+const snapshot = await backend.testHub();
+```

@@ -96,6 +96,16 @@ export interface Snapshot {
   read_only: boolean;
 }
 
+/** Hub-managed sources are separate from Desktop local sources. */
+export interface HubCodexSource { id: string; label: string; provider: 'codex'; origin: 'hub' }
+export type HubLoginPhase = 'idle' | 'starting' | 'pending' | 'cancelling' | 'cancelled' | 'finalizing' | 'succeeded' | 'expired' | 'failed';
+/** Device instructions are transient: do not persist or log them. idle does not imply disconnection. */
+export interface HubLoginState { state: HubLoginPhase; verification_url?: string; user_code?: string; expires_at?: string; error?: string }
+export interface HubCodexSourceDetail extends HubCodexSource { login: HubLoginState }
+export interface HubAlertSettings { source: 'none' | 'environment' | 'space'; threshold: number; discord_configured: boolean; telegram_configured: boolean }
+/** Omit to leave unchanged; null disables. Existing destination secrets are never returned. */
+export interface HubAlertPatch { threshold?: number; discord_webhook?: string | null; telegram?: { token: string; chat_id: string } | null }
+
 /** Errors reject with a sanitized French string; refresh errors also appear on SourceView. */
 export const backend = {
   snapshot: () => invoke<Snapshot>('get_snapshot'),
@@ -107,5 +117,12 @@ export const backend = {
   exportConfig: () => invoke<string>('export_config'),
   previewImport: (text: string) => invoke<Config>('preview_import', { text }),
   importConfig: (text: string, confirmed: boolean) => invoke<Snapshot>('import_config', { text, confirmed }),
+  createHubCodexSource: (id: string, label: string) => invoke<HubCodexSource>('create_hub_codex_source', { id, label }),
+  getHubCodexSource: (id: string) => invoke<HubCodexSourceDetail>('get_hub_codex_source', { id }),
+  startHubCodexLogin: (id: string) => invoke<HubLoginState>('start_hub_codex_login', { id }),
+  getHubCodexLogin: (id: string) => invoke<HubLoginState>('get_hub_codex_login', { id }),
+  cancelHubCodexLogin: (id: string) => invoke<HubLoginState>('cancel_hub_codex_login', { id }),
+  getHubAlertSettings: () => invoke<HubAlertSettings>('get_hub_alert_settings'),
+  patchHubAlertSettings: (patch: HubAlertPatch) => invoke<HubAlertSettings>('patch_hub_alert_settings', { patch }),
   onChange: (reload: () => void): Promise<UnlistenFn> => listen('zanryo:changed', reload),
 };

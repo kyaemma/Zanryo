@@ -233,6 +233,21 @@ func TestLocalSourceSpaceAndIdentity(t *testing.T) {
 	}
 }
 
+func TestLatestStaleAfterReset(t *testing.T) {
+	s := newStore(t)
+	space, _ := newKey(t, s)
+	now := time.Now().UTC()
+	reset := now.Add(-time.Second)
+	svc := Service{C: Config{Enabled: true, CodexSpace: space, CodexSource: "local", CodexLabel: "Local", Interval: time.Minute, Timeout: time.Second, Retention: 24 * time.Hour}, Store: s, Collect: func(context.Context, string) (Observation, error) {
+		return Observation{identity: "synthetic", Measurements: []Measurement{{Provider: "codex", Bucket: "q", Window: "primary", Kind: "subscription", WindowMinutes: 300, Unit: "percent", Used: 80, Remaining: 20, CollectedAt: now, ResetsAt: &reset}}}, nil
+	}}
+	svc.poll(context.Background())
+	rows, err := s.Latest(space, "", time.Hour)
+	if err != nil || len(rows) != 1 || rows[0].Status != "stale" || rows[0].Used != 80 {
+		t.Fatalf("expired reset: rows=%+v err=%v", rows, err)
+	}
+}
+
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -563,8 +578,8 @@ func TestAlertNewCycleAndRecovery(t *testing.T) {
 	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
-	if calls.Load() != 2 {
-		t.Fatal("new cycle did not alert")
+	if calls.Load() != 1 {
+		t.Fatal("expired cycle alerted or new cycle did not alert")
 	}
 	o.ID = "unknown-reset"
 	o.ObservedAt = now.Add(time.Millisecond)
@@ -572,7 +587,7 @@ func TestAlertNewCycleAndRecovery(t *testing.T) {
 	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
-	if calls.Load() != 2 {
+	if calls.Load() != 1 {
 		t.Fatal("invented cycle")
 	}
 	o.ID = "recovery"
@@ -582,7 +597,7 @@ func TestAlertNewCycleAndRecovery(t *testing.T) {
 	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
-	if calls.Load() != 3 {
+	if calls.Load() != 2 {
 		t.Fatal("recovery missing")
 	}
 }

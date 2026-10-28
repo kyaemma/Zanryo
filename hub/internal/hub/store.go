@@ -344,7 +344,7 @@ func (s *Store) Latest(space, source string, stale time.Duration) ([]Status, err
 			return nil, e
 		}
 		status := "ok"
-		if problem != "" || event != lastEvent || time.Since(m.CollectedAt) > stale || !m.CollectedAt.Equal(mustTime(last)) {
+		if problem != "" || event != lastEvent || time.Since(m.CollectedAt) > stale || !m.CollectedAt.Equal(mustTime(last)) || (m.ResetsAt != nil && !time.Now().Before(*m.ResetsAt)) {
 			status = "stale"
 		}
 		out = append(out, Status{m, status, problem, at})

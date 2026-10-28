@@ -24,20 +24,25 @@
         : 'Synchronisée depuis un Desktop',
   );
   const provider = $derived(providerOf(source.provider));
+  // Essai « surface » : seule une carte dont le fournisseur définit une version claire en change.
+  const paper = $derived(prefs.look === 'surface' && provider.paper !== null);
+  const tone = $derived(paper && provider.paper ? provider.paper : provider.bar);
 </script>
 
-<section class="panel source" class:dim={source.health === 'disabled'} aria-label={source.label} style:--pv={provider.accent}>
+<section class="panel source" class:dim={source.health === 'disabled'} class:paper aria-label={source.label}>
   <header>
-    <ProviderMark provider={source.provider} />
+    <ProviderMark provider={source.provider} size={34} />
     <div class="grow">
       <h3 class="selectable">{source.label}</h3>
       <p class="meta">
         <span>{originNote}</span>
-        <span aria-hidden="true">·</span>
-        <span>{provider.name}</span>
         {#if source.observedAt}
           <span aria-hidden="true">·</span>
           <span>mesure {ago(source.observedAt, now)}</span>
+        {/if}
+        {#if footer}
+          <span aria-hidden="true">·</span>
+          {@render footer()}
         {/if}
       </p>
     </div>
@@ -56,7 +61,7 @@
   {/if}
 
   {#if source.gauges.length > 0}
-    <div class="gauges" class:bars={prefs.gauge === 'bars'}>
+    <div class="gauges" class:bars={prefs.gauge === 'bars'} style:--p0={tone.from} style:--pb={tone.mid} style:--pa={tone.to} style:--pc={tone.cap}>
       {#each source.gauges as gauge (gauge.key)}
         <Gauge {gauge} health={source.health} {now} />
       {/each}
@@ -64,7 +69,7 @@
   {:else if source.health === 'disabled'}
     <p class="empty muted small">Source désactivée et sans mesure conservée.</p>
   {:else if !source.error}
-    <div class="gauges" class:bars={prefs.gauge === 'bars'}>
+    <div class="gauges" class:bars={prefs.gauge === 'bars'} style:--p0={tone.from} style:--pb={tone.mid} style:--pa={tone.to} style:--pc={tone.cap}>
       <Gauge
         gauge={null}
         health={source.health}
@@ -74,48 +79,110 @@
     </div>
   {/if}
 
-  {@render footer?.()}
 </section>
 
 <style>
+  /* Compacte : la carte est un conteneur nommé, ses jauges passent en lignes dès qu’elle est large. */
   .source {
+    container: card / inline-size;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    /* Signature du fournisseur : un halo discret dans l’angle et un liseré, sans changer la carte. */
-    background-image:
-      radial-gradient(90% 120% at 0% 0%, color-mix(in srgb, var(--pv) 11%, transparent), transparent 58%),
-      linear-gradient(160deg, rgba(255, 255, 255, 0.045), transparent 38%);
+    gap: 14px;
+    padding: 16px 20px 18px;
   }
-  .source::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 16px;
-    bottom: 16px;
-    width: 2px;
-    border-radius: 0 2px 2px 0;
-    background: linear-gradient(var(--pv), color-mix(in srgb, var(--pv) 15%, transparent));
-    opacity: 0.8;
+  /*
+   * Surface claire (essai) : blanc cassé neutre, texte encre. Les couleurs de texte, de contour et
+   * d’état sont redéfinies ici, donc tout ce que contient la carte suit sans règle propre.
+   */
+  .source.paper {
+    --text: #1b1421;
+    --text-2: #4a3f53;
+    --text-3: #6b5f75;
+    --edge: rgba(44, 24, 56, 0.12);
+    --edge-hi: rgba(44, 24, 56, 0.26);
+    --rose: #a82963;
+    --ok: #17724f;
+    --warn: #915408;
+    --bad: #b0233c;
+    --track: rgba(44, 24, 56, 0.1);
+    --track-edge: rgba(44, 24, 56, 0.05);
+    --track-dash: rgba(44, 24, 56, 0.28);
+    --chip: rgba(255, 255, 255, 0.96);
+    --low-a: #f2b45e;
+    --low-b: #d8812c;
+    --crit-a: #ee8f6c;
+    --crit-b: #c4283f;
+    --crit-num: #b0233c;
+    --stale-a: #b9afba;
+    --stale-b: #8b7e8a;
+    --cap-alert: #1b1421;
+    color: var(--text);
+    /* Blanc cassé légèrement translucide : le flou du verre laisse deviner le fond aubergine. */
+    background: linear-gradient(
+      168deg,
+      rgba(252, 251, 249, var(--paper-a, 0.88)) 0%,
+      rgba(243, 240, 238, var(--paper-a, 0.88)) 62%,
+      rgba(235, 231, 230, var(--paper-a, 0.88)) 100%
+    );
+    border-color: rgba(255, 255, 255, 0.6);
+    box-shadow:
+      0 28px 52px -28px rgba(0, 0, 0, 0.9),
+      0 2px 6px -2px rgba(0, 0, 0, 0.4),
+      inset 0 1px 0 #fff;
+  }
+  .paper :global(.btn:not(.quiet)) {
+    background: rgba(44, 24, 56, 0.045);
+  }
+  .paper :global(.btn:hover:not(:disabled)),
+  .paper :global(.btn.quiet:hover:not(:disabled)) {
+    background: rgba(44, 24, 56, 0.09);
+    border-color: var(--edge-hi);
+  }
+  .paper :global(.callout) {
+    background: rgba(44, 24, 56, 0.045);
+  }
+  .paper :global(.callout.warn) {
+    border-color: rgba(145, 84, 8, 0.35);
+    background: rgba(145, 84, 8, 0.07);
+  }
+  .paper :global(.callout.bad) {
+    border-color: rgba(176, 35, 60, 0.35);
+    background: rgba(176, 35, 60, 0.07);
+    color: #7e1a2d;
   }
   .dim {
     opacity: 0.78;
   }
+  /* Titre et statut sur une ligne, provenance dessous sur toute la largeur : pas de retour à la ligne parasite. */
   header {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 12px;
+    row-gap: 1px;
     align-items: center;
-    gap: 14px;
-    flex-wrap: wrap;
+  }
+  header > :global(.mark) {
+    grid-row: 1 / span 2;
   }
   header > .grow {
-    flex: 1 1 180px;
+    display: contents;
+  }
+  header h3 {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+  }
+  header .meta {
+    grid-column: 2 / -1;
+    grid-row: 2;
   }
   header > .row {
-    flex-wrap: wrap;
+    grid-column: 3;
+    grid-row: 1;
     justify-content: flex-end;
   }
   h3 {
-    font: 400 18px/1.3 var(--font-display);
+    font: 400 17px/1.3 var(--font-display);
     letter-spacing: -0.005em;
     overflow-wrap: anywhere;
   }
@@ -123,7 +190,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: 12px;
     color: var(--text-3);
   }
   .busy {
@@ -139,12 +206,14 @@
   .gauges {
     display: flex;
     flex-wrap: wrap;
-    gap: 22px 34px;
+    gap: 18px 34px;
+    padding-top: 14px;
+    border-top: 1px solid var(--edge);
   }
   .gauges.bars {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 420px));
-    gap: 22px 44px;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 16px;
   }
   @keyframes spin {
     to {

@@ -51,26 +51,39 @@
 </figure>
 
 <style>
+  /*
+   * Teinte de la barre : celle du fournisseur (--p0/--pb/--pa/--pc, posées par la carte), sinon le
+   * dégradé rose de Zanryo. Les niveaux bas, critique et périmé gardent leurs couleurs d’alerte, que
+   * la carte peut adapter à son fond (--low-a, --crit-a…).
+   */
   .gauge {
-    --a: var(--rose);
-    --b: var(--berry);
+    --f0: var(--p0, #b53972);
+    --b: var(--pb, var(--berry));
+    --a: var(--pa, var(--rose));
+    --cap: var(--pc, #fff);
     margin: 0;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 7px;
   }
   .gauge.low {
-    --a: #f8c38e;
-    --b: #e8708a;
+    --f0: color-mix(in srgb, var(--b) 78%, #3a1b45);
+    --a: var(--low-a, #f8c38e);
+    --b: var(--low-b, #e8708a);
+    --cap: var(--cap-alert, #fff);
   }
   .gauge.critical {
-    --a: #ffb09a;
-    --b: #ee4f6f;
+    --f0: color-mix(in srgb, var(--b) 78%, #3a1b45);
+    --a: var(--crit-a, #ffb09a);
+    --b: var(--crit-b, #ee4f6f);
+    --cap: var(--cap-alert, #fff);
   }
   .gauge.stale {
-    --a: #cdb3a4;
-    --b: #8d6f86;
+    --f0: color-mix(in srgb, var(--b) 78%, #3a1b45);
+    --a: var(--stale-a, #cdb3a4);
+    --b: var(--stale-b, #8d6f86);
+    --cap: var(--cap-alert, #fff);
   }
 
   .head {
@@ -86,7 +99,7 @@
     min-width: 0;
   }
   .id strong {
-    font: 400 16px/1.25 var(--font-display);
+    font: 400 15px/1.25 var(--font-display);
     color: var(--text);
   }
   .cap {
@@ -103,7 +116,7 @@
     flex: none;
   }
   .num {
-    font: 300 30px/1 var(--font-display);
+    font: 300 27px/1 var(--font-display);
     letter-spacing: -0.035em;
     font-variant-numeric: tabular-nums;
   }
@@ -117,7 +130,7 @@
     color: var(--text-3);
   }
   .critical .num {
-    color: #ffc1c9;
+    color: var(--crit-num, #ffc1c9);
   }
   .stale .num {
     color: var(--text-2);
@@ -132,13 +145,13 @@
     position: relative;
     height: 6px;
     border-radius: 3px;
-    background: rgba(255, 214, 235, 0.09);
-    box-shadow: inset 0 0 0 1px rgba(255, 214, 235, 0.05);
+    background: var(--track, rgba(255, 214, 235, 0.09));
+    box-shadow: inset 0 0 0 1px var(--track-edge, rgba(255, 214, 235, 0.05));
   }
   .empty .track {
     background: none;
     box-shadow: none;
-    border-top: 1.5px dashed rgba(255, 214, 235, 0.26);
+    border-top: 1.5px dashed var(--track-dash, rgba(255, 214, 235, 0.26));
     height: 0;
     margin-block: 3px;
     border-radius: 0;
@@ -149,7 +162,7 @@
     width: var(--w);
     min-width: 0;
     border-radius: 3px;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--b) 78%, #3a1b45), var(--b) 55%, var(--a));
+    background: linear-gradient(90deg, var(--f0), var(--b) 55%, var(--a));
     box-shadow:
       0 0 14px -2px color-mix(in srgb, var(--b) 60%, transparent),
       inset 0 1px 0 rgba(255, 255, 255, 0.28);
@@ -166,7 +179,7 @@
     bottom: -2px;
     width: 2px;
     border-radius: 1px;
-    background: #fff;
+    background: var(--cap);
     opacity: 0.85;
     box-shadow: 0 0 8px 1px color-mix(in srgb, var(--a) 80%, transparent);
   }
@@ -202,6 +215,44 @@
   }
   .warn :global(svg) {
     flex: none;
+  }
+
+  /*
+   * Carte large : chaque jauge devient une ligne. À gauche la fenêtre, au milieu la barre et sa
+   * réinitialisation, à droite le pourcentage restant ; les colonnes s’alignent d’une ligne à l’autre.
+   */
+  @container card (min-width: 560px) {
+    .gauge {
+      display: grid;
+      grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) 132px;
+      column-gap: 22px;
+      row-gap: 5px;
+      align-items: center;
+    }
+    .head {
+      display: contents;
+    }
+    .id {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      align-self: start;
+    }
+    .track {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .val {
+      grid-column: 3;
+      grid-row: 1;
+      justify-self: end;
+    }
+    .foot {
+      grid-column: 2 / -1;
+      grid-row: 2;
+    }
+    .warn {
+      grid-column: 2 / -1;
+    }
   }
 
   @keyframes grow {

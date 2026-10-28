@@ -3,7 +3,7 @@
   import { backend, type Config } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { plural } from '$lib/format';
-  import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
+  import { prefs, type GaugeStyle, type ProviderLook } from '$lib/prefs.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
@@ -25,6 +25,11 @@
   const gaugeModes: { id: GaugeStyle; label: string; hint: string }[] = [
     { id: 'bars', label: 'Barres', hint: 'Fines et lisibles : le pourcentage restant en grand, la barre dessous.' },
     { id: 'rings', label: 'Anneaux', hint: 'Les jauges circulaires, avec le pourcentage restant au centre.' },
+  ];
+
+  const lookModes: { id: ProviderLook; label: string; hint: string }[] = [
+    { id: 'bar', label: 'Par la barre', hint: 'Cartes aubergine pour tous ; Codex a une barre blanche, Claude une barre orange.' },
+    { id: 'surface', label: 'Par la surface', hint: 'Carte Codex blanc cassé translucide, barre encre ; Claude garde sa carte sombre et sa barre orange.' },
   ];
 
   let version = $state('');
@@ -136,6 +141,29 @@
             {:else}
               <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="15" class="t" /><circle cx="20" cy="20" r="15" class="a" transform="rotate(-90 20 20)" /></svg>
             {/if}
+          </span>
+          <span class="mt">
+            <strong>{mode.label}</strong>
+            <span class="faint small">{mode.hint}</span>
+          </span>
+          <span class="dot" aria-hidden="true"></span>
+        </label>
+      {/each}
+    </div>
+  </section>
+
+  <section class="panel stack" aria-labelledby="st-look2">
+    <div class="stack" style="gap: 3px">
+      <h2 id="st-look2">Identité des fournisseurs <span class="trial">essai</span></h2>
+      <p class="faint small">Comment reconnaître Codex et Claude d’un coup d’œil. Réglage visuel, conservé sur cet ordinateur.</p>
+    </div>
+    <div class="modes" role="radiogroup" aria-label="Identité des fournisseurs">
+      {#each lookModes as mode (mode.id)}
+        <label class="mode" class:on={prefs.look === mode.id}>
+          <input type="radio" name="provider-look" value={mode.id} checked={prefs.look === mode.id} onchange={() => prefs.setLook(mode.id)} />
+          <span class="demo looks {mode.id}" aria-hidden="true">
+            <i class="card c1"><i class="fill"></i></i>
+            <i class="card c2"><i class="fill"></i></i>
           </span>
           <span class="mt">
             <strong>{mode.label}</strong>
@@ -390,6 +418,52 @@
     stroke: var(--rose-2);
     stroke-linecap: round;
     stroke-dasharray: 66 95;
+  }
+  .trial {
+    margin-left: 8px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid var(--edge-hi);
+    font: 600 10px/1.4 var(--font-ui);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    vertical-align: 2px;
+  }
+  /* Deux mini-cartes : Codex à gauche, Claude à droite. */
+  .demo.looks {
+    flex-direction: row;
+    gap: 6px;
+    width: 64px;
+  }
+  .card {
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    height: 38px;
+    padding: 6px 5px;
+    border-radius: 5px;
+    background: rgba(255, 214, 235, 0.1);
+    box-shadow: inset 0 0 0 1px rgba(255, 214, 235, 0.16);
+  }
+  .card .fill {
+    display: block;
+    height: 4px;
+    width: 72%;
+    border-radius: 2px;
+  }
+  .c1 .fill {
+    background: #f1eff3;
+  }
+  .c2 .fill {
+    background: #d97757;
+  }
+  .surface .c1 {
+    background: #f6f4f2;
+    box-shadow: inset 0 0 0 1px #fff;
+  }
+  .surface .c1 .fill {
+    background: #1c1a21;
   }
   .sep {
     padding-top: 18px;

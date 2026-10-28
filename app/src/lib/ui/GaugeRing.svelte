@@ -57,9 +57,10 @@
 </figure>
 
 <style>
+  /* Mêmes teintes que les barres : celles du fournisseur, sauf niveaux d’alerte et mesure périmée. */
   .gauge {
-    --a: var(--rose);
-    --b: var(--berry);
+    --a: var(--pa, var(--rose));
+    --b: var(--pb, var(--berry));
     margin: 0;
     width: 282px;
     display: flex;
@@ -67,16 +68,16 @@
     gap: 18px;
   }
   .gauge.low {
-    --a: #f8c38e;
-    --b: #e8708a;
+    --a: var(--low-a, #f8c38e);
+    --b: var(--low-b, #e8708a);
   }
   .gauge.critical {
-    --a: #ffb09a;
-    --b: #ee4f6f;
+    --a: var(--crit-a, #ffb09a);
+    --b: var(--crit-b, #ee4f6f);
   }
   .gauge.stale {
-    --a: #cdb3a4;
-    --b: #8d6f86;
+    --a: var(--stale-a, #cdb3a4);
+    --b: var(--stale-b, #8d6f86);
   }
   .ring {
     position: relative;
@@ -94,10 +95,10 @@
     stroke-width: 7;
   }
   .track {
-    stroke: rgba(255, 214, 235, 0.09);
+    stroke: var(--track, rgba(255, 214, 235, 0.09));
   }
   .empty .track {
-    stroke: rgba(255, 214, 235, 0.22);
+    stroke: var(--track-dash, rgba(255, 214, 235, 0.22));
     stroke-dasharray: 2 7;
     stroke-linecap: round;
   }
@@ -134,7 +135,7 @@
     color: var(--text-3);
   }
   .critical .num {
-    color: #ffc1c9;
+    color: var(--crit-num, #ffc1c9);
   }
   .stale .num {
     color: var(--text-2);
@@ -154,8 +155,8 @@
     height: 24px;
     border-radius: 50%;
     color: var(--warn);
-    background: rgba(26, 10, 32, 0.92);
-    border: 1px solid rgba(244, 189, 110, 0.4);
+    background: var(--chip, rgba(26, 10, 32, 0.92));
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   }
   figcaption {
     display: flex;

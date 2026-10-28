@@ -5,6 +5,7 @@
   import { hubConfigured, localSources, remoteSources, type Health } from '$lib/model';
   import Icon from '$lib/ui/Icon.svelte';
   import SourcePanel from '$lib/ui/SourcePanel.svelte';
+  import Welcome from './Welcome.svelte';
   import type { View } from '$lib/nav';
 
   let { go }: { go: (view: View) => void } = $props();
@@ -33,6 +34,8 @@
     ].filter(Boolean),
   );
   const total = $derived(local.length + remote.length);
+  // Rien n’est configuré : on propose le choix de départ plutôt qu’un tableau de bord vide.
+  const fresh = $derived(total === 0 && !hubUrlSet);
 
   async function refreshAll() {
     await app.run(
@@ -52,6 +55,9 @@
     app.run('hub-test', async () => (app.snapshot = await backend.testHub()), 'Données du Hub actualisées.');
 </script>
 
+{#if fresh}
+  <Welcome {go} />
+{:else}
 <div class="stack page">
   <header class="head">
     <div class="stack tight">
@@ -73,28 +79,13 @@
     {/if}
   </header>
 
-  {#if total === 0 && !hubUrlSet}
-    <section class="panel welcome">
-      <div class="stack" style="gap: 10px">
-        <h2 class="big">Bienvenue dans Zanryo</h2>
-        <p class="muted">
-          Zanryo lit les quotas de votre abonnement Codex <strong>depuis cet ordinateur</strong>, sans rien envoyer
-          ailleurs. Aucun serveur n’est nécessaire.
-        </p>
-      </div>
-      <div class="row wrap">
-        <button class="btn primary" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />Ajouter une source locale</button>
-        <button class="btn quiet" type="button" onclick={() => go('hub')}>Connecter un Hub (facultatif)</button>
-      </div>
-    </section>
-  {/if}
-
   {#if local.length > 0 || (total === 0 && hubUrlSet)}
     <section class="group" aria-labelledby="g-local">
       <div class="group-head">
         <h2 id="g-local">Sur cet ordinateur</h2>
         <p class="faint small">Lecture seule de votre session Codex · {plural(snapshot.history_count, 'mesure conservée', 'mesures conservées')}</p>
       </div>
+      <div class="cards">
       {#each local as source (source.key)}
         <SourcePanel {source} now={app.now}>
           {#snippet actions()}
@@ -111,10 +102,11 @@
             {/if}
           {/snippet}
           {#snippet footer()}
-            <p class="faint small">Dernier essai : {ago(source.lastAttempt, app.now)}</p>
+            <span>dernier essai {ago(source.lastAttempt, app.now)}</span>
           {/snippet}
         </SourcePanel>
       {/each}
+      </div>
       {#if local.length === 0}
         <p class="muted">Aucune source locale. <button class="link" type="button" onclick={() => go('sources')}>En ajouter une</button>.</p>
       {/if}
@@ -159,9 +151,11 @@
 
       {#if managed.length > 0}
         <h3 class="sub">Collectes autonomes du Hub</h3>
-        {#each managed as source (source.key)}
-          <SourcePanel {source} now={app.now} />
-        {/each}
+        <div class="cards">
+          {#each managed as source (source.key)}
+            <SourcePanel {source} now={app.now} />
+          {/each}
+        </div>
       {/if}
 
       {#if synced.length > 0}
@@ -171,9 +165,11 @@
           autonomes et Zanryo ne les fusionne pas avec vos sources locales : sans identité vérifiée, un même compte peut
           apparaître deux fois.
         </p>
-        {#each synced as source (source.key)}
-          <SourcePanel {source} now={app.now} />
-        {/each}
+        <div class="cards">
+          {#each synced as source (source.key)}
+            <SourcePanel {source} now={app.now} />
+          {/each}
+        </div>
       {/if}
 
       {#if remote.length === 0 && !snapshot.remote.error}
@@ -188,6 +184,7 @@
     {/if}
   </section>
 </div>
+{/if}
 
 <style>
   .page {
@@ -206,15 +203,12 @@
   .lede {
     min-height: 21px;
   }
-  .welcome {
-    display: flex;
-    flex-direction: column;
-    gap: 22px;
-    padding: 28px;
-    max-width: 640px;
-  }
-  .big {
-    font: 300 24px/1.25 var(--font-display);
+  /* Une carte seule occupe la largeur (jauges en lignes) ; à plusieurs, deux colonnes compactes. */
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    gap: 14px;
+    align-items: start;
   }
   .group {
     display: flex;

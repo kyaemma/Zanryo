@@ -4,27 +4,40 @@
  * par défaut s’appliquent simplement.
  */
 export type GaugeStyle = 'bars' | 'rings';
+/** Essai visuel : l’identité d’un fournisseur passe par sa barre (`bar`) ou par sa surface (`surface`). */
+export type ProviderLook = 'bar' | 'surface';
 
 const GAUGE_KEY = 'zanryo.ui.gauge-style';
+const LOOK_KEY = 'zanryo.ui.provider-look';
 
-function readGauge(): GaugeStyle {
+function read(key: string): string | null {
   try {
-    return localStorage.getItem(GAUGE_KEY) === 'rings' ? 'rings' : 'bars';
+    return localStorage.getItem(key);
   } catch {
-    return 'bars';
+    return null;
+  }
+}
+
+function write(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* préférence non conservée, sans conséquence */
   }
 }
 
 class Prefs {
-  gauge = $state<GaugeStyle>(readGauge());
+  gauge = $state<GaugeStyle>(read(GAUGE_KEY) === 'rings' ? 'rings' : 'bars');
+  look = $state<ProviderLook>(read(LOOK_KEY) === 'bar' ? 'bar' : 'surface');
 
   setGauge(style: GaugeStyle): void {
     this.gauge = style;
-    try {
-      localStorage.setItem(GAUGE_KEY, style);
-    } catch {
-      /* préférence non conservée, sans conséquence */
-    }
+    write(GAUGE_KEY, style);
+  }
+
+  setLook(look: ProviderLook): void {
+    this.look = look;
+    write(LOOK_KEY, look);
   }
 }
 

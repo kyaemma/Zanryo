@@ -1,7 +1,7 @@
 /**
  * Identité visuelle des fournisseurs. Un fournisseur = une entrée ici ; l’interface n’a pas d’autre
- * endroit à toucher. Les couleurs ne servent que de signature (pastille, liseré, halo discret) :
- * le thème aubergine / framboise reste celui de Zanryo.
+ * endroit à toucher. Les couleurs ne servent que de signature (pastille, barre de quota, et la
+ * surface claire de Codex en essai) : le thème aubergine / framboise reste celui de Zanryo.
  *
  * Une entrée n’implique aucun collecteur : Claude y figure pour qu’une source Claude reçue du Hub
  * soit reconnue, mais Zanryo Desktop n’en collecte aucune aujourd’hui.
@@ -9,8 +9,10 @@
 export interface Provider {
   name: string;
   maker: string;
-  /** Couleur de signature : liseré et halo des cartes. */
-  accent: string;
+  /** Remplissage des barres et anneaux sur le verre aubergine : départ, milieu, extrémité, repère de fin. */
+  bar: Bar;
+  /** Carte claire (essai « surface ») : remplissage de la jauge sur fond blanc cassé. `null` : verre aubergine. */
+  paper: Bar | null;
   /** Fond et contour de la pastille du logo. */
   badge: string;
   edge: string;
@@ -21,10 +23,19 @@ export interface Provider {
   rule: 'evenodd' | 'nonzero';
 }
 
+export interface Bar {
+  from: string;
+  mid: string;
+  to: string;
+  cap: string;
+}
+
 const codex: Provider = {
   name: 'Codex',
   maker: 'OpenAI',
-  accent: '#cfd2dc',
+  // Blanc légèrement cassé sur l’aubergine ; encre presque noire quand la carte est claire.
+  bar: { from: '#c9c5d0', mid: '#ebe8ee', to: '#fbfaf9', cap: '#ffffff' },
+  paper: { from: '#34313a', mid: '#1c1a21', to: '#0f0e13', cap: '#0f0e13' },
   badge: 'linear-gradient(150deg, #24242b 0%, #08080a 100%)',
   edge: 'rgba(255, 255, 255, 0.3)',
   ink: '#ffffff',
@@ -36,7 +47,9 @@ const codex: Provider = {
 const claude: Provider = {
   name: 'Claude',
   maker: 'Anthropic',
-  accent: '#d97757',
+  // #D97757 : l’orange du logo Claude, tel quel au milieu du remplissage.
+  bar: { from: '#c9684a', mid: '#d97757', to: '#e2866a', cap: '#f3b49e' },
+  paper: null,
   badge: 'linear-gradient(150deg, rgba(217, 119, 87, 0.26) 0%, rgba(217, 119, 87, 0.1) 100%)',
   edge: 'rgba(217, 119, 87, 0.55)',
   ink: '#e88a69',
@@ -53,7 +66,8 @@ function generic(id: string): Provider {
   return {
     name,
     maker: name,
-    accent: '#ec86b2',
+    bar: { from: '#b53972', mid: '#d8427f', to: '#f6b9d2', cap: '#ffffff' },
+    paper: null,
     badge: 'linear-gradient(150deg, rgba(246, 185, 210, 0.2), rgba(168, 41, 99, 0.2))',
     edge: 'rgba(246, 185, 210, 0.4)',
     ink: '#f6b9d2',

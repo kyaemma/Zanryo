@@ -250,6 +250,21 @@
   .rail button.current :global(svg) {
     color: var(--rose);
   }
+  /* Icône de réglages : un cran de 45° au survol et à l’activation, sans rien de continu. */
+  .rail button :global(.gear) {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 0.7s var(--ease);
+  }
+  .rail button:hover :global(.gear),
+  .rail button.current :global(.gear) {
+    transform: rotate(45deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rail button :global(.gear) {
+      transition: none;
+    }
+  }
   .rail button:focus-visible {
     outline-offset: -2px;
   }

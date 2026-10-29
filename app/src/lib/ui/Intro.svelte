@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MARK_CONTOURS, MARK_SIZE } from './markContours';
+  import { MARK_CONTOURS, MARK_LENGTH, MARK_SIZE, MARK_TIPS } from './markContours';
 
   /**
    * Tracé d’ouverture, posé dans le cadre même du symbole de fond (même repère, même taille) : il
@@ -7,14 +7,34 @@
    *
    *  – les contours réels du logo se dessinent depuis leur pointe, dans les deux sens à la fois ;
    *  – une comète rose, tête blanche, les parcourt ensuite une fois ;
-   *  – deux fines lignes de balayage traversent le symbole selon ses diagonales, visibles
-   *    seulement au voisinage immédiat de la forme (masque dilaté et adouci) ;
-   *  – un reflet diffus s’allume sur l’incision.
+   *  – deux fines lignes de balayage traversent le symbole selon ses diagonales, découpées
+   *    exactement sur la forme : rien ne déborde de la silhouette ;
+   *  – un reflet diffus s’allume sur l’incision ;
+   *  – enfin, le logo déjà retombé à l’arrière-plan, un reste de lumière court le long des bords
+   *    et s’évacue par chaque pointe.
    *
-   * Tout s’éteint de lui-même en 2,4 s ; le composant est ensuite retiré du DOM.
+   * Tout s’éteint de lui-même ; le composant est ensuite retiré du DOM.
    */
   const c = MARK_CONTOURS;
   const half = MARK_SIZE / 2;
+
+  /** Fin de séquence : deux traînées par pointe, une par bord, qui convergent vers elle. */
+  const RUN = 130; // distance parcourue avant la pointe (repère 640)
+  const DASH = 34; // longueur de la traînée
+  const evac = MARK_TIPS.flatMap((tip, i) => {
+    const len = MARK_LENGTH[tip.path];
+    const run = RUN / len;
+    const dash = DASH / len;
+    // Une pointe à t = 0 est aussi la fin du contour : on l’atteint par ses deux extrémités.
+    const end = tip.t === 0 ? 1 : tip.t;
+    const delay = 2.15 + i * 0.045;
+    return [
+      // bord qui arrive par l’amont, dans le sens du tracé
+      { d: c[tip.path], delay, s: dash - end + run, e: dash - end },
+      // bord qui arrive par l’aval, à rebours
+      { d: c[tip.path], delay, s: -tip.t - run, e: -tip.t },
+    ].map((p) => ({ ...p, dash }));
+  });
   const contours = [
     { d: c.upper, tone: 'white', comet: 0.5 },
     { d: c.lower, tone: 'white', comet: 0.78 },
@@ -30,22 +50,22 @@
       <filter id="zi-glow" x="-20%" y="-20%" width="140%" height="140%">
         <feGaussianBlur stdDeviation="3.2" />
       </filter>
-      <filter id="zi-soften" x="-20%" y="-20%" width="140%" height="140%">
-        <feGaussianBlur stdDeviation="9" />
-      </filter>
       <linearGradient id="zi-halo" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stop-color="#c68aac" stop-opacity="0" />
         <stop offset="0.5" stop-color="#c68aac" stop-opacity="0.34" />
         <stop offset="1" stop-color="#c68aac" stop-opacity="0" />
       </linearGradient>
-      <!-- Voisinage de la forme : les balayages ne se voient que là, avec une lisière douce. -->
-      <mask id="zi-edge" maskUnits="userSpaceOnUse" x="-120" y="-120" width={MARK_SIZE + 240} height={MARK_SIZE + 240}>
-        <g fill="#fff" stroke="#fff" stroke-width="44" stroke-linejoin="round" filter="url(#zi-soften)">
-          <path d={c.upper} />
-          <path d={c.lower} />
-          <path d={c.incision} />
-        </g>
-      </mask>
+      <radialGradient id="zi-spark">
+        <stop offset="0" stop-color="#fff" stop-opacity="0.95" />
+        <stop offset="0.35" stop-color="#e3b4cf" stop-opacity="0.5" />
+        <stop offset="1" stop-color="#c68aac" stop-opacity="0" />
+      </radialGradient>
+      <!-- Silhouette exacte du symbole : les balayages ne sont visibles qu’à l’intérieur. -->
+      <clipPath id="zi-body">
+        <path d={c.upper} />
+        <path d={c.lower} />
+        <path d={c.incision} />
+      </clipPath>
     </defs>
 
     <!-- Halo du tracé : les mêmes contours, plus épais, rosés et flous. -->
@@ -75,7 +95,7 @@
     </g>
 
     <!-- Balayages : lignes fines selon la diagonale de l’incision, puis celle des lames. -->
-    <g mask="url(#zi-edge)">
+    <g clip-path="url(#zi-body)">
       <g transform="rotate(-49 {half} {half})">
         <g class="band one">
           <rect x="-700" y="-15" width="2040" height="30" fill="url(#zi-halo)" />
@@ -91,6 +111,21 @@
         </g>
       </g>
     </g>
+
+    <!-- Fin de séquence : la lumière résiduelle court le long des bords et sort par les pointes. -->
+    <g class="evac soft" filter="url(#zi-glow)" style:--w="2.6">
+      {#each evac as p, i (i)}
+        <path d={p.d} pathLength="1" style:--dash={p.dash} style:--s={p.s} style:--e={p.e} style:--delay="{p.delay}s" />
+      {/each}
+    </g>
+    <g class="evac crisp" style:--w="0.9">
+      {#each evac as p, i (i)}
+        <path d={p.d} pathLength="1" style:--dash={p.dash} style:--s={p.s} style:--e={p.e} style:--delay="{p.delay}s" />
+      {/each}
+    </g>
+    {#each MARK_TIPS as tip, i (i)}
+      <circle class="spark" cx={tip.x} cy={tip.y} r="7" fill="url(#zi-spark)" style:--delay="{2.15 + i * 0.045 + 0.52}s" />
+    {/each}
   </svg>
 </div>
 
@@ -262,6 +297,67 @@
     }
     100% {
       opacity: 0;
+    }
+  }
+
+  /* ——— Évacuation par les pointes ——— */
+  .evac path {
+    fill: none;
+    stroke-linecap: round;
+    stroke-width: var(--w);
+    stroke-dasharray: var(--dash) 1.5;
+    stroke-dashoffset: var(--s);
+    opacity: 0;
+    animation:
+      evac 0.85s cubic-bezier(0.5, 0, 0.9, 0.55) var(--delay) both,
+      evac-fade 0.85s linear var(--delay) both;
+  }
+  .evac.soft path {
+    stroke: var(--accent);
+  }
+  .evac.crisp path {
+    stroke: #f4e3ee;
+  }
+  @keyframes evac {
+    from {
+      stroke-dashoffset: var(--s);
+    }
+    to {
+      stroke-dashoffset: var(--e);
+    }
+  }
+  @keyframes evac-fade {
+    0% {
+      opacity: 0;
+    }
+    28% {
+      opacity: 0.55;
+    }
+    78% {
+      opacity: 0.55;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  /* Éclat à l’arrivée, puis plus rien. */
+  .spark {
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: spark 0.6s ease-out var(--delay) both;
+  }
+  @keyframes spark {
+    0% {
+      opacity: 0;
+      scale: 0.4;
+    }
+    30% {
+      opacity: 0.55;
+    }
+    100% {
+      opacity: 0;
+      scale: 1.9;
     }
   }
 

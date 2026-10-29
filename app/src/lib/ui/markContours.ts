@@ -9,3 +9,23 @@ export const MARK_CONTOURS = {
   lower: 'M562.2 337.2 L559.0 338.2 L543.0 345.5 L518.0 355.8 L479.2 370.0 L428.0 387.0 L385.8 400.0 L363.8 405.8 L342.2 409.8 L329.5 410.5 L324.5 410.0 L319.5 408.5 L316.8 406.8 L315.0 405.0 L313.0 401.8 L311.8 397.2 L311.8 390.2 L314.0 378.8 L319.8 363.5 L325.0 353.0 L332.0 341.0 L344.2 322.8 L360.5 301.5 L375.8 283.5 L384.8 273.5 L384.2 273.2 L336.8 316.0 L288.0 361.5 L243.0 406.0 L223.0 426.8 L191.0 461.5 L134.0 526.8 L66.0 608.0 L59.0 616.8 L59.0 617.2 L61.8 614.8 L144.0 521.8 L167.0 497.0 L181.5 482.5 L196.5 468.8 L207.0 460.0 L223.8 447.8 L236.5 440.0 L245.2 435.8 L253.0 433.0 L258.8 431.8 L264.2 431.8 L269.2 433.5 L271.8 436.0 L273.0 439.0 L273.0 443.5 L271.0 450.0 L265.8 459.0 L255.8 471.2 L245.2 481.8 L234.5 491.5 L219.2 504.2 L186.2 530.0 L171.0 541.2 L171.0 541.8 L176.2 538.8 L193.5 527.0 L223.5 508.0 L259.5 486.0 L330.8 444.2 L358.8 429.0 L379.8 418.8 L417.5 401.8 L476.5 376.8 L535.0 350.8 L548.8 344.0 L550.0 343.8 L552.8 342.0 L556.2 340.8 Z',
   incision: 'M478.5 125.0 L475.2 128.2 L456.0 151.2 L427.2 183.8 L407.2 207.2 L336.8 288.0 L232.0 405.0 L238.8 398.5 L284.5 350.5 L305.0 329.8 L327.0 308.8 L356.8 282.8 L376.0 267.8 L388.5 258.8 L395.8 243.5 L401.8 232.5 L412.8 214.0 L422.8 198.8 L446.8 165.8 L471.8 134.2 Z',
 } as const;
+
+/** Longueur de chaque contour (repère 640), pour convertir des distances en fraction du tracé. */
+export const MARK_LENGTH = { upper: 1526, lower: 1774, incision: 749 } as const;
+
+/**
+ * Pointes du symbole : abscisse curviligne normalisée (0 à 1) le long du contour, dans le sens du
+ * tracé. Elles servent à la fin de l’intro, où la lumière s’évacue par chacune d’elles. `x` et `y` donnent leur position.
+ * `t = 0` désigne la pointe où le contour commence et se referme.
+ */
+export const MARK_TIPS = [
+  { path: 'upper', t: 0, x: 577, y: 22 },
+  { path: 'upper', t: 0.354, x: 72, y: 205 },
+  { path: 'upper', t: 0.627, x: 237, y: 332 },
+  { path: 'lower', t: 0, x: 562, y: 337 },
+  { path: 'lower', t: 0.2343, x: 385, y: 274 },
+  { path: 'lower', t: 0.5019, x: 59, y: 617 },
+  { path: 'lower', t: 0.7506, x: 171, y: 542 },
+  { path: 'incision', t: 0, x: 478, y: 125 },
+  { path: 'incision', t: 0.4979, x: 232, y: 405 },
+] as const;

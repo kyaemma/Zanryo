@@ -84,11 +84,11 @@
   .tabs {
     display: inline-flex;
     align-self: flex-start;
-    gap: 4px;
+    gap: 2px;
     padding: 3px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--edge);
-    background: rgba(14, 5, 20, 0.35);
+    border: 1px solid var(--line);
+    background: var(--field);
     max-width: 100%;
     overflow-x: auto;
   }
@@ -100,18 +100,20 @@
     font: 600 13px/1 var(--font-ui);
     color: var(--text-2);
     padding: 9px 16px;
-    border-radius: 5px;
+    border-radius: 4px;
     white-space: nowrap;
     transition:
-      color 0.18s,
-      background 0.25s var(--ease);
+      color 0.14s,
+      background 0.14s;
   }
   .tabs button:hover {
     color: var(--text);
   }
+  /* Onglet courant : surface relevée et filet d’accent dessous. */
   .tabs button.active {
-    color: #2a0a1c;
-    background: linear-gradient(135deg, var(--rose), var(--rose-2));
+    color: var(--text);
+    background: var(--surface-2);
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
   .tabs button:focus-visible {
     outline-offset: 1px;

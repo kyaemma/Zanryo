@@ -1,7 +1,8 @@
 /**
  * Identité visuelle des fournisseurs. Un fournisseur = une entrée ici ; l’interface n’a pas d’autre
- * endroit à toucher. Les couleurs ne servent que de signature (pastille, barre de quota, et la
- * surface claire de Codex en essai) : le thème aubergine / framboise reste celui de Zanryo.
+ * endroit à toucher. Les couleurs ne servent que de signature (pastille du logo et remplissage de la
+ * barre de quota quand il reste de la marge) : les niveaux bas, critique et périmé gardent les
+ * couleurs d’état de Zanryo, et l’accent rose reste réservé à l’interface.
  *
  * Une entrée n’implique aucun collecteur : Claude y figure pour qu’une source Claude reçue du Hub
  * soit reconnue, mais Zanryo Desktop n’en collecte aucune aujourd’hui.
@@ -9,10 +10,8 @@
 export interface Provider {
   name: string;
   maker: string;
-  /** Remplissage des barres et anneaux sur le verre aubergine : départ, milieu, extrémité, repère de fin. */
-  bar: Bar;
-  /** Carte claire (essai « surface ») : remplissage de la jauge sur fond blanc cassé. `null` : verre aubergine. */
-  paper: Bar | null;
+  /** Remplissage des barres et anneaux tant que le quota est confortable. */
+  tone: string;
   /** Fond et contour de la pastille du logo. */
   badge: string;
   edge: string;
@@ -23,21 +22,13 @@ export interface Provider {
   rule: 'evenodd' | 'nonzero';
 }
 
-export interface Bar {
-  from: string;
-  mid: string;
-  to: string;
-  cap: string;
-}
-
 const codex: Provider = {
   name: 'Codex',
   maker: 'OpenAI',
-  // Blanc légèrement cassé sur l’aubergine ; encre presque noire quand la carte est claire.
-  bar: { from: '#c9c5d0', mid: '#ebe8ee', to: '#fbfaf9', cap: '#ffffff' },
-  paper: { from: '#34313a', mid: '#1c1a21', to: '#0f0e13', cap: '#0f0e13' },
-  badge: 'linear-gradient(150deg, #24242b 0%, #08080a 100%)',
-  edge: 'rgba(255, 255, 255, 0.3)',
+  // Blanc légèrement cassé sur la carte sombre ; pastille noire au contour fin.
+  tone: '#e7e4ea',
+  badge: '#08080a',
+  edge: 'rgba(255, 255, 255, 0.28)',
   ink: '#ffffff',
   rule: 'evenodd',
   glyph:
@@ -47,11 +38,10 @@ const codex: Provider = {
 const claude: Provider = {
   name: 'Claude',
   maker: 'Anthropic',
-  // #D97757 : l’orange du logo Claude, tel quel au milieu du remplissage.
-  bar: { from: '#c9684a', mid: '#d97757', to: '#e2866a', cap: '#f3b49e' },
-  paper: null,
-  badge: 'linear-gradient(150deg, rgba(217, 119, 87, 0.26) 0%, rgba(217, 119, 87, 0.1) 100%)',
-  edge: 'rgba(217, 119, 87, 0.55)',
+  // #D97757 : l’orange du logo Claude, tel quel.
+  tone: '#d97757',
+  badge: 'rgba(217, 119, 87, 0.14)',
+  edge: 'rgba(217, 119, 87, 0.5)',
   ink: '#e88a69',
   rule: 'nonzero',
   glyph:
@@ -60,17 +50,16 @@ const claude: Provider = {
 
 const known: Record<string, Provider> = { codex, claude };
 
-/** Fournisseur inconnu : sobre, aux couleurs de Zanryo, avec l’initiale du nom. */
+/** Fournisseur inconnu : neutre, avec l’initiale du nom. */
 function generic(id: string): Provider {
   const name = id ? id.charAt(0).toUpperCase() + id.slice(1) : 'Source';
   return {
     name,
     maker: name,
-    bar: { from: '#b53972', mid: '#d8427f', to: '#f6b9d2', cap: '#ffffff' },
-    paper: null,
-    badge: 'linear-gradient(150deg, rgba(246, 185, 210, 0.2), rgba(168, 41, 99, 0.2))',
-    edge: 'rgba(246, 185, 210, 0.4)',
-    ink: '#f6b9d2',
+    tone: '#c9c6cf',
+    badge: '#20212a',
+    edge: '#3f404c',
+    ink: '#d9d6df',
     glyph: null,
     rule: 'nonzero',
   };

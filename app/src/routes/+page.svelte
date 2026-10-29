@@ -4,7 +4,6 @@
   import { hubConfigured } from '$lib/model';
   import { onboarding } from '$lib/onboarding.svelte';
   import type { View } from '$lib/nav';
-  import Ambient from '$lib/ui/Ambient.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
   import TitleBar from '$lib/ui/TitleBar.svelte';
   import Toasts from '$lib/ui/Toasts.svelte';
@@ -30,6 +29,10 @@
   const hubOn = $derived(snapshot ? hubConfigured(snapshot) : false);
   const hubDown = $derived(hubOn && !!snapshot?.remote.error);
   const active = $derived(snapshot ? snapshot.sources.filter((s) => s.source.enabled).length : 0);
+  const activeLabel = $derived(
+    active > 0 ? `${active} source${active > 1 ? 's' : ''} locale${active > 1 ? 's' : ''} active${active > 1 ? 's' : ''}` : 'Aucune source active',
+  );
+  const hubLabel = $derived(hubDown ? 'Hub injoignable' : hubOn ? 'Hub connecté' : 'Hub non connecté');
 
   let stage = $state<HTMLElement>();
   function go(next: View) {
@@ -58,7 +61,6 @@
 <svelte:window onkeydown={shortcut} />
 
 <div class="shell">
-  <Ambient view={onboarding.active ? 'onboarding' : view} />
   <TitleBar />
 
   {#if snapshot && onboarding.active}
@@ -95,8 +97,8 @@
         </ul>
       {#if snapshot}
         <div class="status" aria-label="État des connexions">
-          <p><i class:on={active > 0}></i><span>{active > 0 ? `${active} source${active > 1 ? 's' : ''} locale${active > 1 ? 's' : ''} active${active > 1 ? 's' : ''}` : 'Aucune source active'}</span></p>
-          <p><i class:on={hubOn && !hubDown} class:down={hubDown}></i><span>{hubDown ? 'Hub injoignable' : hubOn ? 'Hub connecté' : 'Hub non connecté'}</span></p>
+          <p title={activeLabel}><i class:on={active > 0}></i><span>{activeLabel}</span></p>
+          <p title={hubLabel}><i class:on={hubOn && !hubDown} class:down={hubDown}></i><span>{hubLabel}</span></p>
         </div>
       {/if}
       </div>
@@ -156,10 +158,10 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    background: var(--bg);
   }
   .body {
     position: relative;
-    z-index: 1;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -168,12 +170,14 @@
   /* ——— Rail de navigation ——— */
   .rail {
     flex: none;
-    width: 224px;
-    padding: 8px 14px 16px 14px;
+    width: 220px;
+    padding: 14px 12px 14px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     gap: 20px;
+    background: var(--rail);
+    border-right: 1px solid var(--line);
   }
   .rail ul {
     list-style: none;
@@ -183,21 +187,18 @@
     flex-direction: column;
     gap: 2px;
   }
-  .rail .main {
-    gap: 2px;
-  }
   /* Intitulés de groupe : une hiérarchie discrète au-dessus des entrées. */
   .group {
-    margin: 16px 0 6px;
+    margin: 18px 0 6px;
     padding: 0 12px;
     font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.16em;
+    font-weight: 600;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--text-3);
   }
   .main > li:first-child .group {
-    margin-top: 4px;
+    margin-top: 0;
   }
   .rail button {
     appearance: none;
@@ -214,36 +215,30 @@
     text-align: left;
     cursor: pointer;
     position: relative;
-    box-shadow: inset 0 0 0 1px transparent;
     transition:
-      color 0.2s,
-      background 0.28s var(--ease),
-      box-shadow 0.28s var(--ease);
+      color 0.14s,
+      background 0.14s;
   }
   .rail button :global(svg) {
     flex: none;
-    transition:
-      color 0.2s,
-      transform 0.28s var(--ease);
+    color: var(--text-3);
+    transition: color 0.14s;
   }
   .rail button:hover {
     color: var(--text);
-    background: rgba(255, 224, 240, 0.06);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
   }
   .rail button:hover :global(svg) {
-    transform: translateX(1px) scale(1.06);
+    color: var(--text-2);
   }
   .rail button:active {
-    background: rgba(255, 224, 240, 0.1);
+    background: color-mix(in srgb, var(--text) 9%, transparent);
   }
-  /* Entrée active : fond lumineux, contour fin, barre d’accent qui se déploie. */
+  /* Entrée active : surface plus claire et fine barre d’accent, la seule couleur du rail. */
   .rail button.current {
-    color: #fff;
+    color: var(--text);
     font-weight: 600;
-    background: linear-gradient(95deg, rgba(246, 185, 210, 0.2), rgba(216, 66, 127, 0.09));
-    box-shadow:
-      inset 0 0 0 1px rgba(246, 185, 210, 0.26),
-      0 8px 20px -14px rgba(216, 66, 127, 0.9);
+    background: var(--surface);
   }
   .rail button::before {
     content: '';
@@ -251,33 +246,27 @@
     left: 0;
     top: 9px;
     bottom: 9px;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: linear-gradient(var(--rose), var(--berry));
-    box-shadow: 0 0 12px rgba(236, 134, 178, 0.8);
-    transform: scaleY(0);
-    transition: transform 0.32s var(--ease);
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity 0.14s;
   }
   .rail button.current::before {
-    transform: scaleY(1);
+    opacity: 1;
   }
   .rail button.current :global(svg) {
-    color: var(--rose);
+    color: var(--accent);
   }
   /* Icône de réglages : un cran de 45° au survol et à l’activation, sans rien de continu. */
   .rail button :global(.gear) {
     transform-box: fill-box;
     transform-origin: center;
-    transition: transform 0.7s var(--ease);
+    transition: transform 0.5s var(--ease);
   }
   .rail button:hover :global(.gear),
   .rail button.current :global(.gear) {
     transform: rotate(45deg);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .rail button :global(.gear) {
-      transition: none;
-    }
   }
   .rail button:focus-visible {
     outline-offset: -2px;
@@ -292,9 +281,9 @@
     flex-direction: column;
     gap: 8px;
     padding: 14px 12px 0;
-    border-top: 1px solid var(--edge);
+    border-top: 1px solid var(--line);
     font-size: 12px;
-    color: var(--text-3);
+    color: var(--text-2);
   }
   .status p {
     display: flex;
@@ -303,20 +292,18 @@
   }
   .status i {
     flex: none;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    border: 1.5px solid var(--text-3);
+    border: 1.5px solid var(--idle);
   }
   .status i.down {
     border-color: transparent;
     background: var(--warn);
-    box-shadow: 0 0 8px var(--warn);
   }
   .status i.on {
     border-color: transparent;
     background: var(--ok);
-    box-shadow: 0 0 8px var(--ok);
   }
 
   /* ——— Scène ——— */
@@ -329,35 +316,16 @@
   .content {
     max-width: 1000px;
     margin: 0 auto;
-    padding: 12px 40px 48px 20px;
+    padding: 28px 40px 48px;
     display: flex;
     flex-direction: column;
     gap: 18px;
   }
-  /*
-   * Entrée d’une vue. Un parent en opacité < 1 isole le backdrop-filter de ses enfants : les cartes
-   * perdraient leur flou pendant le fondu puis le retrouveraient d’un coup. La vue ne fait donc
-   * qu’un léger glissement (la transformation n’isole pas), et ce sont les cartes elles-mêmes qui
-   * apparaissent en fondu. Pas de remplissage final : plus aucune animation une fois terminée.
-   */
+  /* Entrée d’une vue : un fondu bref, rien de plus. */
   .view {
-    animation: view-in 0.38s var(--ease) backwards;
-  }
-  .view :global(.panel),
-  .view :global(h1),
-  .view :global(.eyebrow),
-  .view :global(.lede) {
-    animation: panel-in 0.34s var(--ease) backwards;
-  }
-  .view :global(.panel .panel) {
-    animation: none;
+    animation: view-in 0.2s ease-out backwards;
   }
   @keyframes view-in {
-    from {
-      transform: translateY(8px);
-    }
-  }
-  @keyframes panel-in {
     from {
       opacity: 0;
     }
@@ -377,7 +345,7 @@
   /* ——— Petites fenêtres : le rail se réduit aux icônes ——— */
   @media (max-width: 900px) {
     .rail {
-      width: 68px;
+      width: 64px;
       padding-inline: 10px;
     }
     .rail button {
@@ -395,17 +363,20 @@
     }
     .group {
       font-size: 0;
-      margin: 10px 8px 6px;
+      margin: 10px 8px 8px;
       height: 1px;
       padding: 0;
-      background: var(--edge);
+      background: var(--line);
+    }
+    .main > li:first-child .group {
+      display: none;
     }
     .status {
       align-items: center;
       padding: 14px 0 0;
     }
     .content {
-      padding-inline: 8px 22px;
+      padding: 22px 20px 40px;
     }
   }
 </style>

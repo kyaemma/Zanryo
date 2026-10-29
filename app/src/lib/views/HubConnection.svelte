@@ -217,8 +217,8 @@
   .mode {
     padding: 14px 16px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--edge);
-    background: rgba(255, 224, 240, 0.03);
+    border: 1px solid var(--line);
+    background: var(--field);
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -227,7 +227,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    color: var(--rose);
+    color: var(--text);
   }
   .steps {
     list-style: none;
@@ -251,7 +251,7 @@
     top: 34px;
     bottom: -18px;
     width: 1px;
-    background: linear-gradient(var(--edge-hi), transparent);
+    background: linear-gradient(var(--line-2), transparent);
   }
   .dot {
     margin-top: 18px;
@@ -262,13 +262,13 @@
     place-items: center;
     font: 600 12.5px/1 var(--font-ui);
     color: var(--text-2);
-    border: 1px solid var(--edge-hi);
-    background: rgba(26, 10, 32, 0.8);
+    border: 1px solid var(--line-2);
+    background: var(--surface);
   }
   .done .dot {
-    color: #2a0a1c;
-    border-color: transparent;
-    background: linear-gradient(135deg, var(--rose), var(--rose-2));
+    color: var(--accent);
+    border-color: var(--accent-line);
+    background: var(--accent-wash);
   }
   .keystate {
     display: flex;
@@ -279,7 +279,7 @@
   }
   .queue {
     padding-top: 12px;
-    border-top: 1px solid var(--edge);
+    border-top: 1px solid var(--line);
     display: flex;
     flex-direction: column;
     gap: 6px;

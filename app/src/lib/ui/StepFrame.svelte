@@ -66,7 +66,7 @@
     width: min(560px, 100%);
     display: flex;
     flex-direction: column;
-    gap: 22px;
+    gap: 20px;
   }
   .head {
     display: flex;
@@ -75,14 +75,14 @@
     text-align: center;
   }
   .head h1 {
-    font-size: 27px;
+    font-size: 25px;
   }
   .head p {
     max-width: 48ch;
     margin-inline: auto;
   }
   .body {
-    padding: 24px 26px;
+    padding: 22px 24px;
     gap: 18px;
   }
   .plain {
@@ -90,13 +90,39 @@
     flex-direction: column;
     gap: 14px;
   }
+  /* Les actions restent atteignables quand la fenêtre est basse : le pied suit le bas de la zone. */
   footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding-block: 10px;
+    background: var(--bg);
+  }
+  footer .row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   .back :global(svg) {
     transform: rotate(180deg);
+  }
+  @media (max-height: 680px) {
+    .frame {
+      gap: 14px;
+    }
+    .head {
+      gap: 4px;
+    }
+    .head h1 {
+      font-size: 21px;
+    }
+    .body {
+      padding: 16px 18px;
+      gap: 14px;
+    }
   }
 </style>

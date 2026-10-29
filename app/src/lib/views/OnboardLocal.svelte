@@ -153,10 +153,13 @@
       <Icon name="warn" size={16} />
       <span>{source?.error ?? 'Aucune mesure n’a pu être lue.'}</span>
     </p>
-    <ul class="tips faint small">
-      <li>Vérifiez que Codex est installé et que vous êtes connecté (<span class="mono">codex login</span>).</li>
-      <li>Si Codex est installé ailleurs, indiquez son chemin dans les options avancées.</li>
-    </ul>
+    <div class="check">
+      <p class="eyebrow">À vérifier</p>
+      <ul class="tips faint small">
+        <li>Que Codex est installé et que vous êtes connecté (<span class="mono">codex login</span>).</li>
+        <li>Si Codex est installé ailleurs, indiquez son chemin dans les options avancées.</li>
+      </ul>
+    </div>
     {#snippet actions()}
       <button class="btn quiet" type="button" onclick={finish}>Terminer quand même</button>
       <button class="btn primary" type="button" disabled={busy || source?.collecting} onclick={retry}><Icon name="refresh" size={15} />Réessayer</button>
@@ -210,16 +213,24 @@
   .spin {
     display: grid;
     place-items: center;
-    width: 46px;
-    height: 46px;
+    width: 44px;
+    height: 44px;
     flex: none;
     border-radius: 50%;
-    color: var(--rose);
-    background: rgba(246, 185, 210, 0.1);
-    box-shadow: inset 0 0 0 1px rgba(246, 185, 210, 0.25);
+    color: var(--text-2);
+    background: var(--field);
+    box-shadow: inset 0 0 0 1px var(--line-2);
   }
   .spin :global(svg) {
     animation: spin 1.2s linear infinite;
+  }
+  /* Pistes génériques : sous l’erreur précise, plus discrètes. */
+  .check {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
   }
   .tips {
     margin: 0;

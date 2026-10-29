@@ -24,13 +24,15 @@
     return tally;
   });
   const summary = $derived(
-    [
-      counts.fresh && plural(counts.fresh, 'fraîche', 'fraîches'),
-      counts.stale && plural(counts.stale, 'périmée', 'périmées'),
-      counts.missing && plural(counts.missing, 'sans mesure', 'sans mesure'),
-      counts.error && plural(counts.error, 'en erreur', 'en erreur'),
-      counts.disabled && plural(counts.disabled, 'désactivée', 'désactivées'),
-    ].filter(Boolean),
+    (
+      [
+        ['fresh', counts.fresh && plural(counts.fresh, 'fraîche', 'fraîches')],
+        ['stale', counts.stale && plural(counts.stale, 'périmée', 'périmées')],
+        ['missing', counts.missing && plural(counts.missing, 'sans mesure', 'sans mesure')],
+        ['error', counts.error && plural(counts.error, 'en erreur', 'en erreur')],
+        ['disabled', counts.disabled && plural(counts.disabled, 'désactivée', 'désactivées')],
+      ] as [Health, string | 0][]
+    ).filter((entry): entry is [Health, string] => !!entry[1]),
   );
   const total = $derived(local.length + remote.length);
 
@@ -61,7 +63,9 @@
         {#if total === 0}
           Rien à surveiller pour l’instant.
         {:else}
-          {summary.join(' · ')}
+          {#each summary as [health, text] (health)}
+            <span class="sum {health}"><i aria-hidden="true"></i>{text}</span>
+          {/each}
         {/if}
       </p>
     </div>
@@ -135,21 +139,21 @@
     </div>
 
     {#if !hubReady}
-      <div class="panel flat hub-off">
-        <div class="stack" style="gap: 6px">
-          <h3>Le Hub est facultatif</h3>
-          <p class="muted small">
+      <div class="hub-off">
+        <Icon name="hub" size={18} />
+        <p class="small grow">
+          <strong>Hub facultatif.</strong>
+          <span class="muted">
             {#if !hubUrlSet}
-              Un Hub auto-hébergé collecte vos quotas en continu et envoie des alertes même PC éteint. Zanryo fonctionne
-              très bien sans lui.
+              Un Hub auto-hébergé collecte vos quotas en continu et alerte même PC éteint ; Zanryo fonctionne très bien sans lui.
             {:else if !snapshot.config.hub.enabled}
-              Le Hub est configuré mais désactivé : ses sources n’apparaissent pas ici.
+              Configuré mais désactivé : ses sources n’apparaissent pas ici.
             {:else}
-              Le Hub est activé mais aucune clé n’est enregistrée pour cette session.
+              Activé, mais aucune clé n’est enregistrée pour cette session.
             {/if}
-          </p>
-        </div>
-        <button class="btn" type="button" onclick={() => go('hub')}>{hubUrlSet ? 'Ouvrir le Hub' : 'Configurer le Hub'}</button>
+          </span>
+        </p>
+        <button class="btn small" type="button" onclick={() => go('hub')}>{hubUrlSet ? 'Ouvrir le Hub' : 'Configurer'}</button>
       </div>
     {:else}
       {#if snapshot.remote.error}
@@ -183,7 +187,7 @@
       {/if}
 
       {#if remote.length === 0 && !snapshot.remote.error}
-        <div class="panel flat hub-off">
+        <div class="panel flat hub-empty">
           <div class="stack" style="gap: 6px">
             <h3>Le Hub ne connaît encore aucune source</h3>
             <p class="muted small">Créez une source Codex gérée par le Hub, ou activez la synchronisation de vos relevés locaux.</p>
@@ -211,6 +215,34 @@
   }
   .lede {
     min-height: 21px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 18px;
+  }
+  /* Bilan : un point d’état par catégorie, jamais l’accent. */
+  .sum {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .sum i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--c, var(--idle));
+  }
+  .sum.fresh {
+    --c: var(--ok);
+  }
+  .sum.stale {
+    --c: var(--warn);
+  }
+  .sum.error {
+    --c: var(--bad);
+  }
+  .sum.missing i {
+    background: none;
+    border: 1.5px dashed var(--text-3);
   }
   .welcome {
     display: flex;
@@ -220,7 +252,8 @@
     max-width: 640px;
   }
   .big {
-    font: 300 24px/1.25 var(--font-display);
+    font: 600 22px/1.25 var(--font-display);
+    letter-spacing: -0.01em;
   }
   /* Une carte seule occupe la largeur (jauges en lignes) ; à plusieurs, deux colonnes compactes. */
   .cards {
@@ -250,7 +283,24 @@
     margin-top: -8px;
     max-width: 70ch;
   }
+  /* Hub non configuré : une simple ligne, pour que les quotas gardent la vedette. */
   .hub-off {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 14px;
+    border: 1px dashed var(--line-2);
+    border-radius: var(--radius);
+    color: var(--text-3);
+  }
+  .hub-off p strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .hub-off :global(svg) {
+    flex: none;
+  }
+  .hub-empty {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -264,13 +314,21 @@
     padding: 0;
     margin-left: 6px;
     font: inherit;
-    color: var(--rose);
+    color: var(--accent);
     text-decoration: underline;
     text-underline-offset: 3px;
     cursor: pointer;
   }
+  .link:hover:not(:disabled) {
+    color: var(--accent-hi);
+  }
   .link:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  @media (max-width: 640px) {
+    .hub-off {
+      flex-wrap: wrap;
+    }
   }
 </style>

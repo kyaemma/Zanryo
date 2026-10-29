@@ -8,7 +8,6 @@
 
   const R = 45;
   const C = 2 * Math.PI * R;
-  const id = $props.id();
 
   const v = $derived(describeGauge(gauge, health, now));
 </script>
@@ -16,15 +15,9 @@
 <figure class="gauge {v.level}" class:stale={v.stale} class:empty={v.left === null} aria-label={v.aria}>
   <div class="ring">
     <svg viewBox="0 0 108 108" aria-hidden="true">
-      <defs>
-        <linearGradient {id} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="var(--a)" />
-          <stop offset="1" stop-color="var(--b)" />
-        </linearGradient>
-      </defs>
       <circle class="track" cx="54" cy="54" r={R} />
       {#if v.left !== null && v.left > 0}
-        <circle class="arc" cx="54" cy="54" r={R} stroke="url(#{id})" stroke-dasharray="{(v.left / 100) * C} {C}" transform="rotate(-90 54 54)" />
+        <circle class="arc" cx="54" cy="54" r={R} stroke-dasharray="{(v.left / 100) * C} {C}" transform="rotate(-90 54 54)" />
       {/if}
     </svg>
     <div class="center">
@@ -57,10 +50,9 @@
 </figure>
 
 <style>
-  /* Mêmes teintes que les barres : celles du fournisseur, sauf niveaux d’alerte et mesure périmée. */
+  /* Mêmes teintes que les barres : celles du fournisseur, puis les couleurs d’état. */
   .gauge {
-    --a: var(--pa, var(--rose));
-    --b: var(--pb, var(--berry));
+    --fill: var(--tone, var(--text-2));
     margin: 0;
     width: 282px;
     display: flex;
@@ -68,16 +60,13 @@
     gap: 18px;
   }
   .gauge.low {
-    --a: var(--low-a, #f8c38e);
-    --b: var(--low-b, #e8708a);
+    --fill: var(--warn);
   }
   .gauge.critical {
-    --a: var(--crit-a, #ffb09a);
-    --b: var(--crit-b, #ee4f6f);
+    --fill: var(--bad);
   }
   .gauge.stale {
-    --a: var(--stale-a, #cdb3a4);
-    --b: var(--stale-b, #8d6f86);
+    --fill: var(--idle);
   }
   .ring {
     position: relative;
@@ -95,21 +84,20 @@
     stroke-width: 7;
   }
   .track {
-    stroke: var(--track, rgba(255, 214, 235, 0.09));
+    stroke: var(--field);
   }
   .empty .track {
-    stroke: var(--track-dash, rgba(255, 214, 235, 0.22));
+    stroke: var(--line-2);
     stroke-dasharray: 2 7;
     stroke-linecap: round;
   }
   .arc {
-    stroke-linecap: round;
-    filter: drop-shadow(0 0 7px color-mix(in srgb, var(--b) 55%, transparent));
-    animation: sweep 1s var(--ease) both;
+    stroke: var(--fill);
+    stroke-linecap: butt;
+    animation: sweep 0.7s var(--ease) both;
   }
   .stale .arc {
-    opacity: 0.6;
-    filter: none;
+    opacity: 0.55;
   }
   .center {
     position: absolute;
@@ -121,21 +109,25 @@
     gap: 1px;
   }
   .num {
-    font: 300 26px/1 var(--font-display);
+    font: 600 26px/1 var(--font-display);
     letter-spacing: -0.03em;
     font-variant-numeric: tabular-nums;
   }
   .num small {
     font-size: 14px;
-    font-weight: 400;
+    font-weight: 500;
     margin-left: 1px;
     color: var(--text-2);
   }
   .num.dash {
     color: var(--text-3);
+    font-weight: 400;
+  }
+  .low .num {
+    color: var(--warn);
   }
   .critical .num {
-    color: var(--crit-num, #ffc1c9);
+    color: var(--bad);
   }
   .stale .num {
     color: var(--text-2);
@@ -155,7 +147,7 @@
     height: 24px;
     border-radius: 50%;
     color: var(--warn);
-    background: var(--chip, rgba(26, 10, 32, 0.92));
+    background: var(--surface);
     border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   }
   figcaption {
@@ -167,8 +159,8 @@
     color: var(--text-2);
   }
   figcaption strong {
-    font-size: 17px;
-    font-weight: 400;
+    font-size: 16px;
+    font-weight: 600;
     font-family: var(--font-display);
     color: var(--text);
   }

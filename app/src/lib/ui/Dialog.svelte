@@ -50,29 +50,24 @@
 <style>
   dialog {
     padding: 0;
-    border: 1px solid var(--edge-hi);
-    border-radius: 12px;
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
     color: var(--text);
     width: min(480px, calc(100vw - 40px));
     max-height: calc(100vh - 56px);
-    background: linear-gradient(160deg, rgba(255, 255, 255, 0.06), transparent 40%), rgba(34, 15, 44, 0.86);
-    backdrop-filter: blur(30px) saturate(1.3);
-    -webkit-backdrop-filter: blur(30px) saturate(1.3);
-    box-shadow:
-      0 40px 80px -24px rgba(0, 0, 0, 0.85),
-      inset 0 1px 0 rgba(255, 224, 240, 0.1);
+    background: var(--surface);
+    box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.8);
     overflow: auto;
   }
   dialog.wide {
     width: min(620px, calc(100vw - 40px));
   }
   dialog[open] {
-    animation: rise 0.28s var(--ease);
+    animation: rise 0.18s var(--ease);
   }
   dialog::backdrop {
-    background: rgba(10, 4, 14, 0.62);
-    backdrop-filter: blur(6px);
-    animation: dim 0.28s ease;
+    background: rgba(5, 5, 8, 0.7);
+    animation: dim 0.18s ease;
   }
   .sheet {
     padding: 22px 24px 24px;
@@ -87,7 +82,7 @@
     gap: 12px;
   }
   h2 {
-    font: 400 20px/1.25 var(--font-display);
+    font: 600 18px/1.25 var(--font-display);
     letter-spacing: -0.01em;
   }
   .x {
@@ -97,16 +92,17 @@
     color: var(--text-2);
     padding: 8px;
     margin: -8px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: color 0.18s;
+    transition: color 0.14s;
   }
   .x:hover {
-    color: #fff;
+    color: var(--text);
   }
   @keyframes rise {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.985);
+      transform: translateY(6px);
     }
   }
   @keyframes dim {

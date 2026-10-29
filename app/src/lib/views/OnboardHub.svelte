@@ -236,10 +236,13 @@
       <Icon name="warn" size={16} />
       <span>{error || 'Le Hub n’a pas répondu.'}</span>
     </p>
-    <ul class="tips faint small">
-      <li>Vérifiez que le Hub est démarré et joignable depuis ce PC.</li>
-      <li>Vérifiez l’adresse (retour deux étapes) et que la clé appartient bien à cet espace.</li>
-    </ul>
+    <div class="check">
+      <p class="eyebrow">À vérifier</p>
+      <ul class="tips faint small">
+        <li>Que le Hub est démarré et joignable depuis ce PC.</li>
+        <li>L’adresse (retour deux étapes) et que la clé appartient bien à cet espace.</li>
+      </ul>
+    </div>
     {#snippet actions()}
       <button class="btn quiet" type="button" onclick={finish}>Terminer plus tard</button>
       <button class="btn primary" type="button" onclick={runTest}><Icon name="refresh" size={15} />Réessayer</button>
@@ -257,16 +260,24 @@
   .spin {
     display: grid;
     place-items: center;
-    width: 46px;
-    height: 46px;
+    width: 44px;
+    height: 44px;
     flex: none;
     border-radius: 50%;
-    color: var(--rose);
-    background: rgba(246, 185, 210, 0.1);
-    box-shadow: inset 0 0 0 1px rgba(246, 185, 210, 0.25);
+    color: var(--text-2);
+    background: var(--field);
+    box-shadow: inset 0 0 0 1px var(--line-2);
   }
   .spin :global(svg) {
     animation: spin 1.2s linear infinite;
+  }
+  /* Pistes génériques : sous l’erreur précise, plus discrètes. */
+  .check {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
   }
   .tips {
     margin: 0;

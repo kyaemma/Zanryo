@@ -226,7 +226,7 @@
 <style>
   .range {
     flex: 1 1 200px;
-    accent-color: var(--rose-2);
+    accent-color: var(--accent);
     min-width: 120px;
   }
   .num {

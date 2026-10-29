@@ -40,11 +40,9 @@
     padding: 12px 12px 12px 14px;
     border-radius: var(--radius);
     font-size: 13px;
-    background: rgba(36, 16, 46, 0.9);
-    border: 1px solid var(--edge-hi);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
-    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
+    background: var(--surface-2);
+    border: 1px solid var(--line-2);
+    box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.7);
   }
   .toast :global(svg) {
     flex: none;
@@ -54,7 +52,7 @@
     color: var(--ok);
   }
   .toast.bad {
-    border-color: rgba(255, 132, 152, 0.5);
+    border-color: color-mix(in srgb, var(--bad) 55%, var(--line-2));
   }
   .toast.bad :global(svg:first-child) {
     color: var(--bad);

@@ -3,7 +3,7 @@
   import { backend, type Config } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { plural } from '$lib/format';
-  import { prefs, type GaugeStyle, type ProviderLook } from '$lib/prefs.svelte';
+  import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
@@ -25,11 +25,6 @@
   const gaugeModes: { id: GaugeStyle; label: string; hint: string }[] = [
     { id: 'bars', label: 'Barres', hint: 'Fines et lisibles : le pourcentage restant en grand, la barre dessous.' },
     { id: 'rings', label: 'Anneaux', hint: 'Les jauges circulaires, avec le pourcentage restant au centre.' },
-  ];
-
-  const lookModes: { id: ProviderLook; label: string; hint: string }[] = [
-    { id: 'bar', label: 'Par la barre', hint: 'Cartes aubergine pour tous ; Codex a une barre blanche, Claude une barre orange.' },
-    { id: 'surface', label: 'Par la surface', hint: 'Carte Codex blanc cassé translucide, barre encre ; Claude garde sa carte sombre et sa barre orange.' },
   ];
 
   let version = $state('');
@@ -141,29 +136,6 @@
             {:else}
               <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="15" class="t" /><circle cx="20" cy="20" r="15" class="a" transform="rotate(-90 20 20)" /></svg>
             {/if}
-          </span>
-          <span class="mt">
-            <strong>{mode.label}</strong>
-            <span class="faint small">{mode.hint}</span>
-          </span>
-          <span class="dot" aria-hidden="true"></span>
-        </label>
-      {/each}
-    </div>
-  </section>
-
-  <section class="panel stack" aria-labelledby="st-look2">
-    <div class="stack" style="gap: 3px">
-      <h2 id="st-look2">Identité des fournisseurs <span class="trial">essai</span></h2>
-      <p class="faint small">Comment reconnaître Codex et Claude d’un coup d’œil. Réglage visuel, conservé sur cet ordinateur.</p>
-    </div>
-    <div class="modes" role="radiogroup" aria-label="Identité des fournisseurs">
-      {#each lookModes as mode (mode.id)}
-        <label class="mode" class:on={prefs.look === mode.id}>
-          <input type="radio" name="provider-look" value={mode.id} checked={prefs.look === mode.id} onchange={() => prefs.setLook(mode.id)} />
-          <span class="demo looks {mode.id}" aria-hidden="true">
-            <i class="card c1"><i class="fill"></i></i>
-            <i class="card c2"><i class="fill"></i></i>
           </span>
           <span class="mt">
             <strong>{mode.label}</strong>
@@ -321,25 +293,23 @@
     gap: 14px;
     padding: 14px 16px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--edge);
-    background: rgba(14, 5, 20, 0.3);
+    border: 1px solid var(--line);
+    background: var(--field);
     cursor: pointer;
     transition:
-      border-color 0.2s,
-      background 0.25s var(--ease),
-      box-shadow 0.25s var(--ease);
+      border-color 0.14s,
+      background 0.14s;
   }
   .mode:hover {
-    border-color: var(--edge-hi);
-    background: rgba(255, 224, 240, 0.05);
+    border-color: var(--line-2);
+    background: var(--surface-2);
   }
   .mode.on {
-    border-color: rgba(246, 185, 210, 0.5);
-    background: linear-gradient(95deg, rgba(246, 185, 210, 0.14), rgba(216, 66, 127, 0.06));
-    box-shadow: 0 10px 24px -16px rgba(216, 66, 127, 0.8);
+    border-color: var(--accent-line);
+    background: var(--accent-wash);
   }
   .mode:has(input:focus-visible) {
-    outline: 2px solid var(--rose);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
   .mode input {
@@ -353,16 +323,14 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    border: 1.5px solid var(--edge-hi);
+    border: 1.5px solid var(--line-2);
     transition:
-      border-color 0.2s,
-      background 0.2s,
-      box-shadow 0.2s;
+      border-color 0.14s,
+      background 0.14s;
   }
   .mode.on .dot {
-    border-color: var(--rose);
-    background: radial-gradient(circle, var(--rose) 0 38%, transparent 42%);
-    box-shadow: 0 0 10px rgba(236, 134, 178, 0.6);
+    border-color: var(--accent);
+    background: radial-gradient(circle, var(--accent) 0 38%, transparent 42%);
   }
   .mt {
     display: flex;
@@ -383,8 +351,8 @@
   .b {
     display: block;
     height: 5px;
-    border-radius: 3px;
-    background: rgba(255, 214, 235, 0.12);
+    border-radius: 1px;
+    background: var(--line);
     position: relative;
     overflow: hidden;
   }
@@ -393,8 +361,7 @@
     position: absolute;
     inset: 0 auto 0 0;
     width: var(--w);
-    border-radius: 3px;
-    background: linear-gradient(90deg, var(--berry), var(--rose));
+    background: var(--text-2);
   }
   .b1 {
     --w: 78%;
@@ -412,68 +379,21 @@
     stroke-width: 4.5;
   }
   .demo .t {
-    stroke: rgba(255, 214, 235, 0.12);
+    stroke: var(--line);
   }
   .demo .a {
-    stroke: var(--rose-2);
-    stroke-linecap: round;
+    stroke: var(--text-2);
     stroke-dasharray: 66 95;
-  }
-  .trial {
-    margin-left: 8px;
-    padding: 2px 7px;
-    border-radius: 4px;
-    border: 1px solid var(--edge-hi);
-    font: 600 10px/1.4 var(--font-ui);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--text-3);
-    vertical-align: 2px;
-  }
-  /* Deux mini-cartes : Codex à gauche, Claude à droite. */
-  .demo.looks {
-    flex-direction: row;
-    gap: 6px;
-    width: 64px;
-  }
-  .card {
-    flex: 1;
-    display: flex;
-    align-items: flex-end;
-    height: 38px;
-    padding: 6px 5px;
-    border-radius: 5px;
-    background: rgba(255, 214, 235, 0.1);
-    box-shadow: inset 0 0 0 1px rgba(255, 214, 235, 0.16);
-  }
-  .card .fill {
-    display: block;
-    height: 4px;
-    width: 72%;
-    border-radius: 2px;
-  }
-  .c1 .fill {
-    background: #f1eff3;
-  }
-  .c2 .fill {
-    background: #d97757;
-  }
-  .surface .c1 {
-    background: #f6f4f2;
-    box-shadow: inset 0 0 0 1px #fff;
-  }
-  .surface .c1 .fill {
-    background: #1c1a21;
   }
   .sep {
     padding-top: 18px;
-    border-top: 1px solid var(--edge);
+    border-top: 1px solid var(--line);
   }
   .preview {
     padding: 16px 18px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--edge-hi);
-    background: rgba(14, 5, 20, 0.4);
+    border: 1px solid var(--line-2);
+    background: var(--field);
     gap: 12px;
   }
   .preview ul {

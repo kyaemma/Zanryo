@@ -196,21 +196,20 @@
     border-radius: 6px;
     padding: 3px 8px;
     margin-left: -9px;
-    font: 400 19px/1.3 var(--font-display);
-    letter-spacing: -0.005em;
+    font: 600 18px/1.3 var(--font-display);
     color: var(--text);
     transition:
       border-color 0.18s,
       background 0.18s;
   }
   .ghost:hover:not(:disabled) {
-    border-color: var(--edge);
+    border-color: var(--line-2);
   }
   .ghost:focus-visible {
     outline: none;
     background: var(--field);
-    border-color: var(--rose-2);
-    box-shadow: 0 0 0 3px rgba(236, 134, 178, 0.2);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
   }
   .top p {
     display: flex;
@@ -228,8 +227,8 @@
   .advanced {
     padding: 16px 18px;
     border-radius: var(--radius-sm);
-    background: rgba(14, 5, 20, 0.34);
-    border: 1px solid var(--edge);
+    background: var(--field);
+    border: 1px solid var(--line);
     gap: 14px;
   }
 </style>

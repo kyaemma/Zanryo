@@ -31,14 +31,12 @@
     flex: none;
     display: grid;
     place-items: center;
-    border-radius: 9px;
+    border-radius: 8px;
     background: var(--pv-bg);
     color: var(--pv-ink);
-    box-shadow:
-      inset 0 0 0 1px var(--pv-edge),
-      0 6px 16px -8px rgba(0, 0, 0, 0.7);
+    box-shadow: inset 0 0 0 1px var(--pv-edge);
   }
   b {
-    font: 600 17px/1 var(--font-display);
+    font: 600 16px/1 var(--font-display);
   }
 </style>

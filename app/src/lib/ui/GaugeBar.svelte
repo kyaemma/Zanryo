@@ -52,15 +52,11 @@
 
 <style>
   /*
-   * Teinte de la barre : celle du fournisseur (--p0/--pb/--pa/--pc, posées par la carte), sinon le
-   * dégradé rose de Zanryo. Les niveaux bas, critique et périmé gardent leurs couleurs d’alerte, que
-   * la carte peut adapter à son fond (--low-a, --crit-a…).
+   * Remplissage : la teinte du fournisseur (--tone, posée par la carte) tant qu’il reste de la marge,
+   * puis les couleurs d’état. Bas : ambre. Critique : rouge. Périmé ou désactivé : gris, atténué.
    */
   .gauge {
-    --f0: var(--p0, #b53972);
-    --b: var(--pb, var(--berry));
-    --a: var(--pa, var(--rose));
-    --cap: var(--pc, #fff);
+    --fill: var(--tone, var(--text-2));
     margin: 0;
     min-width: 0;
     display: flex;
@@ -68,22 +64,13 @@
     gap: 7px;
   }
   .gauge.low {
-    --f0: color-mix(in srgb, var(--b) 78%, #3a1b45);
-    --a: var(--low-a, #f8c38e);
-    --b: var(--low-b, #e8708a);
-    --cap: var(--cap-alert, #fff);
+    --fill: var(--warn);
   }
   .gauge.critical {
-    --f0: color-mix(in srgb, var(--b) 78%, #3a1b45);
-    --a: var(--crit-a, #ffb09a);
-    --b: var(--crit-b, #ee4f6f);
-    --cap: var(--cap-alert, #fff);
+    --fill: var(--bad);
   }
   .gauge.stale {
-    --f0: color-mix(in srgb, var(--b) 78%, #3a1b45);
-    --a: var(--stale-a, #cdb3a4);
-    --b: var(--stale-b, #8d6f86);
-    --cap: var(--cap-alert, #fff);
+    --fill: var(--idle);
   }
 
   .head {
@@ -99,7 +86,7 @@
     min-width: 0;
   }
   .id strong {
-    font: 400 15px/1.25 var(--font-display);
+    font: 600 14.5px/1.25 var(--font-display);
     color: var(--text);
   }
   .cap {
@@ -116,21 +103,25 @@
     flex: none;
   }
   .num {
-    font: 300 27px/1 var(--font-display);
-    letter-spacing: -0.035em;
+    font: 600 30px/1 var(--font-display);
+    letter-spacing: -0.03em;
     font-variant-numeric: tabular-nums;
   }
   .num small {
     font-size: 15px;
-    font-weight: 400;
+    font-weight: 500;
     margin-left: 1px;
     color: var(--text-2);
   }
   .num.dash {
     color: var(--text-3);
+    font-weight: 400;
+  }
+  .low .num {
+    color: var(--warn);
   }
   .critical .num {
-    color: var(--crit-num, #ffc1c9);
+    color: var(--bad);
   }
   .stale .num {
     color: var(--text-2);
@@ -143,60 +134,39 @@
 
   .track {
     position: relative;
-    height: 6px;
-    border-radius: 3px;
-    background: var(--track, rgba(255, 214, 235, 0.09));
-    box-shadow: inset 0 0 0 1px var(--track-edge, rgba(255, 214, 235, 0.05));
+    height: 8px;
+    border-radius: 2px;
+    background: var(--field);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   .empty .track {
     background: none;
     box-shadow: none;
-    border-top: 1.5px dashed var(--track-dash, rgba(255, 214, 235, 0.26));
+    border-top: 1.5px dashed var(--line-2);
     height: 0;
-    margin-block: 3px;
+    margin-block: 4px;
     border-radius: 0;
   }
   .fill {
     position: absolute;
-    inset: 0 auto 0 0;
-    width: var(--w);
-    min-width: 0;
-    border-radius: 3px;
-    background: linear-gradient(90deg, var(--f0), var(--b) 55%, var(--a));
-    box-shadow:
-      0 0 14px -2px color-mix(in srgb, var(--b) 60%, transparent),
-      inset 0 1px 0 rgba(255, 255, 255, 0.28);
-    transform-origin: left center;
-    transition: width 0.9s var(--ease);
-    animation: grow 1.1s var(--ease) both;
-  }
-  /* Extrémité lumineuse : on lit d’un coup d’œil où s’arrête le quota. */
-  .fill::after {
-    content: '';
-    position: absolute;
-    right: 0;
-    top: -2px;
-    bottom: -2px;
-    width: 2px;
+    inset: 1px auto 1px 1px;
+    width: calc(var(--w) - 2px);
+    max-width: calc(100% - 2px);
     border-radius: 1px;
-    background: var(--cap);
-    opacity: 0.85;
-    box-shadow: 0 0 8px 1px color-mix(in srgb, var(--a) 80%, transparent);
+    background: var(--fill);
+    transform-origin: left center;
+    transition: width 0.5s var(--ease);
+    animation: grow 0.6s var(--ease) both;
   }
   .stale .fill {
-    opacity: 0.6;
-    box-shadow: none;
-  }
-  .stale .fill::after {
-    opacity: 0.4;
-    box-shadow: none;
+    opacity: 0.55;
   }
 
   .foot {
     display: flex;
     flex-wrap: wrap;
     gap: 2px 10px;
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--text-2);
   }
   .reset.past {
@@ -258,7 +228,6 @@
   @keyframes grow {
     from {
       transform: scaleX(0);
-      opacity: 0.4;
     }
   }
 </style>

@@ -7,47 +7,48 @@
 <span class="chip {health}"><i aria-hidden="true"></i>{healthLabel[health]}</span>
 
 <style>
+  /* Pastille d’état : vert frais, ambre périmé, rouge en échec, gris sans mesure ou désactivé. */
   .chip {
+    --c: var(--idle);
     display: inline-flex;
     align-items: center;
     gap: 7px;
+    padding: 3px 10px 3px 8px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--c) 34%, transparent);
+    background: color-mix(in srgb, var(--c) 10%, transparent);
     font-size: 12px;
     font-weight: 600;
-    color: var(--text-2);
+    line-height: 1.4;
+    color: var(--c);
     white-space: nowrap;
   }
   i {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: var(--c);
-    box-shadow: 0 0 9px color-mix(in srgb, var(--c) 70%, transparent);
   }
   .fresh {
     --c: var(--ok);
-    color: var(--ok);
   }
   .stale {
     --c: var(--warn);
-    color: var(--warn);
   }
   .error {
     --c: var(--bad);
-    color: var(--bad);
   }
-  .missing {
-    --c: transparent;
-  }
-  .missing i {
-    border: 1.5px dashed var(--text-3);
-    box-shadow: none;
-    background: none;
-  }
+  .missing,
   .disabled {
     --c: var(--text-3);
-    color: var(--text-3);
+    border-color: var(--line);
+    background: transparent;
+  }
+  .missing i {
+    border: 1.5px dashed var(--c);
+    background: none;
   }
   .disabled i {
-    box-shadow: none;
+    background: var(--idle);
   }
 </style>

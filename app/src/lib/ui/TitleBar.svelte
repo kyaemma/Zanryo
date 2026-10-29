@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '$lib/store.svelte';
+  import Logo from './Logo.svelte';
 
   // Les contrôles n’existent que sous Tauri ; l’aperçu navigateur n’affiche que l’identité.
   type Win = Awaited<ReturnType<typeof load>>;
@@ -30,8 +31,9 @@
 
 <div class="bar" data-tauri-drag-region>
   <div class="brand" aria-hidden="true">
-    <span class="mark">残</span>
+    <Logo size={22} />
     <span class="name">Zanryo</span>
+    <span class="sign">残量</span>
   </div>
 
   {#if win}
@@ -65,26 +67,28 @@
     display: flex;
     align-items: stretch;
     justify-content: space-between;
+    background: var(--bg);
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding-left: 18px;
+    gap: 10px;
+    padding-left: 16px;
     pointer-events: none;
   }
-  .mark {
-    font: 400 17px/1 var(--font-kanji);
-    background: linear-gradient(135deg, var(--rose), var(--berry));
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
   .name {
-    font: 400 12.5px/1 var(--font-display);
-    letter-spacing: 0.22em;
+    font: 600 12px/1 var(--font-display);
+    letter-spacing: 0.2em;
     text-transform: uppercase;
-    color: var(--text-2);
+    color: var(--text);
+  }
+  /* Petite signature : le mot japonais pour « ce qui reste », sans rôle décoratif. */
+  .sign {
+    padding-left: 10px;
+    border-left: 1px solid var(--line);
+    font: 400 11.5px/1 var(--font-kanji);
+    letter-spacing: 0.12em;
+    color: var(--text-3);
   }
 
   /* Chaque contrôle occupe toute la hauteur de la barre : la surface qui s’éclaire au survol est
@@ -104,34 +108,34 @@
     height: 100%;
     display: grid;
     place-items: center;
-    color: #fff;
+    color: var(--text);
     cursor: default;
-    transition: background-color 0.14s;
+    transition: background-color 0.12s;
   }
   .controls svg {
-    opacity: 0.78;
-    transition: opacity 0.14s;
+    opacity: 0.72;
+    transition: opacity 0.12s;
   }
   .controls button:hover {
-    background: rgba(255, 232, 245, 0.14);
+    background: color-mix(in srgb, var(--text) 10%, transparent);
   }
   .controls button:active {
-    background: rgba(255, 232, 245, 0.08);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
   }
   .controls button:hover svg,
   .controls button:focus-visible svg {
     opacity: 1;
   }
+  /* Rouge de fermeture : l’état « destructif » du système, pas l’accent. */
   .controls button.close:hover {
-    background: linear-gradient(180deg, #ff8d9d, #e4546d);
+    background: #c42b1c;
   }
   .controls button.close:active {
-    background: #c9435a;
+    background: #a8281b;
   }
   .controls button:focus-visible {
-    outline: 1px solid var(--rose);
+    outline: 1px solid var(--accent);
     outline-offset: -4px;
     border-radius: 0;
-    background: rgba(255, 232, 245, 0.1);
   }
 </style>

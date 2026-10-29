@@ -41,11 +41,14 @@
     height: 22px;
     margin-top: 1px;
     border-radius: 999px;
-    background: rgba(255, 224, 240, 0.1);
-    border: 1px solid var(--edge-hi);
+    background: var(--field);
+    border: 1px solid var(--line-2);
     transition:
-      background 0.22s var(--ease),
-      border-color 0.22s var(--ease);
+      background 0.16s,
+      border-color 0.16s;
+  }
+  .toggle:hover:not(.disabled) .track {
+    border-color: var(--text-3);
   }
   .thumb {
     position: absolute;
@@ -56,20 +59,20 @@
     border-radius: 50%;
     background: var(--text-2);
     transition:
-      transform 0.22s var(--ease),
-      background 0.22s var(--ease);
+      transform 0.18s var(--ease),
+      background 0.16s;
   }
   input:checked + .track {
-    background: linear-gradient(135deg, var(--rose-2), var(--berry));
-    border-color: transparent;
+    background: var(--accent);
+    border-color: var(--accent);
   }
   input:checked + .track .thumb {
     transform: translateX(16px);
-    background: #fff;
+    background: var(--accent-ink);
   }
   input:focus-visible + .track {
-    outline: 2px solid var(--rose);
-    outline-offset: 3px;
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .text {
     display: flex;

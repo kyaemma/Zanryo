@@ -288,28 +288,27 @@
     place-items: center;
     font: 600 11px/1 var(--font-ui);
     font-style: normal;
-    border: 1px solid var(--edge-hi);
+    border: 1px solid var(--line-2);
   }
   .how .done {
     color: var(--text-2);
   }
   .how .done i {
-    background: linear-gradient(135deg, var(--rose), var(--rose-2));
-    color: #2a0a1c;
+    background: var(--ok);
+    color: #08150e;
     border-color: transparent;
   }
   .how .now {
     color: var(--text);
   }
   .how .now i {
-    border-color: var(--rose);
+    border-color: var(--accent);
   }
   .how .now b {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--rose);
-    box-shadow: 0 0 10px var(--rose);
+    background: var(--accent);
     animation: pulse 1.6s ease-in-out infinite;
   }
   @keyframes pulse {
@@ -321,8 +320,8 @@
     gap: 18px;
     padding: 18px;
     border-radius: var(--radius-sm);
-    background: rgba(14, 5, 20, 0.4);
-    border: 1px solid var(--edge);
+    background: var(--field);
+    border: 1px solid var(--line);
   }
   .step {
     display: flex;
@@ -349,10 +348,9 @@
     letter-spacing: 0.18em;
     padding: 12px 18px;
     border-radius: var(--radius);
-    background: linear-gradient(135deg, rgba(246, 185, 210, 0.14), rgba(216, 66, 127, 0.14));
-    border: 1px solid rgba(246, 185, 210, 0.35);
-    color: #fff;
-    text-shadow: 0 0 22px rgba(246, 185, 210, 0.55);
+    background: var(--surface);
+    border: 1px solid var(--accent-line);
+    color: var(--text);
   }
   .timer {
     color: var(--text-2);

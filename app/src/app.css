@@ -372,3 +372,15 @@ textarea.input {
     scroll-behavior: auto !important;
   }
 }
+
+/* Propriétés animables de l’ouverture (voir Backdrop.svelte et Intro.svelte). */
+@property --wipe {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --x {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0.5;
+}

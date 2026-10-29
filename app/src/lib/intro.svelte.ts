@@ -14,13 +14,17 @@ import { dur } from './motion';
  */
 export type IntroPhase = 'wait' | 'play' | 'reveal' | 'done';
 
-export const INTRO_PLAY_MS = 1550;
+export const INTRO_PLAY_MS = 1650;
+/** Durée de la fin de séquence : atténuation des lignes, puis évacuation (voir Intro.svelte). */
 export const INTRO_REVEAL_MS = 2000;
+const SKIP_REVEAL_MS = 500;
 /** Si la vue de départ tarde, on joue quand même : la fenêtre ne reste jamais noire. */
 const WAIT_LIMIT_MS = 1400;
 
 class Intro {
   phase = $state<IntroPhase>('wait');
+  /** Séquence abrégée par l’utilisatrice : le fond éteint ses lignes plus vite. */
+  skipped = $state(false);
 
   /** Tant que l’interface est masquée, elle ne reçoit ni clic ni focus. */
   blocking = $derived(this.phase === 'wait' || this.phase === 'play');
@@ -51,16 +55,18 @@ class Intro {
     this.#after(INTRO_PLAY_MS, () => this.reveal());
   }
 
-  reveal() {
+  reveal(ms = INTRO_REVEAL_MS) {
     if (this.phase === 'done' || this.phase === 'reveal') return;
     this.#clear();
     this.phase = 'reveal';
-    this.#after(INTRO_REVEAL_MS, () => (this.phase = 'done'));
+    this.#after(ms, () => (this.phase = 'done'));
   }
 
   /** Un clic ou une touche abrège le tracé : l’interface revient aussitôt. */
   skip() {
-    if (this.phase === 'play' || this.phase === 'wait') this.reveal();
+    if (this.phase !== 'play' && this.phase !== 'wait') return;
+    this.skipped = true;
+    this.reveal(SKIP_REVEAL_MS);
   }
 
   #after(ms: number, fn: () => void) {

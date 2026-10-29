@@ -1,21 +1,29 @@
 <script lang="ts">
   import mark from '$lib/assets/zanryo-mark.png';
+  import { intro } from '$lib/intro.svelte';
+  import Intro from './Intro.svelte';
 
   /**
    * Fond commun à toutes les vues : le symbole Zanryo, immense et en partie hors cadre, traité en
    * filigrane ; deux reflets rose-mauve très diffus, dont l’un posé sur l’incision du logo ; un
    * léger vignettage. Tout est décoratif, derrière un contenu qui reste opaque et prioritaire.
    * Seule la composition glisse, lentement, d’une vue à l’autre.
+   *
+   * À l’ouverture, le même symbole s’allume un instant, plus net, et son tracé s’anime
+   * (Intro.svelte) avant de retomber à sa discrétion habituelle.
    */
   let { view }: { view: string } = $props();
 </script>
 
-<div class="backdrop" data-view={view} aria-hidden="true">
-  <div class="glow g1"></div>
-  <div class="glow g2"></div>
+<div class="backdrop" data-view={view} data-intro={intro.phase} class:lit={intro.lit} aria-hidden="true">
+  <div class="glows">
+    <div class="glow g1"></div>
+    <div class="glow g2"></div>
+  </div>
   <div class="symbol">
     <img class="soft" src={mark} alt="" draggable="false" />
     <img class="sharp" src={mark} alt="" draggable="false" />
+    {#if intro.lit}<Intro />{/if}
   </div>
   <div class="vignette"></div>
   <div class="grain"></div>
@@ -105,6 +113,63 @@
   .sharp {
     filter: saturate(0.75);
     opacity: var(--so);
+  }
+
+  /* ——— Ouverture ———
+     Avant la séquence, rien : la fenêtre est simplement sombre. Puis le symbole s’allume plus net
+     et plus clair qu’à l’ordinaire (le temps du tracé) et retombe exactement sur son état de repos,
+     de sorte que le retrait de la classe, à la fin, ne produit aucun saut. */
+  .backdrop[data-intro='wait'] .symbol {
+    opacity: 0;
+  }
+  .backdrop[data-intro='wait'] .symbol,
+  .backdrop[data-intro='wait'] .glow {
+    transition: none;
+  }
+  .glows {
+    transition: opacity 1.8s ease-out;
+  }
+  .backdrop[data-intro='wait'] .glows {
+    opacity: 0;
+    transition: none;
+  }
+  .lit .sharp {
+    animation: ignite-sharp 2.4s cubic-bezier(0.3, 0.1, 0.2, 1) both;
+  }
+  .lit .soft {
+    animation: ignite-soft 2.4s cubic-bezier(0.3, 0.1, 0.2, 1) both;
+  }
+  @keyframes ignite-sharp {
+    0% {
+      opacity: 0;
+      filter: saturate(1.1) brightness(1.25);
+    }
+    24% {
+      opacity: 0.3;
+      filter: saturate(1.1) brightness(1.2);
+    }
+    58% {
+      opacity: 0.24;
+      filter: saturate(0.95) brightness(1.1);
+    }
+    100% {
+      opacity: var(--so);
+      filter: saturate(0.75) brightness(1);
+    }
+  }
+  @keyframes ignite-soft {
+    0% {
+      opacity: 0;
+    }
+    28% {
+      opacity: 0.36;
+    }
+    60% {
+      opacity: 0.22;
+    }
+    100% {
+      opacity: calc(var(--so) * 1.25);
+    }
   }
 
   .glow {

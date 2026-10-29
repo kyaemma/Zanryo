@@ -3,6 +3,7 @@
   import { app } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
   import { onboarding } from '$lib/onboarding.svelte';
+  import { intro } from '$lib/intro.svelte';
   import type { View } from '$lib/nav';
   import Backdrop from '$lib/ui/Backdrop.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
@@ -46,7 +47,17 @@
     if (snapshot) onboarding.decide(snapshot);
   });
 
+  // La séquence d’ouverture démarre dès que la vue de départ est connue (parcours initial ou aperçu),
+  // pour que le symbole se pose directement là où il restera.
+  $effect(() => {
+    if (snapshot || app.loadError) intro.start();
+  });
+
   function shortcut(event: KeyboardEvent) {
+    if (intro.blocking) {
+      intro.skip();
+      return;
+    }
     if (onboarding.active) return;
     if (!event.ctrlKey || event.altKey || event.shiftKey) return;
     const index = Number(event.key) - 1;
@@ -56,15 +67,24 @@
     }
   }
 
-  onMount(() => app.start());
+  onMount(() => {
+    const stopIntro = intro.arm();
+    const stopApp = app.start();
+    return () => {
+      stopIntro();
+      stopApp();
+    };
+  });
 </script>
 
-<svelte:window onkeydown={shortcut} />
+<svelte:window onkeydown={shortcut} onpointerdown={() => intro.skip()} />
 
 <div class="shell">
   <Backdrop view={onboarding.active ? 'onboarding' : view} />
   <TitleBar />
 
+  <!-- Pendant le tracé d’ouverture, l’interface est masquée et inerte ; elle se révèle puis devient active. -->
+  <div class="layer" class:veiled={intro.blocking} inert={intro.blocking}>
   {#if snapshot && onboarding.active}
     <Onboarding finish={() => onboarding.finish()} />
   {:else}
@@ -149,6 +169,7 @@
     </main>
   </div>
   {/if}
+  </div>
 
   <Toasts />
 </div>
@@ -161,6 +182,20 @@
     flex-direction: column;
     overflow: hidden;
     background: var(--bg);
+  }
+  /* Couche de l’interface : au-dessus du fond, révélée en fondu à la fin de la séquence d’ouverture. */
+  .layer {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    transition: opacity 0.7s ease-out 0.05s;
+  }
+  .layer.veiled {
+    opacity: 0;
+    transition: none;
   }
   .body {
     position: relative;

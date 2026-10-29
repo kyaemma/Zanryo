@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '$lib/store.svelte';
+  import { intro } from '$lib/intro.svelte';
 
   // Les contrôles n’existent que sous Tauri ; l’aperçu navigateur n’affiche que l’identité.
   type Win = Awaited<ReturnType<typeof load>>;
@@ -29,7 +30,7 @@
 </script>
 
 <div class="bar" data-tauri-drag-region>
-  <div class="brand" aria-hidden="true">
+  <div class="brand" class:veiled={intro.veiled} aria-hidden="true">
     <span class="sign">残量</span>
     <span class="name">Zanryo</span>
   </div>
@@ -74,6 +75,15 @@
     gap: 11px;
     padding-left: 18px;
     pointer-events: none;
+    transition:
+      opacity 0.9s ease-out 0.1s,
+      filter 0.9s ease-out 0.1s;
+  }
+  /* Pendant l’ouverture, le symbole est seul à l’écran ; l’en-tête se pose ensuite, en fondu. */
+  .brand.veiled {
+    opacity: 0;
+    filter: blur(3px);
+    transition: none;
   }
   .name {
     font: 600 12px/1 var(--font-display);

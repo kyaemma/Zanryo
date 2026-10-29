@@ -8,6 +8,13 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [sveltekit()],
 
+  // Les modules Tauri sont importés dynamiquement (TitleBar, Réglages) : sans cette liste, Vite ne les
+  // découvre qu'après le premier chargement, re-optimise et recharge la page, et l'import qui était
+  // en cours échoue. La fenêtre peut alors rester noire au lancement de `tauri dev`.
+  optimizeDeps: {
+    include: ["@tauri-apps/api/app", "@tauri-apps/api/core", "@tauri-apps/api/event", "@tauri-apps/api/window"],
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

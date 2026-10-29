@@ -16,7 +16,7 @@ export type IntroPhase = 'wait' | 'play' | 'reveal' | 'done';
 
 export const INTRO_PLAY_MS = 1650;
 /** Durée de la fin de séquence : atténuation des lignes, puis évacuation (voir Intro.svelte). */
-export const INTRO_REVEAL_MS = 2000;
+export const INTRO_REVEAL_MS = 2150;
 const SKIP_REVEAL_MS = 500;
 /** Si la vue de départ tarde, on joue quand même : la fenêtre ne reste jamais noire. */
 const WAIT_LIMIT_MS = 1400;
@@ -52,7 +52,10 @@ class Intro {
     if (this.phase !== 'wait') return;
     this.phase = 'play';
     this.#clear();
-    this.#after(INTRO_PLAY_MS, () => this.reveal());
+    // Les animations CSS partent à la première image dessinée, pas au changement de phase : on
+    // compte les durées depuis cette image, pour que l’interface arrive au même instant du tracé
+    // quel que soit le temps que la fenêtre met à se peindre (lent au lancement, surtout en dev).
+    this.#nextFrame(() => this.#after(INTRO_PLAY_MS, () => this.reveal()));
   }
 
   reveal(ms = INTRO_REVEAL_MS) {
@@ -60,6 +63,18 @@ class Intro {
     this.#clear();
     this.phase = 'reveal';
     this.#after(ms, () => (this.phase = 'done'));
+  }
+
+  /** Après la prochaine image peinte ; si aucune ne vient (fenêtre masquée), après 250 ms. */
+  #nextFrame(fn: () => void) {
+    let ran = false;
+    const go = () => {
+      if (ran) return;
+      ran = true;
+      fn();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(go));
+    this.#after(250, go);
   }
 
   /** Un clic ou une touche abrège le tracé : l’interface revient aussitôt. */

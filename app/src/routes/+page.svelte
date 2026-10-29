@@ -4,6 +4,7 @@
   import { hubConfigured } from '$lib/model';
   import { onboarding } from '$lib/onboarding.svelte';
   import type { View } from '$lib/nav';
+  import Backdrop from '$lib/ui/Backdrop.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
   import TitleBar from '$lib/ui/TitleBar.svelte';
   import Toasts from '$lib/ui/Toasts.svelte';
@@ -61,6 +62,7 @@
 <svelte:window onkeydown={shortcut} />
 
 <div class="shell">
+  <Backdrop view={onboarding.active ? 'onboarding' : view} />
   <TitleBar />
 
   {#if snapshot && onboarding.active}
@@ -162,6 +164,7 @@
   }
   .body {
     position: relative;
+    z-index: 1;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -176,7 +179,8 @@
     flex-direction: column;
     justify-content: space-between;
     gap: 20px;
-    background: var(--rail);
+    /* Presque opaque : le fond affleure à peine sous la navigation, qui reste parfaitement lisible. */
+    background: color-mix(in srgb, var(--rail) 88%, transparent);
     border-right: 1px solid var(--line);
   }
   .rail ul {

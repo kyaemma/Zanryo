@@ -67,7 +67,6 @@
     display: flex;
     align-items: stretch;
     justify-content: space-between;
-    background: var(--bg);
   }
   .brand {
     display: flex;

@@ -72,6 +72,7 @@
   /* Occupe toute la fenêtre sous la barre de titre ; le contenu est centré, défilable si la fenêtre est basse. */
   .onboard {
     position: relative;
+    z-index: 1;
     flex: 1;
     min-height: 0;
     overflow-y: auto;

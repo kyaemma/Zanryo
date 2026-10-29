@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '$lib/store.svelte';
-  import Logo from './Logo.svelte';
 
   // Les contrôles n’existent que sous Tauri ; l’aperçu navigateur n’affiche que l’identité.
   type Win = Awaited<ReturnType<typeof load>>;
@@ -31,9 +30,8 @@
 
 <div class="bar" data-tauri-drag-region>
   <div class="brand" aria-hidden="true">
-    <Logo size={22} />
-    <span class="name">Zanryo</span>
     <span class="sign">残量</span>
+    <span class="name">Zanryo</span>
   </div>
 
   {#if win}
@@ -68,11 +66,13 @@
     align-items: stretch;
     justify-content: space-between;
   }
+  /* 残量 ZANRYO : les deux éléments partagent la même ligne de base, quelle que soit leur police. */
   .brand {
+    align-self: center;
     display: flex;
-    align-items: center;
-    gap: 10px;
-    padding-left: 16px;
+    align-items: baseline;
+    gap: 11px;
+    padding-left: 18px;
     pointer-events: none;
   }
   .name {
@@ -81,13 +81,13 @@
     text-transform: uppercase;
     color: var(--text);
   }
-  /* Petite signature : le mot japonais pour « ce qui reste », sans rôle décoratif. */
+  /* Petite signature : le mot japonais pour « ce qui reste », discrète et à peine teintée. */
   .sign {
-    padding-left: 10px;
-    border-left: 1px solid var(--line);
-    font: 400 11.5px/1 var(--font-kanji);
-    letter-spacing: 0.12em;
-    color: var(--text-3);
+    font: 400 11px/1 var(--font-kanji);
+    letter-spacing: 0.22em;
+    margin-right: -0.11em;
+    color: color-mix(in srgb, var(--accent) 16%, var(--text-3));
+    opacity: 0.85;
   }
 
   /* Chaque contrôle occupe toute la hauteur de la barre : la surface qui s’éclaire au survol est

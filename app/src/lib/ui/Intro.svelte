@@ -10,10 +10,12 @@
    * Leur apparition est un balayage vertical, porté par la couche parente (voir Backdrop.svelte).
    * Ici se jouent les deux temps qui suivent, comptés depuis le début de la séquence :
    *
-   *  – 1,65 s : l’interface arrive ; la lumière des lignes baisse, en transition, pour ne pas lui
-   *    faire concurrence ;
-   *  – 2,45 s : les lignes s’évacuent. Chaque contour commence par la pointe de sortie (haut à droite,
+   *  – 0,95 s : une fois le contour entièrement tracé, la lumière des lignes baisse, en transition ;
+   *  – 1,10 s : les lignes s’évacuent. Chaque contour commence par la pointe de sortie (haut à droite,
    *    ou bas à gauche pour la lame basse) ; chaque moitié se résorbe vers elle depuis le côté opposé.
+   *
+   * L’interface n’arrive qu’à 1,65 s : il ne doit alors rester que des miettes de lignes, déjà en train
+   * de partir, pour qu’elles ne se superposent jamais aux blocs de contenu.
    */
   const c = MARK_CONTOURS;
   const contours = [
@@ -75,17 +77,17 @@
     translate: -50% -50%;
     border-radius: 50%;
     background: radial-gradient(circle, color-mix(in srgb, var(--accent) 30%, transparent), rgba(124, 92, 176, 0.1) 40%, transparent 68%);
-    animation: bloom 2.4s ease-in-out both;
+    animation: bloom 2s ease-in-out both;
   }
   @keyframes bloom {
     0% {
       opacity: 0;
     }
-    40% {
+    45% {
       opacity: 0.55;
     }
-    62% {
-      opacity: 0.45;
+    60% {
+      opacity: 0.4;
     }
     100% {
       opacity: 0;
@@ -102,8 +104,8 @@
     --x: 0.5;
     stroke-dasharray: var(--x) 2;
     animation:
-      retract 1.1s cubic-bezier(0.55, 0, 0.35, 1) 2.45s both,
-      vanish 1.1s linear 2.45s both;
+      retract 0.9s cubic-bezier(0.5, 0, 0.3, 1) 1.1s both,
+      vanish 0.9s linear 1.1s both;
   }
   .fwd {
     stroke-dashoffset: 0;
@@ -138,21 +140,21 @@
     }
   }
 
-  /* Quand l’interface arrive, la lumière baisse ; la baisse est une transition, pas une coupure. */
+  /* Dès que le contour est complet, la lumière baisse ; la baisse est une transition, pas une coupure. */
   .line {
-    animation: dim-line 0.8s ease-in-out 1.65s both;
+    animation: dim-line 0.7s ease-in-out 0.95s both;
   }
   .halo {
-    animation: dim-halo 0.8s ease-in-out 1.65s both;
+    animation: dim-halo 0.7s ease-in-out 0.95s both;
   }
   @keyframes dim-line {
     to {
-      opacity: 0.5;
+      opacity: 0.35;
     }
   }
   @keyframes dim-halo {
     to {
-      opacity: 0.2;
+      opacity: 0.1;
     }
   }
 </style>

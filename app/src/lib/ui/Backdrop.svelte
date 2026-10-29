@@ -11,7 +11,8 @@
    *
    * À l’ouverture, des lignes de contour (Intro.svelte) apparaissent en haut de la fenêtre, un peu
    * avant le logo, qui se dévoile ensuite en fondu de haut en bas ; il retombe à l’arrière-plan en
-   * gardant ses lignes, qui s’atténuent quand l’interface arrive puis s’évacuent par les pointes.
+   * gardant ses lignes, qui s’atténuent puis s’évacuent par les pointes avant que l’interface ne
+   * apparaisse : il n’en reste alors que des miettes.
    */
   let { view }: { view: string } = $props();
 </script>

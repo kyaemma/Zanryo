@@ -6,8 +6,9 @@ import { dur } from './motion';
  *  wait    – la fenêtre est sombre, on attend que la vue de départ soit connue pour que le symbole
  *            apparaisse exactement là où il restera ;
  *  play    – le symbole s’allume et ses contours sont tracés ; l’interface est masquée et inerte ;
- *  reveal  – le tracé s’estompe, l’en-tête et l’interface reviennent et deviennent actifs ; le fond
- *            achève alors sa séquence (la lumière s’évacue par les pointes) ;
+ *  reveal  – l’en-tête et l’interface reviennent et deviennent actifs ; les lignes ont déjà presque
+ *            toutes quitté le logo (elles s’évacuent par les pointes dès le contour complet) et
+ *            celui-ci achève de retomber à l’arrière-plan ;
  *  done    – plus rien d’animé : le fond est celui de l’interface ordinaire.
  *
  * Les durées sont reprises telles quelles par les animations CSS (voir Intro.svelte et Backdrop.svelte).
@@ -15,8 +16,8 @@ import { dur } from './motion';
 export type IntroPhase = 'wait' | 'play' | 'reveal' | 'done';
 
 export const INTRO_PLAY_MS = 1650;
-/** Durée de la fin de séquence : atténuation des lignes, puis évacuation (voir Intro.svelte). */
-export const INTRO_REVEAL_MS = 2150;
+/** Durée de la fin de séquence : le logo achève de retomber à l’arrière-plan (voir Backdrop.svelte). */
+export const INTRO_REVEAL_MS = 700;
 const SKIP_REVEAL_MS = 500;
 /** Si la vue de départ tarde, on joue quand même : la fenêtre ne reste jamais noire. */
 const WAIT_LIMIT_MS = 1400;

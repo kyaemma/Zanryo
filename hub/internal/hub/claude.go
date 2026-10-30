@@ -224,6 +224,47 @@ func parseClaudeScreen(screen string, now time.Time) ([]Measurement, error) {
 	}
 	return out, nil
 }
+
+// killClaudeDescendants only targets processes that are descendants of the
+// private tmux pane. Children may create their own process groups.
+func killClaudeDescendants(root int) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	children := make(map[int][]int)
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 1 {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		end := strings.LastIndexByte(string(b), ')')
+		if end < 0 {
+			continue
+		}
+		fields := strings.Fields(string(b[end+1:]))
+		if len(fields) < 2 {
+			continue
+		}
+		parent, err := strconv.Atoi(fields[1])
+		if err == nil {
+			children[parent] = append(children[parent], pid)
+		}
+	}
+	var killChildren func(int)
+	killChildren = func(parent int) {
+		for _, pid := range children[parent] {
+			killChildren(pid)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	killChildren(root)
+}
+
 func collectClaude(ctx context.Context, binary, dir string) (Observation, error) {
 	if !filepath.IsAbs(dir) || privateDir(dir, false) != nil {
 		return Observation{}, errors.New("profile unavailable")
@@ -266,6 +307,7 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 			if e == nil && pid > 1 {
 				pgid, e := syscall.Getpgid(pid)
 				if e == nil && pgid == pid {
+					killClaudeDescendants(pid)
 					_ = syscall.Kill(-pgid, syscall.SIGKILL)
 				}
 			}

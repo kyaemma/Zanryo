@@ -233,3 +233,73 @@ if len(sys.argv) > 5 and sys.argv[5] == "capture-pane":
 		t.Errorf("previous measurement not preserved stale: %+v", rows)
 	}
 }
+
+func TestIndependentClaudeTmuxCancellationRemovesDescendant(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bindir := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bindir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pidfile, sent := filepath.Join(dir, "pane.pid"), filepath.Join(dir, "sent")
+	bin := filepath.Join(bindir, "fake-claude")
+	reviewWrite(t, bin, fmt.Sprintf(`#!/usr/bin/python3
+import os, signal, sys
+if sys.argv[1:] == ["auth", "status"]:
+    print('{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro","email":"review@example.invalid","orgId":"review-fixture"}')
+    sys.exit(0)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+pid = os.fork()
+if pid == 0:
+    os.setpgid(0, 0)
+    with open(%q, "w") as f:
+        f.write(str(os.getpid()))
+    while True: signal.pause()
+print("❯", flush=True)
+while True: signal.pause()
+`, pidfile), 0700)
+	// Marker confirms send-keys was reached and the production defer was registered.
+	reviewWrite(t, filepath.Join(bindir, "tmux"), fmt.Sprintf(`#!/bin/sh
+if [ "$5" = send-keys ]; then printf ready > %q; fi
+exec /usr/bin/tmux "$@"
+`, sent), 0700)
+	t.Setenv("PATH", bindir+":/usr/bin:/bin")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := collectClaude(ctx, bin, dir); done <- err }()
+	pid := reviewPID(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	reviewWaitFile(t, sent)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("unexpected collection success")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("collector did not return")
+	}
+	// Allow asynchronous tmux shutdown to settle; a process still running after
+	// this bounded wait is not just a transient between kill-server and exit.
+	end := time.Now().Add(time.Second)
+	for time.Now().Before(end) {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil || strings.Fields(string(stat))[2] == "Z" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err == nil {
+		fields := strings.Fields(string(stat))
+		if len(fields) > 3 && fields[2] != "Z" {
+			t.Errorf("fake Claude remains alive after tmux cleanup: state=%s ppid=%s", fields[2], fields[3])
+		}
+	}
+}

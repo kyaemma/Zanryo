@@ -88,6 +88,12 @@ while True: signal.pause()
 
 func TestClaudeSupervisorOwnerEOF(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	bin := filepath.Join(dir, "fake")
 	pidfile := filepath.Join(dir, "pid")
 	reviewWrite(t, bin, fmt.Sprintf(`#!/usr/bin/python3
@@ -124,11 +130,15 @@ os._exit(0)
 	defer func() { _ = cmd.Process.Kill() }()
 	configR.Close()
 	controlR.Close()
-	if err := json.NewEncoder(configW).Encode(claudeRequest{"identity", bin, dir, time.Second}); err != nil {
+	if err := json.NewEncoder(configW).Encode(claudeRequest{"collect", bin, dir, time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	configW.Close()
 	pid := reviewPID(t, pidfile)
+	if unlock, err := lockManagedHome(dir); err == nil {
+		unlock()
+		t.Fatal("supervisor does not own profile lock")
+	}
 	// Closing this pipe is exactly what also happens if the Hub dies abruptly.
 	start := time.Now()
 	controlW.Close()
@@ -141,6 +151,11 @@ os._exit(0)
 	}
 	t.Logf("owner EOF: shutdown in %s", time.Since(start))
 	requireReaped(t, pid)
+	unlock, err := lockManagedHome(dir)
+	if err != nil {
+		t.Fatalf("profile lock not released after cleanup: %v", err)
+	}
+	unlock()
 }
 
 func TestClaudeSupervisorFailureDoesNotPublish(t *testing.T) {

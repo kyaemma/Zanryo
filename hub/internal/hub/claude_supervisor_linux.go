@@ -55,6 +55,18 @@ func runClaudeSupervisor() int {
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, 36, 1, 0, 0, 0, 0); errno != 0 {
 		return 1
 	}
+	// Keep the profile exclusively owned even when the Hub dies and closes its
+	// control pipe. This lock is released only after this process drains children.
+	if request.Operation == "collect" {
+		if !filepath.IsAbs(request.Dir) || privateDir(request.Dir, false) != nil {
+			return 1
+		}
+		unlock, err := lockManagedHome(request.Dir)
+		if err != nil {
+			return 1
+		}
+		defer unlock()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), request.Timeout)
 	defer cancel()
 	// EOF also covers abrupt Hub death: only the Hub owns the writing end.
@@ -236,11 +248,6 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 	if !filepath.IsAbs(dir) || privateDir(dir, false) != nil {
 		return Observation{}, errors.New("profile unavailable")
 	}
-	unlock, err := lockManagedHome(dir)
-	if err != nil {
-		return Observation{}, errors.New("profile busy")
-	}
-	defer unlock() // held until supervisor confirms cleanup, not just parsing
 	result, err := superviseClaude(ctx, "collect", binary, dir)
 	if err != nil {
 		return Observation{}, fmt.Errorf("Claude collection failed: %w", err)

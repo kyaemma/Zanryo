@@ -107,7 +107,10 @@ func (s *Service) bindClaudeProfile() error {
 	return nil
 }
 
-var claudePercent = regexp.MustCompile(`(?m)^\s*([0-9]{1,3})% used\s*$`)
+// The CLI can put its bar and percentage on one line. Accept only the known
+// bar glyphs followed by whitespace and one complete, unsigned integer value.
+// Line anchoring must not extract a suffix from negative or decimal values.
+var claudePercent = regexp.MustCompile(`(?m)^[ \t]*(?:[█▉▊▋▌▍▎▏░▒▓━─╸•·][█▉▊▋▌▍▎▏░▒▓━─╸•· \t]*[ \t]+)?([0-9]{1,3})% used[ \t]*$`)
 var claudeReset = regexp.MustCompile(`(?m)^\s*Resets (.+) \(UTC\)\s*$`)
 
 func claudeTime(value string, now time.Time, weekly bool) (*time.Time, error) {
@@ -303,7 +306,11 @@ func collectClaudeUnsupervised(ctx context.Context, binary, dir string) (Observa
 		if strings.Contains(screen, "Refreshing") {
 			refresh = true
 		}
-		if claudeRefreshFailure(screen) {
+		// send-keys can return before the usage panel replaces the startup
+		// screen (which may contain unrelated diagnostics). Wait for usage or
+		// refreshing before interpreting failures. No data can be accepted
+		// without an observed refresh and the unchanged strict final-screen check.
+		if claudeRefreshFailure(screen) && (refresh || strings.Contains(screen, "Current session")) {
 			return Observation{}, errors.New("refresh failed")
 		}
 		if refresh && !strings.Contains(screen, "Refreshing") && strings.Contains(screen, "Esc to cancel") {

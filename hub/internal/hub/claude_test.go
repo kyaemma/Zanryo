@@ -41,7 +41,11 @@ func TestLiveClaude(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	obs, err := collectClaude(ctx, "claude", dir)
+	binary := os.Getenv("ZANRYO_TEST_CLAUDE_BINARY")
+	if binary == "" {
+		binary = "claude"
+	}
+	obs, err := collectClaude(ctx, binary, dir)
 	if err != nil {
 		t.Fatalf("live collection: %v", err)
 	}

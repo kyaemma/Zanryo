@@ -40,6 +40,7 @@ func claudeIdentity(ctx context.Context, binary, dir string) (string, error) {
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CLAUDE_CONFIG_DIR=" + dir, "LANG=C.UTF-8", "TZ=UTC"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
+		killClaudeDescendants(cmd.Process.Pid)
 		killClaudeSession(cmd.Process.Pid)
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
@@ -354,6 +355,7 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		if paneSession > 1 {
+			killClaudeDescendants(paneSession)
 			killClaudeSession(paneSession)
 		}
 		pane := exec.CommandContext(cleanupCtx, "tmux", "-S", sock, "display-message", "-p", "-t", "collect", "#{pane_pid}")
@@ -381,10 +383,10 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 		return cmd.Output()
 	}
 	created, err := tmux("new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", "collect", "-x", "100", "-y", "50", "env", "CLAUDE_CONFIG_DIR="+dir, "HOME="+dir, "TZ=UTC", "LANG=C.UTF-8", binary)
+	paneSession, _ = strconv.Atoi(strings.TrimSpace(string(created)))
 	if err != nil {
 		return Observation{}, errors.New("terminal unavailable")
 	}
-	paneSession, _ = strconv.Atoi(strings.TrimSpace(string(created)))
 
 	for {
 		if ctx.Err() != nil {

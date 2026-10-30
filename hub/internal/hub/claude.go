@@ -35,24 +35,14 @@ func (w *claudeLimitedOutput) Write(p []byte) (int, error) {
 	}
 	return w.Buffer.Write(p)
 }
-func claudeIdentity(ctx context.Context, binary, dir string) (string, error) {
+func claudeIdentityUnsupervised(ctx context.Context, binary, dir string) (string, error) {
 	cmd := exec.CommandContext(ctx, binary, "auth", "status")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CLAUDE_CONFIG_DIR=" + dir, "LANG=C.UTF-8", "TZ=UTC"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error {
-		killClaudeDescendants(cmd.Process.Pid)
-		killClaudeSession(cmd.Process.Pid)
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
 	cmd.WaitDelay = 200 * time.Millisecond
 	var output claudeLimitedOutput
 	cmd.Stdout = &output
 	cmd.Stderr = io.Discard
 	err := cmd.Run()
-	if cmd.Process != nil {
-		killClaudeSession(cmd.Process.Pid)
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
 	b := output.Bytes()
 	if err != nil || output.overflow {
 		return "", errors.New("authentication unavailable")
@@ -246,89 +236,11 @@ func parseClaudeScreen(screen string, now time.Time) ([]Measurement, error) {
 	return out, nil
 }
 
-// killClaudeDescendants only targets processes that are descendants of the
-// private tmux pane. Children may create their own process groups.
-func killClaudeDescendants(root int) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return
-	}
-	children := make(map[int][]int)
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 1 {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
-		if err != nil {
-			continue
-		}
-		end := strings.LastIndexByte(string(b), ')')
-		if end < 0 {
-			continue
-		}
-		fields := strings.Fields(string(b[end+1:]))
-		if len(fields) < 2 {
-			continue
-		}
-		parent, err := strconv.Atoi(fields[1])
-		if err == nil {
-			children[parent] = append(children[parent], pid)
-		}
-	}
-	var killChildren func(int)
-	killChildren = func(parent int) {
-		for _, pid := range children[parent] {
-			killChildren(pid)
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
-	killChildren(root)
-}
-
-// Session membership survives a parent's exit and is isolated from the Hub.
-func killClaudeSession(session int) {
-	if session <= 1 {
-		return
-	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 1 {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
-		if err != nil {
-			continue
-		}
-		end := strings.LastIndexByte(string(b), ')')
-		if end < 0 {
-			continue
-		}
-		fields := strings.Fields(string(b[end+1:]))
-		if len(fields) < 4 {
-			continue
-		}
-		sid, err := strconv.Atoi(fields[3])
-		if err == nil && sid == session {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
-}
-
-func collectClaude(ctx context.Context, binary, dir string) (Observation, error) {
+func collectClaudeUnsupervised(ctx context.Context, binary, dir string) (Observation, error) {
 	if !filepath.IsAbs(dir) || privateDir(dir, false) != nil {
 		return Observation{}, errors.New("profile unavailable")
 	}
-	unlock, err := lockManagedHome(dir)
-	if err != nil {
-		return Observation{}, errors.New("profile busy")
-	}
-	defer unlock()
-	binary, err = exec.LookPath(binary)
+	binary, err := exec.LookPath(binary)
 	if err != nil {
 		return Observation{}, errors.New("binary unavailable")
 	}
@@ -336,7 +248,7 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 	if err != nil {
 		return Observation{}, err
 	}
-	before, err := claudeIdentity(ctx, binary, dir)
+	before, err := claudeIdentityUnsupervised(ctx, binary, dir)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -350,31 +262,6 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 	}
 	defer os.RemoveAll(tmp)
 	sock := filepath.Join(tmp, "socket")
-	paneSession := 0
-	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if paneSession > 1 {
-			killClaudeDescendants(paneSession)
-			killClaudeSession(paneSession)
-		}
-		pane := exec.CommandContext(cleanupCtx, "tmux", "-S", sock, "display-message", "-p", "-t", "collect", "#{pane_pid}")
-		pane.WaitDelay = 100 * time.Millisecond
-		b, e := pane.Output()
-		if e == nil {
-			pid, e := strconv.Atoi(strings.TrimSpace(string(b)))
-			if e == nil && pid > 1 {
-				pgid, e := syscall.Getpgid(pid)
-				if e == nil && pgid == pid {
-					killClaudeDescendants(pid)
-					_ = syscall.Kill(-pgid, syscall.SIGKILL)
-				}
-			}
-		}
-		cmd := exec.CommandContext(cleanupCtx, "tmux", "-S", sock, "kill-server")
-		cmd.WaitDelay = 100 * time.Millisecond
-		_ = cmd.Run()
-	}()
 	tmux := func(args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "tmux", append([]string{"-S", sock, "-f", "/dev/null"}, args...)...)
 		cmd.Dir = work
@@ -382,8 +269,7 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 		cmd.WaitDelay = 200 * time.Millisecond
 		return cmd.Output()
 	}
-	created, err := tmux("new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", "collect", "-x", "100", "-y", "50", "env", "CLAUDE_CONFIG_DIR="+dir, "HOME="+dir, "TZ=UTC", "LANG=C.UTF-8", binary)
-	paneSession, _ = strconv.Atoi(strings.TrimSpace(string(created)))
+	_, err = tmux("new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", "collect", "-x", "100", "-y", "50", "env", "CLAUDE_CONFIG_DIR="+dir, "HOME="+dir, "TZ=UTC", "LANG=C.UTF-8", binary)
 	if err != nil {
 		return Observation{}, errors.New("terminal unavailable")
 	}
@@ -425,7 +311,7 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 			if e != nil {
 				return Observation{}, e
 			}
-			after, e := claudeIdentity(ctx, binary, dir)
+			after, e := claudeIdentityUnsupervised(ctx, binary, dir)
 			if e != nil || before != after {
 				return Observation{}, errors.New("identity changed")
 			}

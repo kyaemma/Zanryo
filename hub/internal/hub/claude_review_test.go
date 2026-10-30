@@ -714,3 +714,121 @@ exec /usr/bin/tmux "$@"
 		}
 	}
 }
+
+func TestIndependentClaudeAuthSetsidThenParentExit(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-claude")
+	pidfile := filepath.Join(dir, "child.pid")
+	// A descendant retains the stdout pipe after CommandContext kills its parent.
+	reviewWrite(t, bin, fmt.Sprintf(`#!/usr/bin/python3
+import os, signal
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    with open(%q, "w") as f:
+        f.write(str(os.getpid()))
+    while True: signal.pause()
+os._exit(0)
+`, pidfile), 0700)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := claudeIdentity(ctx, bin, dir); done <- err }()
+	pid := reviewPID(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+		// Expected: cancellation closes inherited pipes as well.
+	case <-time.After(250 * time.Millisecond):
+		t.Error("claudeIdentity still blocked 250ms after cancellation while descendant retains stdout")
+		syscall.Kill(pid, syscall.SIGKILL)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("fixture failed to unblock after child cleanup")
+		}
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err == nil && strings.Fields(string(stat))[2] != "Z" {
+		t.Errorf("auth descendant still alive after cancellation returns: %s", strings.Fields(string(stat))[2])
+	}
+
+}
+
+func TestIndependentClaudeTmuxSetsidThenParentExit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bindir := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bindir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pidfile, sent := filepath.Join(dir, "pane.pid"), filepath.Join(dir, "sent")
+	bin := filepath.Join(bindir, "fake-claude")
+	reviewWrite(t, bin, fmt.Sprintf(`#!/usr/bin/python3
+import os, signal, sys
+if sys.argv[1:] == ["auth", "status"]:
+    print('{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro","email":"review@example.invalid","orgId":"review-fixture"}')
+    sys.exit(0)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    with open(%q, "w") as f:
+        f.write(str(os.getpid()))
+    while True: signal.pause()
+print("❯", flush=True)
+import time
+while not os.path.exists(os.path.join(os.environ["HOME"], "sent")): time.sleep(0.01)
+sys.exit(0)
+`, pidfile), 0700)
+	// Marker confirms send-keys was reached and the production defer was registered.
+	reviewWrite(t, filepath.Join(bindir, "tmux"), fmt.Sprintf(`#!/bin/sh
+if [ "$5" = send-keys ]; then
+    /usr/bin/tmux "$@"
+    printf ready > %q
+    sleep 0.2
+    exit 0
+fi
+exec /usr/bin/tmux "$@"
+`, sent), 0700)
+	t.Setenv("PATH", bindir+":/usr/bin:/bin")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := collectClaude(ctx, bin, dir); done <- err }()
+	pid := reviewPID(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	reviewWaitFile(t, sent)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("unexpected collection success")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("collector did not return")
+	}
+	// Allow asynchronous tmux shutdown to settle; a process still running after
+	// this bounded wait is not just a transient between kill-server and exit.
+	end := time.Now().Add(time.Second)
+	for time.Now().Before(end) {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil || strings.Fields(string(stat))[2] == "Z" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err == nil {
+		fields := strings.Fields(string(stat))
+		if len(fields) > 3 && fields[2] != "Z" {
+			t.Errorf("fake Claude remains alive after tmux cleanup: state=%s ppid=%s", fields[2], fields[3])
+		}
+	}
+}

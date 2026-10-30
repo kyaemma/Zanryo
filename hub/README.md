@@ -121,3 +121,7 @@ Autres variables : `HUB_LISTEN`, `HUB_DB`, `HUB_INTERVAL` (15m, entre 5m et 24h)
 ## Expérience Claude Linux
 
 Le collecteur Claude expérimental utilise un profil Claude Code dédié et un processus interactif éphémère ; il ne lit pas les credentials. Il est limité à un espace et une source par instance. Sa configuration, ses limites (notamment Max non validé), la preuve de collecte et le contrat HTTP figurent dans [le rapport d'expérience](../audits/experiments/claude-linux/rapport.md).
+
+Chaque collecte Claude Linux s’exécute dans une réexécution privée du Hub, marquée `PR_SET_CHILD_SUBREAPER` avant de lancer la CLI ou tmux. Les descendants détachés restent ainsi récupérables après la sortie de leur parent. Le Hub principal garde son comportement de gestion des processus Codex. La collecte ne publie ses mesures qu’après la récolte de tous les enfants du superviseur ; une erreur, un arrêt ambigu ou un nettoyage non confirmé rend la collecte échouée.
+
+Cette supervision nécessite Linux et l’accès à `/proc/self/task/*/children`, sans root, systemd ou cgroup délégué. Le canal de contrôle ferme la collecte à l’annulation et à la disparition du Hub. Le nettoyage dispose de deux secondes supplémentaires ; le Hub attend au maximum environ 3,2 secondes après annulation avant de signaler un échec. Un processus bloqué de façon non interruptible dans le noyau ou un superviseur tué extérieurement ne permettent pas de garantir une récolte complète ; aucune mesure n’est alors validée. Aucun support Docker Claude n’est validé par cette expérience.

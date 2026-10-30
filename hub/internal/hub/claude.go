@@ -197,6 +197,22 @@ func parseClaudeScreen(screen string, now time.Time) ([]Measurement, error) {
 	sections := []string{b[0], strings.SplitN(b[1], "Usage credits", 2)[0]}
 	out := []Measurement{}
 	for i, section := range sections {
+		for _, line := range strings.Split(section, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || claudePercent.MatchString(line) || claudeReset.MatchString(line) {
+				continue
+			}
+			bar := true
+			for _, r := range line {
+				if !strings.ContainsRune(" █▉▊▋▌▍▎▏░▒▓━─╸•·", r) {
+					bar = false
+					break
+				}
+			}
+			if !bar {
+				return nil, errors.New("unrecognized usage content")
+			}
+		}
 		p := claudePercent.FindAllStringSubmatch(section, -1)
 		if len(p) != 1 {
 			return nil, errors.New("percentage invalid")

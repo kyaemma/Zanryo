@@ -344,3 +344,68 @@ while True: signal.pause()
 	}
 
 }
+
+func TestIndependentClaudeUnknownStatusBeforeReset(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bindir := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bindir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(bindir, "fake-claude")
+	reviewWrite(t, bin, `#!/bin/sh
+[ "$1" = auth ] && [ "$2" = status ] || exit 1
+printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro","email":"review@example.invalid","orgId":"review-fixture"}'
+`, 0700)
+	now := time.Now().UTC()
+	screen := fmt.Sprintf("Current session\n0%% used\nResets %s (UTC)\nCurrent week (all models)\n58%% used\nRefresh status unknown\nResets %s (UTC)\nUsage credits\nEsc to cancel\n", now.Add(time.Hour).Format("3:04pm"), now.Add(24*time.Hour).Format("Jan 2, 3:04pm"))
+	screenfile := filepath.Join(dir, "screen")
+	reviewWrite(t, screenfile, screen, 0600)
+	countfile := filepath.Join(dir, "captures")
+	// This fake tmux presents startup -> Refreshing -> failure, without a CLI process.
+	reviewWrite(t, filepath.Join(bindir, "tmux"), fmt.Sprintf(`#!/usr/bin/python3
+import pathlib,sys
+if len(sys.argv) > 5 and sys.argv[5] == "capture-pane":
+    p=pathlib.Path(%q)
+    n=int(p.read_text())+1 if p.exists() else 1
+    p.write_text(str(n))
+    if n==1: print("❯")
+    elif n==2: print("Refreshing")
+    else: print(pathlib.Path(%q).read_text())
+`, countfile, screenfile), 0700)
+	t.Setenv("PATH", bindir+":/usr/bin:/bin")
+	store := newStore(t)
+	space, key := newKey(t, store)
+	calls := 0
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+	})}
+	svc := Service{Store: store, Client: client, C: Config{ClaudeEnabled: true, ClaudeSpace: space, ClaudeSource: "review-claude", ClaudeLabel: "Review", ClaudeBinary: bin, ClaudeConfigDir: dir, Interval: 15 * time.Minute, Timeout: 3 * time.Second, Retention: 24 * time.Hour, AlertSpace: space, Discord: "https://discord.com/api/webhooks/review-fixture", Threshold: 50}}
+	old := Measurement{Origin: "hub", Provider: "claude", Source: "review-claude", Kind: "subscription", Bucket: "claude", Window: "weekly", WindowMinutes: 10080, Unit: "percent", Used: 20, Remaining: 80, CollectedAt: now.Add(-time.Minute)}
+	if _, _, err := store.SaveObservation(space, "review-claude", "Review", "claude", "hub", "old", old.CollectedAt, []Measurement{old}, []byte("fixture"), 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	svc.pollClaude(context.Background())
+	w := handlerCall(svc.Handler(), "GET", "/v1/latest", key, nil)
+	var rows []Status
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Status == "ok" {
+			t.Errorf("failed refresh became status=ok via API: window=%s used=%.0f collected=%s", row.Window, row.Used, row.CollectedAt.Format(time.RFC3339))
+		}
+	}
+	if calls > 0 {
+		t.Errorf("failed refresh triggered %d notification(s) via the fake HTTP transport", calls)
+	}
+	if len(rows) != 1 || rows[0].Used != 20 || rows[0].Status != "stale" || !rows[0].CollectedAt.Equal(old.CollectedAt) {
+		t.Errorf("previous measurement not preserved stale: %+v", rows)
+	}
+}

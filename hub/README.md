@@ -117,3 +117,7 @@ Les alertes client indiquent leur origine rapportée ; le Hub ne vérifie pas qu
 Les 429 utilisent `Retry-After` et un backoff exponentiel borné ; ils ne consomment pas les trois tentatives prévues pour les résultats incertains. Les cooldowns sont persistants. Le Hub réessaie périodiquement tant que l'observation est fraîche ; en cas de timeout après réception, il attend six heures et limite les tentatives incertaines à trois par transition. Les webhooks ne garantissent pas une livraison exactement une fois. Ne surveillez pas la même source avec des alertes actives sur plusieurs appareils si les doublons sont indésirables.
 
 Autres variables : `HUB_LISTEN`, `HUB_DB`, `HUB_INTERVAL` (15m, entre 5m et 24h), `HUB_TIMEOUT` (20s, 1–60s), `HUB_RETENTION` (2160h, 24h–87600h). `HUB_TOKEN` de l'ancien prototype est refusé. Pas de TLS intégré : voir [déploiement](../docs/deployment/hub.md) pour LAN, Nginx, Caddy et GoProxify. Pour tester avec une session Codex réelle déjà authentifiée, `HUB_LIVE_TEST=1 go test -run '^TestLiveCodexToPrivateAPI$' -count=1 -v ./internal/hub` ; ce test utilise une base temporaire et un transport d'alerte factice.
+
+## Expérience Claude Linux
+
+Le collecteur Claude expérimental utilise un profil Claude Code dédié et un processus interactif éphémère ; il ne lit pas les credentials. Il est limité à un espace et une source par instance. Sa configuration, ses limites (notamment Max non validé), la preuve de collecte et le contrat HTTP figurent dans [le rapport d'expérience](../audits/experiments/claude-linux/rapport.md).

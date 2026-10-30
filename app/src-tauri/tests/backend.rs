@@ -556,7 +556,12 @@ async fn mock(mode: &str) -> Mock {
                         "",
                     )
                 } else if route.starts_with("GET /v1/latest ") {
-                    (200, "[]".to_string(), "")
+                    let body = if mode == "accounts" {
+                        r#"[{"source":"source","account":"alias-a","provider":"codex","origin":"hub","kind":"subscription","bucket":"codex","window":"primary","window_minutes":300,"used":25,"remaining":75,"collected_at":"2026-01-01T00:00:00Z","status":"ok","provenance":"fixture"},{"source":"source","account":"alias-b","provider":"codex","origin":"hub","kind":"subscription","bucket":"codex","window":"primary","window_minutes":300,"used":40,"remaining":60,"collected_at":"2026-01-01T00:00:00Z","status":"stale","provenance":"fixture"},{"source":"source","provider":"codex","origin":"client","kind":"subscription","bucket":"other","window":"primary","window_minutes":300,"used":10,"remaining":90,"collected_at":"2026-01-01T00:00:00Z","status":"ok","provenance":"fixture"}]"#
+                    } else {
+                        "[]"
+                    };
+                    (200, body.to_string(), "")
                 } else if route.starts_with("POST /v1/observations ") {
                     let value: Value = serde_json::from_slice(&body).unwrap();
                     let event = (key, value["id"].as_str().unwrap().to_string());
@@ -597,6 +602,21 @@ async fn mock(mode: &str) -> Mock {
         task,
     }
 }
+#[tokio::test]
+async fn hub_read_preserves_optional_measurement_accounts() {
+    let mock = mock("accounts").await;
+    let remote = Hub::new(&mock.config, 2)
+        .unwrap()
+        .read(KEY_A, &CancellationToken::new())
+        .await
+        .unwrap();
+    let value = serde_json::to_value(remote).unwrap();
+    assert_eq!(value["latest"][0]["account"], "alias-a");
+    assert_eq!(value["latest"][1]["account"], "alias-b");
+    assert!(value["latest"][2]["account"].is_null());
+    assert_eq!(value["latest"].as_array().unwrap().len(), 3);
+}
+
 #[tokio::test]
 async fn managed_routes_and_alert_patch() {
     let mock = mock("managed").await;
@@ -1142,6 +1162,7 @@ async fn remote_cache_becomes_stale_on_failed_fetch_or_disable() {
     let dir = tempfile::tempdir().unwrap();
     let r = runtime(&dir);
     let w = crate::hub::RemoteWindow {
+        account: None,
         source: "remote".into(),
         provider: "codex".into(),
         origin: "client".into(),

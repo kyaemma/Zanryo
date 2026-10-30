@@ -60,6 +60,8 @@ pub struct RemoteSource {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RemoteWindow {
     pub source: String,
+    #[serde(default)]
+    pub account: Option<String>,
     pub provider: String,
     pub origin: String,
     pub kind: String,

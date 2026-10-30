@@ -60,6 +60,7 @@ export interface RemoteSource {
 }
 export interface RemoteWindow {
   source: string;
+  account: string | null;
   provider: string;
   origin: string;
   kind: string;

@@ -3,6 +3,8 @@
   import { app } from '$lib/store.svelte';
   import { ago, slug } from '$lib/format';
   import { hubConfigured, remoteSources, type QuotaSource } from '$lib/model';
+  import { providerOf } from '$lib/providers';
+  import { supportedCodexSources } from '$lib/hubCapabilities';
   import Icon from '$lib/ui/Icon.svelte';
   import StatusChip from '$lib/ui/StatusChip.svelte';
   import DeviceCode from './DeviceCode.svelte';
@@ -13,6 +15,21 @@
   const snapshot = $derived(app.snapshot!);
   const ready = $derived(hubConfigured(snapshot));
   const managed = $derived(remoteSources(snapshot).filter((s) => s.origin === 'hub'));
+
+  // La liste ne distingue pas les collecteurs legacy des sources administrables.
+  let capabilities = $state<{ snapshot: typeof snapshot | null; ids: string[] }>({ snapshot: null, ids: [] });
+  $effect(() => {
+    const currentSnapshot = snapshot;
+    const sources = managed;
+    let current = true;
+    capabilities = { snapshot: currentSnapshot, ids: [] };
+    if (ready) {
+      void supportedCodexSources(sources, backend.getHubCodexSource).then((ids) => {
+        if (current) capabilities = { snapshot: currentSnapshot, ids };
+      });
+    }
+    return () => { current = false; };
+  });
 
   let label = $state('');
   let id = $state('');
@@ -66,8 +83,8 @@
     <div class="callout">
       <Icon name="info" size={16} />
       <span>
-        Une source <strong>gérée par le Hub</strong> est collectée par le Hub lui-même, sans ce PC. Vous autorisez le compte Codex
-        depuis votre navigateur grâce à un code à saisir ; le Hub garde ensuite l’accès de son côté.
+        Une source <strong>gérée par le Hub</strong> est collectée par le Hub lui-même, sans ce PC. Les sources Codex compatibles
+        peuvent être autorisées depuis votre navigateur avec un code ; le Hub garde ensuite l’accès de son côté.
       </span>
     </div>
 
@@ -83,14 +100,16 @@
           <div class="grow stack" style="gap: 3px">
             <h3 class="selectable">{source.label}</h3>
             <p class="faint small">
-              <span class="mono selectable">{source.id}</span> · Codex ·
+              <span class="mono selectable">{source.id}</span> · {providerOf(source.provider).name} ·
               {#if source.observedAt}dernière mesure {ago(source.observedAt, app.now)}{:else}aucune mesure reçue{/if}
             </p>
           </div>
           <StatusChip health={source.health} />
-          <button class="btn small" type="button" onclick={() => authorize(source)}>
-            <Icon name="key" size={14} />Autorisation du compte
-          </button>
+          {#if capabilities.snapshot === snapshot && capabilities.ids.includes(source.id)}
+            <button class="btn small" type="button" onclick={() => authorize(source)}>
+              <Icon name="key" size={14} />Autorisation du compte
+            </button>
+          {/if}
         </article>
       {/each}
       <p class="faint small">

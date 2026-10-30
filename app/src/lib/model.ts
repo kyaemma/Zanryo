@@ -80,7 +80,7 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
   return remote.sources.map((source) => {
     const windows = remote.latest.filter((w) => w.source === source.id);
     const gauges: QuotaGauge[] = windows.map((w) => ({
-      key: `${w.bucket}/${w.window}/${w.kind}`,
+      key: JSON.stringify([w.source, w.account ?? '', w.kind, w.bucket, w.window]),
       minutes: w.window_minutes,
       bucket: w.bucket,
       window: w.window,

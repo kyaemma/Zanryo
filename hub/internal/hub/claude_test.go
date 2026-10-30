@@ -28,7 +28,7 @@ func TestClaudeParse(t *testing.T) {
 	if m[0].Used != 0 || m[1].Used != 58 || m[0].ResetsAt.Format(time.RFC3339) != "2026-10-30T21:19:00Z" || m[1].ResetsAt.Format(time.RFC3339) != "2026-10-31T16:59:00Z" {
 		t.Fatalf("wrong measurements: %+v", m)
 	}
-	for _, s := range []string{sampleClaudeScreen + "\nShowing last-known usage (could not refresh)", strings.Replace(sampleClaudeScreen, "58% used", "158% used", 1), strings.Replace(sampleClaudeScreen, "Resets Oct 31, 4:59pm (UTC)", "", 1), sampleClaudeScreen + "\nCurrent week (other)"} {
+	for _, s := range []string{sampleClaudeScreen + "\nShowing last-known usage (could not refresh)", strings.Replace(sampleClaudeScreen, "58% used", "158% used", 1), strings.Replace(sampleClaudeScreen, "Resets Oct 31, 4:59pm (UTC)", "", 1), sampleClaudeScreen + "\nCurrent week (other)", strings.Replace(sampleClaudeScreen, "58% used", "58.5% used", 1), strings.Replace(sampleClaudeScreen, "58% used", "-1% used", 1), sampleClaudeScreen + "\nCould not refresh usage data", sampleClaudeScreen + "\nPartial usage data", sampleClaudeScreen + "\nUnexpected warning"} {
 		if _, e := parseClaudeScreen(s, now); e == nil {
 			t.Fatal("unsafe screen accepted")
 		}

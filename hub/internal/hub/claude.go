@@ -1,11 +1,13 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +18,38 @@ import (
 	"time"
 )
 
+type claudeLimitedOutput struct {
+	bytes.Buffer
+	overflow bool
+}
+
+func (w *claudeLimitedOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := 16384 - w.Len()
+	if remaining < n {
+		w.overflow = true
+		if remaining > 0 {
+			_, _ = w.Buffer.Write(p[:remaining])
+		}
+		return n, nil
+	}
+	return w.Buffer.Write(p)
+}
 func claudeIdentity(ctx context.Context, binary, dir string) (string, error) {
 	cmd := exec.CommandContext(ctx, binary, "auth", "status")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CLAUDE_CONFIG_DIR=" + dir, "LANG=C.UTF-8", "TZ=UTC"}
-	b, err := cmd.Output()
-	if err != nil || len(b) > 16384 {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 200 * time.Millisecond
+	var output claudeLimitedOutput
+	cmd.Stdout = &output
+	cmd.Stderr = io.Discard
+	err := cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	b := output.Bytes()
+	if err != nil || output.overflow {
 		return "", errors.New("authentication unavailable")
 	}
 	var v struct {
@@ -83,7 +112,7 @@ func (s *Service) bindClaudeProfile() error {
 	return nil
 }
 
-var claudePercent = regexp.MustCompile(`\b([0-9]{1,3})% used\b`)
+var claudePercent = regexp.MustCompile(`(?m)^\s*([0-9]{1,3})% used\s*$`)
 var claudeReset = regexp.MustCompile(`(?m)^\s*Resets (.+) \(UTC\)\s*$`)
 
 func claudeTime(value string, now time.Time, weekly bool) (*time.Time, error) {
@@ -125,8 +154,17 @@ func claudeTime(value string, now time.Time, weekly bool) (*time.Time, error) {
 	}
 	return &t, nil
 }
+func claudeRefreshFailure(screen string) bool {
+	lower := strings.ToLower(screen)
+	for _, marker := range []string{"could not refresh", "last-known", "partial usage data", "per-model breakdown unavailable", "rate limited", "rate-limited", "refresh failed", "usage endpoint is", "unavailable", "failed", "failure", "error", "retry", "unable", "incomplete", "stale", "partial"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
 func parseClaudeScreen(screen string, now time.Time) ([]Measurement, error) {
-	if strings.Contains(screen, "Refreshing") || strings.Contains(screen, "could not refresh") || strings.Contains(screen, "last-known") || !strings.Contains(screen, "Esc to cancel") {
+	if claudeRefreshFailure(screen) || strings.Contains(screen, "Refreshing") || !strings.Contains(screen, "Esc to cancel") {
 		return nil, errors.New("usage unavailable")
 	}
 	a := strings.Split(screen, "Current session")
@@ -136,6 +174,19 @@ func parseClaudeScreen(screen string, now time.Time) ([]Measurement, error) {
 	b := strings.Split(a[1], "Current week (all models)")
 	if len(b) != 2 {
 		return nil, errors.New("week missing")
+	}
+	// The area after the weekly reset contains the refresh status. Accept only
+	// the known idle footer; unknown status text cannot establish freshness.
+	resetEnd := claudeReset.FindStringIndex(b[1])
+	if resetEnd == nil {
+		return nil, errors.New("reset missing")
+	}
+	for _, line := range strings.Split(b[1][resetEnd[1]:], "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "Usage credits" || line == "Esc to cancel" || line == "Usage credits are off · /usage-credits to turn them on" {
+			continue
+		}
+		return nil, errors.New("unrecognized usage status")
 	}
 	if strings.Contains(b[1], "Current week (") {
 		return nil, errors.New("additional window unsupported")
@@ -204,16 +255,36 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 	}
 	defer os.RemoveAll(tmp)
 	sock := filepath.Join(tmp, "socket")
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		pane := exec.CommandContext(cleanupCtx, "tmux", "-S", sock, "display-message", "-p", "-t", "collect", "#{pane_pid}")
+		pane.WaitDelay = 100 * time.Millisecond
+		b, e := pane.Output()
+		if e == nil {
+			pid, e := strconv.Atoi(strings.TrimSpace(string(b)))
+			if e == nil && pid > 1 {
+				pgid, e := syscall.Getpgid(pid)
+				if e == nil && pgid == pid {
+					_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				}
+			}
+		}
+		cmd := exec.CommandContext(cleanupCtx, "tmux", "-S", sock, "kill-server")
+		cmd.WaitDelay = 100 * time.Millisecond
+		_ = cmd.Run()
+	}()
 	tmux := func(args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "tmux", append([]string{"-S", sock, "-f", "/dev/null"}, args...)...)
 		cmd.Dir = work
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LANG=C.UTF-8", "TZ=UTC"}
+		cmd.WaitDelay = 200 * time.Millisecond
 		return cmd.Output()
 	}
 	if _, err = tmux("new-session", "-d", "-s", "collect", "-x", "100", "-y", "50", "env", "CLAUDE_CONFIG_DIR="+dir, "HOME="+dir, "TZ=UTC", "LANG=C.UTF-8", binary); err != nil {
 		return Observation{}, errors.New("terminal unavailable")
 	}
-	defer func() { cmd := exec.Command("tmux", "-S", sock, "kill-server"); _ = cmd.Run() }()
+
 	for {
 		if ctx.Err() != nil {
 			return Observation{}, errors.New("startup timeout")
@@ -243,7 +314,7 @@ func collectClaude(ctx context.Context, binary, dir string) (Observation, error)
 		if strings.Contains(screen, "Refreshing") {
 			refresh = true
 		}
-		if strings.Contains(screen, "could not refresh") || strings.Contains(screen, "last-known") {
+		if claudeRefreshFailure(screen) {
 			return Observation{}, errors.New("refresh failed")
 		}
 		if refresh && !strings.Contains(screen, "Refreshing") && strings.Contains(screen, "Esc to cancel") {

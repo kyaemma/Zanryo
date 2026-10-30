@@ -39,7 +39,10 @@ func claudeIdentity(ctx context.Context, binary, dir string) (string, error) {
 	cmd := exec.CommandContext(ctx, binary, "auth", "status")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CLAUDE_CONFIG_DIR=" + dir, "LANG=C.UTF-8", "TZ=UTC"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error {
+		killClaudeDescendants(cmd.Process.Pid)
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	cmd.WaitDelay = 200 * time.Millisecond
 	var output claudeLimitedOutput
 	cmd.Stdout = &output

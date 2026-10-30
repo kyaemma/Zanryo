@@ -303,3 +303,44 @@ exec /usr/bin/tmux "$@"
 		}
 	}
 }
+
+func TestIndependentClaudeIdentityCancellationRemovesDescendant(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-claude")
+	pidfile := filepath.Join(dir, "child.pid")
+	// A descendant retains the stdout pipe after CommandContext kills its parent.
+	reviewWrite(t, bin, fmt.Sprintf(`#!/usr/bin/python3
+import os, signal
+pid = os.fork()
+if pid == 0:
+    os.setpgid(0, 0)
+    with open(%q, "w") as f:
+        f.write(str(os.getpid()))
+    while True: signal.pause()
+while True: signal.pause()
+`, pidfile), 0700)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := claudeIdentity(ctx, bin, dir); done <- err }()
+	pid := reviewPID(t, pidfile)
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	cancel()
+	select {
+	case <-done:
+		// Expected: cancellation closes inherited pipes as well.
+	case <-time.After(250 * time.Millisecond):
+		t.Error("claudeIdentity still blocked 250ms after cancellation while descendant retains stdout")
+		syscall.Kill(pid, syscall.SIGKILL)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("fixture failed to unblock after child cleanup")
+		}
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err == nil && strings.Fields(string(stat))[2] != "Z" {
+		t.Errorf("auth descendant still alive after cancellation returns: %s", strings.Fields(string(stat))[2])
+	}
+
+}

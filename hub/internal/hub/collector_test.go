@@ -2,13 +2,121 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 const fixture = `{"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1900000000}}}}`
+
+// All responses are synthetic; the executable never accesses a provider session.
+func quotaIdentityFixture(t *testing.T, accountField, finalWorkspace, finalEmail string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+read line
+printf '%s\n' '{"id":1,"result":{}}'
+read line
+read line
+printf '%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"fixture@example.invalid"},"workspaceRouting":{"chatgptAccountId":"first"}}}'
+read line
+printf '%s\n' '{"id":3,"result":{` + accountField + fixture[1:] + `}'
+read line
+printf '%s\n' '{"id":4,"result":{"account":{"type":"chatgpt","email":"fixture@example.invalid"},"workspaceRouting":{"chatgptAccountId":"first"}}}'
+read line || exit 0
+printf '%s\n' '{"id":5,"result":{"account":{"type":"chatgpt","email":"` + finalEmail + `"},"workspaceRouting":{"chatgptAccountId":"` + finalWorkspace + `"}}}'
+`
+	if err := os.WriteFile(p, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestCollectorQuotaIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, field, workspace, email string
+		wantError                     bool
+	}{
+		{"same", `"accountId":"first",`, "first", "fixture@example.invalid", false},
+		{"contradictory", `"accountId":"second",`, "first", "fixture@example.invalid", true},
+		{"absent", "", "first", "fixture@example.invalid", false},
+		{"null", `"accountId":null,`, "first", "fixture@example.invalid", false},
+		{"empty", `"accountId":"",`, "first", "fixture@example.invalid", true},
+		{"workspace changed on final read", `"accountId":"second",`, "second", "fixture@example.invalid", true},
+		{"email changed on final read", `"accountId":"first",`, "first", "other@example.invalid", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := quotaIdentityFixture(t, tc.field, tc.workspace, tc.email)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			obs, err := CollectCodex(ctx, p)
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "identity unverified") {
+					t.Fatalf("expected identity error, got %v", err)
+				}
+				if obs.identity != "" || len(obs.Measurements) != 0 {
+					t.Fatal("failed collection returned an observation")
+				}
+			} else if err != nil || obs.identity == "" || len(obs.Measurements) != 1 || obs.Measurements[0].Used != 25 {
+				t.Fatalf("expected valid observation, got %+v, %v", obs, err)
+			}
+		})
+	}
+}
+
+func TestCollectorQuotaMismatchDoesNotPublish(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("managed=%t", managed), func(t *testing.T) {
+			s := newStore(t)
+			space, key := newKey(t, s)
+			svc := Service{C: Config{CodexSpace: space, CodexSource: "local", CodexLabel: "Local", CodexDataDir: filepath.Join(t.TempDir(), "homes"), Interval: time.Minute, Timeout: 2 * time.Second, Retention: 24 * time.Hour}, Store: s, Collect: CollectCodex}
+			svc.C.Enabled = !managed
+			if managed {
+				if _, err := s.CreateManagedSource(svc.C, space, "local", "Local"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			poll := func() {
+				if managed {
+					svc.pollManaged(context.Background())
+				} else {
+					svc.poll(context.Background())
+				}
+			}
+			svc.C.CodexBinary = quotaIdentityFixture(t, `"accountId":"first",`, "first", "fixture@example.invalid")
+			poll()
+			var before []Status
+			w := handlerCall(svc.Handler(), "GET", "/v1/latest", key, nil)
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &before) != nil || len(before) != 1 || before[0].Status != "ok" {
+				t.Fatal("initial collection failed", w.Body.String())
+			}
+			svc.C.CodexBinary = quotaIdentityFixture(t, `"accountId":"second",`, "first", "fixture@example.invalid")
+			wantError := "identity unverified: quota workspace does not match active account"
+			if managed {
+				wantError = "Codex collection failed"
+			}
+			for i := 0; i < 2; i++ {
+				poll()
+				var after []Status
+				w = handlerCall(svc.Handler(), "GET", "/v1/latest", key, nil)
+				if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &after) != nil || len(after) != 1 || after[0].Status != "stale" || after[0].Error != wantError {
+					t.Fatal("mismatch did not mark old measurement stale", w.Body.String())
+				}
+				if after[0].CollectedAt != before[0].CollectedAt || after[0].Used != before[0].Used || svc.isVerified(space, "local") {
+					t.Fatal("mismatch published or verified a new measurement")
+				}
+				history, err := s.History(space, "local", 100)
+				if err != nil || len(history) != 1 {
+					t.Fatal("mismatch wrote history", len(history), err)
+				}
+			}
+		})
+	}
+}
 
 func TestCollectorFixtures(t *testing.T) {
 	ms, e := parseLimits([]byte(fixture), time.Now())

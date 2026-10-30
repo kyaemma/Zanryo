@@ -214,6 +214,32 @@ func collectCodex(ctx context.Context, binary, home string) (Observation, error)
 	if err != nil || identityAfter != identity {
 		return Observation{}, errors.New("identity unverified: account or workspace changed")
 	}
+	var quotaIdentity struct {
+		AccountID *string `json:"accountId"`
+	}
+	if json.Unmarshal(result, &quotaIdentity) != nil {
+		return Observation{}, errors.New("invalid rate limit response")
+	}
+	// Like the desktop collector, bind explicitly attributed quotas to a fresh
+	// account read. Older CLIs may omit this optional workspace identifier.
+	if quotaIdentity.AccountID != nil {
+		if err = request(`{"id":5,"method":"account/read","params":{"refreshToken":false}}`); err != nil {
+			return Observation{}, errors.New("codex write failed")
+		}
+		current, err := read(5)
+		if err != nil {
+			return Observation{}, err
+		}
+		currentIdentity, err := accountIdentity(current)
+		var account struct {
+			Routing struct {
+				ID string `json:"chatgptAccountId"`
+			} `json:"workspaceRouting"`
+		}
+		if err != nil || currentIdentity != identity || json.Unmarshal(current, &account) != nil || account.Routing.ID != *quotaIdentity.AccountID {
+			return Observation{}, errors.New("identity unverified: quota workspace does not match active account")
+		}
+	}
 	return Observation{Measurements: ms, identity: identity}, nil
 }
 

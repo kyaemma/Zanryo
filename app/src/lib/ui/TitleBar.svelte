@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { app } from '$lib/store.svelte';
   import { intro } from '$lib/intro.svelte';
+  import { onboarding } from '$lib/onboarding.svelte';
 
   // Les contrôles n’existent que sous Tauri ; l’aperçu navigateur n’affiche que l’identité.
   type Win = Awaited<ReturnType<typeof load>>;
@@ -30,10 +31,12 @@
 </script>
 
 <div class="bar" data-tauri-drag-region>
+  {#if !onboarding.active}
   <div class="brand" class:veiled={intro.veiled} aria-hidden="true">
     <span class="sign">残量</span>
     <span class="name">Zanryo</span>
   </div>
+  {/if}
 
   {#if win}
     <div class="controls">
@@ -104,6 +107,7 @@
      exactement la surface cliquable, jusqu’au bord de la fenêtre. */
   .controls {
     display: flex;
+    margin-left: auto;
     align-items: stretch;
     height: 100%;
   }

@@ -101,8 +101,6 @@
     flex-wrap: wrap;
     gap: 8px 12px;
     padding-block: 10px;
-    /* Voile qui s’estompe vers le haut : le contenu qui défile dessous reste lisible, sans bandeau net. */
-    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 94%, transparent) 35%);
   }
   footer .row {
     flex-wrap: wrap;

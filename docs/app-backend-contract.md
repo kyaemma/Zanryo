@@ -29,6 +29,8 @@ dates RFC3339 UTC. Les rejets sont des chaînes françaises assainies.
 | `refresh(sourceId)` | `refresh_source` | Collecte immédiate ; erreur fournisseur dans `SourceView.error` |
 | `renameSource(sourceId, label)` | `rename_source` | Renomme une source locale (libellé 1–120 octets, sans doublon insensible à la casse) ; identité, historique et réglages de collecte intacts |
 | `setHubAlias(sourceId, label \| null)` | `set_hub_alias` | Alias d’affichage local d’une source du Hub ; `null` rétablit le libellé du Hub |
+| `localHistory(sourceId)` | `get_local_history` | Lecture seule : mesures conservées de la source, rattachées par identité vérifiée (jamais par libellé), triées par date |
+| `hubHistory(sourceId)` | `get_hub_history` | Lecture seule : `GET /v1/history?limit=500&source=…` avec la clé native ; 500 fenêtres au plus, sans pagination |
 | `setHubKey(key, remember)` | `set_hub_key` | Remplace/retire la clé, jamais renvoyée |
 | `testHub()` | `test_hub` | GET sources/latest authentifiés, puis sync autorisée des observations dues |
 | `clearPending()` | `clear_pending` | Abandonne les envois, conserve l’historique |
@@ -50,6 +52,19 @@ une empreinte HMAC (sel d’installation) de l’URL et de la clé du Hub, qui n
 clair ; une autre URL ou une autre clé donne un autre espace, sans alias. `Snapshot.hub_aliases` ne
 liste que les alias de la destination courante. Le libellé d’origine du Hub reste dans
 `remote.sources[].label` ; l’import de configuration oublie les alias.
+
+## Historique et statistiques
+
+`History { points, limit, truncated, fetched_at }` : chaque point est une fenêtre à un instant
+(`source`, `account?`, `provider`, `origin`, `kind`, `bucket`, `window`, `window_minutes`, `used` en %,
+`resets_at?`, `collected_at`), du plus ancien au plus récent. L’App ne stocke rien de plus : l’historique
+local est celui de `zanryo-v1.json` (30 jours, 1 000 observations) et n’est jamais réécrit par ces
+lectures. Pour le Hub, `/v1/history` plafonne à 500 *fenêtres* par requête et sans pagination ; une
+source à trois fenêtres couvre donc environ 167 collectes. `truncated` est vrai quand ce plafond est
+atteint : l’interface n’annonce alors aucune période complète. Une valeur hors de 0–100 refuse toute la
+réponse. Les trous de collecte, les échéances de réinitialisation et les mesures anciennes se déduisent
+des horodatages réels côté interface ; rien n’est interpolé et les comptes (`account`) restent des
+séries distinctes, sans cumul ni comparaison.
 
 ## Sources, collecte et identité
 

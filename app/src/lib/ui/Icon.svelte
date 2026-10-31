@@ -17,7 +17,8 @@
     | 'key'
     | 'cloud'
     | 'trash'
-    | 'edit';
+    | 'edit'
+    | 'chart';
 </script>
 
 <script lang="ts">
@@ -86,6 +87,9 @@
     <path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10.6a4 4 0 0 1-.5 7.9z" />
   {:else if name === 'trash'}
     <path d="M4.5 7h15M9.5 7V4.8h5V7M6.8 7l.9 12.2h8.6L17.2 7M10.2 10.5v5.6M13.8 10.5v5.6" />
+  {:else if name === 'chart'}
+    <path d="M4 4.5v15h16" />
+    <path d="M7.5 15l3.5-4.5 3 2.5 4.5-6" />
   {:else if name === 'edit'}
     <path d="M4.5 19.5l1-4.2L16.8 4a1.9 1.9 0 0 1 2.7 2.7L8.2 18z" />
   {/if}

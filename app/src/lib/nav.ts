@@ -1,2 +1,2 @@
-export type View = 'overview' | 'sources' | 'hub' | 'settings';
+export type View = 'overview' | 'stats' | 'sources' | 'hub' | 'settings';
 export type HubTab = 'connection' | 'sources' | 'alerts';

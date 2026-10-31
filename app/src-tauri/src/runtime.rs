@@ -420,6 +420,54 @@ impl Runtime {
         }
         self.commit(&mut s, next)
     }
+    /// Read-only local history of one source, matched on its verified identity — never on label,
+    /// provider or order — so two accounts with the same display name stay separate.
+    pub async fn local_history(&self, source_id: &str) -> Result<hub::History> {
+        let s = self.state.lock().await;
+        let source = s
+            .data
+            .config
+            .sources
+            .iter()
+            .find(|source| source.id == source_id)
+            .ok_or("Source inconnue.")?;
+        let identity = s
+            .data
+            .records
+            .iter()
+            .find(|r| r.source_id == source_id)
+            .and_then(|r| r.identity.clone());
+        let observations = s
+            .data
+            .history
+            .iter()
+            .filter(|o| identity.as_ref() == Some(&o.source_id));
+        let mut points: Vec<hub::HistoryPoint> = observations
+            .flat_map(|o| {
+                o.windows.iter().map(|w| hub::HistoryPoint {
+                    source: source.id.clone(),
+                    account: None,
+                    provider: o.provider.clone(),
+                    origin: "local".into(),
+                    kind: w.kind.clone(),
+                    bucket: w.bucket.clone(),
+                    window: w.window.clone(),
+                    window_minutes: w.window_minutes,
+                    used: w.used_percent,
+                    resets_at: w.resets_at,
+                    collected_at: o.observed_at,
+                })
+            })
+            .collect();
+        points.sort_by_key(|p| p.collected_at);
+        Ok(hub::History {
+            // The local store keeps at most 1 000 observations: reaching it means older ones were dropped.
+            truncated: s.data.history.len() >= 1000,
+            limit: 1000,
+            points,
+            fetched_at: Utc::now(),
+        })
+    }
     pub async fn refresh(&self, source_id: &str) -> Result<()> {
         let (source, salt, timeout, revision) = {
             let mut s = self.state.lock().await;

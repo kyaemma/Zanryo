@@ -80,6 +80,23 @@ async fn import_config(
 }
 
 #[tauri::command]
+async fn get_local_history(
+    source_id: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::History> {
+    runtime.local_history(&source_id).await
+}
+#[tauri::command]
+async fn get_hub_history(
+    source_id: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::History> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.history(&key, &source_id, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
 async fn create_hub_codex_source(
     id: String,
     label: String,
@@ -185,6 +202,8 @@ pub fn run() {
             export_config,
             preview_import,
             import_config,
+            get_local_history,
+            get_hub_history,
             create_hub_codex_source,
             get_hub_codex_source,
             start_hub_codex_login,

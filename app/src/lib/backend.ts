@@ -100,6 +100,28 @@ export interface Snapshot {
   read_only: boolean;
 }
 
+/** Une fenêtre mesurée à un instant, issue de l’historique local ou de `/v1/history` du Hub. `used` est un pourcentage. */
+export interface HistoryPoint {
+  source: string;
+  account?: string | null;
+  provider: string;
+  origin: string;
+  kind: string;
+  bucket: string;
+  window: string;
+  window_minutes: number;
+  used: number;
+  resets_at?: string | null;
+  collected_at: string;
+}
+/** Points triés du plus ancien au plus récent. `truncated` : des mesures plus anciennes existent mais ne sont pas disponibles. */
+export interface History {
+  points: HistoryPoint[];
+  limit: number;
+  truncated: boolean;
+  fetched_at: string;
+}
+
 /** Hub-managed sources are separate from Desktop local sources. */
 export interface HubCodexSource { id: string; label: string; provider: 'codex'; origin: 'hub' }
 export type HubLoginPhase = 'idle' | 'starting' | 'pending' | 'cancelling' | 'cancelled' | 'finalizing' | 'succeeded' | 'expired' | 'failed';
@@ -119,6 +141,10 @@ export const backend = {
   renameSource: (sourceId: string, label: string) => invoke<Snapshot>('rename_source', { sourceId, label }),
   /** Alias d’affichage local d’une source du Hub ; `null` rétablit le libellé du Hub. */
   setHubAlias: (sourceId: string, label: string | null) => invoke<Snapshot>('set_hub_alias', { sourceId, label }),
+  /** Lecture seule de l’historique conservé pour une source locale (identité vérifiée, 30 jours / 1 000 mesures). */
+  localHistory: (sourceId: string) => invoke<History>('get_local_history', { sourceId }),
+  /** Lecture seule de `/v1/history` pour une source du Hub (500 fenêtres au plus, sans pagination). */
+  hubHistory: (sourceId: string) => invoke<History>('get_hub_history', { sourceId }),
   setHubKey: (key: string, remember: boolean) => invoke<Snapshot>('set_hub_key', { key, remember }),
   testHub: () => invoke<Snapshot>('test_hub'),
   clearPending: () => invoke<Snapshot>('clear_pending'),

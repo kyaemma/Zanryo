@@ -562,6 +562,39 @@ async fn mock(mode: &str) -> Mock {
                         "[]"
                     };
                     (200, body.to_string(), "")
+                } else if route.starts_with("GET /v1/history?") && mode.starts_with("history") {
+                    let point = |used: f64, at: &str, account: Option<&str>| {
+                        let mut v = json!({"source":"codex-vm","provider":"codex","origin":"hub","kind":"subscription","bucket":"codex","window":"primary","window_minutes":300,"unit":"percent","used":used,"remaining":100.0-used,"collected_at":at,"provenance":"fixture"});
+                        if let Some(account) = account {
+                            v["account"] = json!(account);
+                        }
+                        v
+                    };
+                    let body = match mode.as_str() {
+                        "history" => json!([
+                            point(20.0, "2026-01-01T10:00:00Z", None),
+                            point(55.0, "2026-01-01T09:00:00Z", Some("alias-b")),
+                            point(10.0, "2026-01-01T08:00:00Z", None)
+                        ]),
+                        "history-full" => Value::Array(
+                            (0..500)
+                                .map(|i| {
+                                    point(
+                                        5.0,
+                                        &format!(
+                                            "2026-01-0{}T{:02}:{:02}:00Z",
+                                            1 + i / 100,
+                                            (i % 100) / 5,
+                                            (i % 5) * 10
+                                        ),
+                                        None,
+                                    )
+                                })
+                                .collect(),
+                        ),
+                        _ => json!([point(120.0, "2026-01-01T10:00:00Z", None)]),
+                    };
+                    (200, body.to_string(), "")
                 } else if route.starts_with("POST /v1/observations ") {
                     let value: Value = serde_json::from_slice(&body).unwrap();
                     let event = (key, value["id"].as_str().unwrap().to_string());
@@ -1582,4 +1615,132 @@ async fn import_forgets_hub_aliases_and_invalid_aliases_are_rejected() {
     old.as_object_mut().unwrap().remove("hub_aliases");
     let legacy: Data = serde_json::from_value(old).unwrap();
     legacy.validate().unwrap();
+}
+
+fn point_obs(identity: &str, minutes_ago: i64, used: f64) -> Observation {
+    let mut o = observation();
+    o.source_id = identity.into();
+    o.observed_at = Utc::now() - chrono::Duration::minutes(minutes_ago);
+    o.windows[0].used_percent = used;
+    o
+}
+
+#[tokio::test]
+async fn local_history_is_matched_on_identity_not_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let (a, b, c) = (
+        source(String::new(), None),
+        source(String::new(), None),
+        source(String::new(), None),
+    );
+    // Three sources share one display label: only the verified identity may link measures.
+    r.save_config(Config {
+        sources: vec![a.clone(), b.clone(), c.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let (id_a, id_b) = ("a".repeat(64), "b".repeat(64));
+    {
+        let mut s = r.state.lock().await;
+        for (source, identity) in [(&a, &id_a), (&b, &id_b)] {
+            s.data.records.push(Record {
+                source_id: source.id.clone(),
+                identity: Some(identity.clone()),
+                ..Default::default()
+            });
+        }
+        // History is stored out of order and includes an identity that no longer has a source.
+        s.data.history = vec![
+            point_obs(&id_a, 10, 30.0),
+            point_obs(&id_b, 20, 90.0),
+            point_obs(&id_a, 40, 20.0),
+            point_obs(&"c".repeat(64), 30, 50.0),
+        ];
+        let secondary = QuotaWindow {
+            window: "secondary".into(),
+            window_minutes: 10080,
+            used_percent: 61.0,
+            ..s.data.history[0].windows[0].clone()
+        };
+        s.data.history[0].windows.push(secondary);
+    }
+    let history = r.local_history(&a.id).await.unwrap();
+    assert_eq!(history.points.len(), 3);
+    assert!(
+        history
+            .points
+            .windows(2)
+            .all(|w| w[0].collected_at <= w[1].collected_at)
+    );
+    assert_eq!(
+        history.points.iter().map(|p| p.used).collect::<Vec<_>>(),
+        [20.0, 30.0, 61.0]
+    );
+    assert!(
+        history
+            .points
+            .iter()
+            .all(|p| p.origin == "local" && p.source == a.id)
+    );
+    assert!(!history.truncated);
+    let other = r.local_history(&b.id).await.unwrap();
+    assert_eq!(other.points.len(), 1);
+    assert_eq!(other.points[0].used, 90.0);
+    // A source that never produced a verified measure has no history, not another account's.
+    assert!(r.local_history(&c.id).await.unwrap().points.is_empty());
+    assert!(r.local_history("absent").await.is_err());
+    // Renaming does not detach the history.
+    r.rename_source(&a.id, "Nouveau nom").await.unwrap();
+    assert_eq!(r.local_history(&a.id).await.unwrap().points.len(), 3);
+}
+
+#[tokio::test]
+async fn hub_history_is_authenticated_sorted_validated_and_flags_truncation() {
+    let path = |m: &Mock| {
+        m.state
+            .try_lock()
+            .unwrap()
+            .requests
+            .last()
+            .map(|r| (r.0.clone(), r.1.clone()))
+            .unwrap()
+    };
+    let ok = mock("history").await;
+    let hub = Hub::new(&ok.config, 5).unwrap();
+    let cancel = CancellationToken::new();
+    let history = hub.history(KEY_A, "codex-vm", &cancel).await.unwrap();
+    let (route, key) = path(&ok);
+    assert!(route.starts_with("GET /v1/history?limit=500&source=codex-vm "));
+    assert_eq!(key, KEY_A);
+    // Newest-first from the Hub, oldest-first for the UI; accounts are preserved, nothing is merged.
+    assert_eq!(history.points.len(), 3);
+    assert_eq!(
+        history.points.iter().map(|p| p.used).collect::<Vec<_>>(),
+        [10.0, 55.0, 20.0]
+    );
+    assert_eq!(history.points[1].account.as_deref(), Some("alias-b"));
+    assert_eq!((history.limit, history.truncated), (500, false));
+    assert!(hub.history(KEY_A, "../x", &cancel).await.is_err());
+    // 500 windows is the API ceiling: the UI must not claim a complete period.
+    let full = mock("history-full").await;
+    let truncated = Hub::new(&full.config, 5)
+        .unwrap()
+        .history(KEY_A, "codex-vm", &cancel)
+        .await
+        .unwrap();
+    assert_eq!(truncated.points.len(), 500);
+    assert!(truncated.truncated);
+    // Out-of-range values reject the whole answer instead of being clamped into a chart.
+    let bad = mock("history-invalid").await;
+    let error = Hub::new(&bad.config, 5)
+        .unwrap()
+        .history(KEY_A, "codex-vm", &cancel)
+        .await
+        .unwrap_err();
+    assert!(error.contains("Historique Hub invalide"));
+    // The wrong key is a sanitized 401, never an empty history.
+    let wrong = hub.history("zry_wrong", "codex-vm", &cancel).await;
+    assert!(wrong.is_err());
 }

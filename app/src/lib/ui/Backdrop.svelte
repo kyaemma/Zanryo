@@ -56,6 +56,14 @@
     --g2x: 26%;
     --g2y: 98%;
   }
+  .backdrop[data-view='stats'] {
+    --sx: 82%;
+    --sy: 34%;
+    --g1x: 84%;
+    --g1y: 18%;
+    --g2x: 24%;
+    --g2y: 96%;
+  }
   .backdrop[data-view='sources'] {
     --sx: 76%;
     --sy: 64%;

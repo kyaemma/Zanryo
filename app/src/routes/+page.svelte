@@ -15,18 +15,20 @@
   import Overview from '$lib/views/Overview.svelte';
   import Settings from '$lib/views/Settings.svelte';
   import Sources from '$lib/views/Sources.svelte';
+  import Stats from '$lib/views/Stats.svelte';
 
   let view = $state<View>('overview');
 
-  // L’ordre fixe aussi les raccourcis Ctrl+1 à Ctrl+4.
+  // L’ordre fixe aussi les raccourcis Ctrl+1 à Ctrl+5.
   const items: { id: View; label: string; icon: IconName; group?: string }[] = [
     { id: 'overview', label: 'Aperçu', icon: 'overview', group: 'Quotas' },
+    { id: 'stats', label: 'Statistiques', icon: 'chart' },
     { id: 'sources', label: 'Sources locales', icon: 'sources' },
     { id: 'hub', label: 'Hub', icon: 'hub', group: 'Connexion' },
     { id: 'settings', label: 'Réglages', icon: 'settings' },
   ];
-  const main = items.slice(0, 3);
-  const settings = items[3];
+  const main = items.slice(0, 4);
+  const settings = items[4];
 
   const snapshot = $derived(app.snapshot);
   // Ce que le pied de navigation dit : ce qui est activé, pas si les chiffres sont récents.
@@ -136,6 +138,8 @@
             <div class="view">
               {#if view === 'overview'}
                 <Overview {go} />
+              {:else if view === 'stats'}
+                <Stats {go} />
               {:else if view === 'sources'}
                 <Sources />
               {:else if view === 'hub'}

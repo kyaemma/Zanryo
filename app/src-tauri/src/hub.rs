@@ -90,6 +90,34 @@ pub struct RemoteWindow {
     pub provenance: String,
     pub error: Option<String>,
 }
+/// One measured window at one collection time, from the Hub history or the local history.
+/// `account` separates historical accounts of one source; `used` is a percentage.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct HistoryPoint {
+    pub source: String,
+    #[serde(default)]
+    pub account: Option<String>,
+    pub provider: String,
+    pub origin: String,
+    pub kind: String,
+    pub bucket: String,
+    pub window: String,
+    pub window_minutes: u32,
+    pub used: f64,
+    pub resets_at: Option<DateTime<Utc>>,
+    pub collected_at: DateTime<Utc>,
+}
+/// The Hub caps `/v1/history` at 500 windows per request and has no pagination.
+pub const HISTORY_LIMIT: usize = 500;
+#[derive(Clone, Debug, Serialize)]
+pub struct History {
+    pub points: Vec<HistoryPoint>,
+    /// Maximum number of windows the origin can return for one request; `points.len()` reaching it
+    /// means older measures exist but cannot be fetched.
+    pub limit: usize,
+    pub truncated: bool,
+    pub fetched_at: DateTime<Utc>,
+}
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Remote {
     pub sources: Vec<RemoteSource>,
@@ -421,6 +449,39 @@ impl Hub {
             latest,
             checked_at: Some(Utc::now()),
             error: None,
+        })
+    }
+    /// Read-only history of one Hub source. Points are sorted oldest first; values outside 0–100 and
+    /// incoherent windows reject the whole answer rather than being clamped.
+    pub async fn history(
+        &self,
+        key: &str,
+        source_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<History> {
+        if !valid_id(source_id) {
+            return Err("ID de source Hub invalide.".into());
+        }
+        let path = format!("/v1/history?limit={HISTORY_LIMIT}&source={source_id}");
+        let mut points: Vec<HistoryPoint> = self
+            .request(key, Method::GET, &path, None, 200, cancel)
+            .await?;
+        let now = Utc::now();
+        if points.iter().any(|p| {
+            !p.used.is_finite()
+                || !(0.0..=100.0).contains(&p.used)
+                || p.window_minutes == 0
+                || p.collected_at > now + chrono::Duration::minutes(10)
+        }) {
+            return Err("Historique Hub invalide ; lecture refusée.".into());
+        }
+        let truncated = points.len() >= HISTORY_LIMIT;
+        points.sort_by_key(|p| p.collected_at);
+        Ok(History {
+            points,
+            limit: HISTORY_LIMIT,
+            truncated,
+            fetched_at: now,
         })
     }
     pub async fn post(

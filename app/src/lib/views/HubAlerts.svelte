@@ -208,7 +208,7 @@
       {/if}
     </section>
 
-    <p class="faint small">Aucun test d’envoi n’est proposé : le Hub n’expose pas encore cette action.</p>
+    <p class="faint small">Le test d’envoi n’est pas encore disponible dans cette version de Desktop.</p>
   {/if}
 </div>
 

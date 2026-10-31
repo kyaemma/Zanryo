@@ -263,6 +263,7 @@ func TestAlerts429DestinationAndIsolation(t *testing.T) {
 		io.Copy(io.Discard, r.Body)
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(int(status.Load()))
+		w.Write([]byte(acceptedAlertJSON))
 	}))
 	defer receiver.Close()
 	client := receiver.Client()
@@ -271,7 +272,7 @@ func TestAlerts429DestinationAndIsolation(t *testing.T) {
 		r.URL.Host = strings.TrimPrefix(receiver.URL, "http://")
 		return http.DefaultTransport.RoundTrip(r)
 	})
-	svc := Service{C: Config{AlertSpace: a, Discord: "https://discord.com/api/webhooks/fixture-one", Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: client}
+	svc := Service{C: Config{AlertSpace: a, Discord: discordA, Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: client}
 	h := svc.Handler()
 	o := input("event1", "src", "codex", time.Now().UTC(), 90)
 	if w := handlerCall(h, "POST", "/v1/observations", kb, o); w.Code != 200 || calls.Load() != 0 {
@@ -294,7 +295,7 @@ func TestAlerts429DestinationAndIsolation(t *testing.T) {
 	if e != nil || state.Attempts != 0 || calls.Load() != 5 {
 		t.Fatalf("429 exhausted retries attempts=%d calls=%d", state.Attempts, calls.Load())
 	}
-	status.Store(204)
+	status.Store(200)
 	s.SetCooldown(a, dest, time.Now().Add(-time.Second), 0)
 	state.PendingUntil = stamp(time.Now().Add(-time.Second))
 	s.SetAlert(a, metricKey(m), dest, state)
@@ -306,7 +307,7 @@ func TestAlerts429DestinationAndIsolation(t *testing.T) {
 	if calls.Load() != 6 {
 		t.Fatal("duplicate alert")
 	}
-	svc.C.Discord = "https://discord.com/api/webhooks/fixture-two"
+	svc.C.Discord = discordB
 	svc.notify(context.Background(), a, m)
 	if calls.Load() != 7 {
 		t.Fatal("new destination did not alert")
@@ -337,7 +338,7 @@ func TestUncertainDeliveryBoundedAndTelegram(t *testing.T) {
 		r.URL.Host = strings.TrimPrefix(receiver.URL, "http://")
 		return http.DefaultTransport.RoundTrip(r)
 	})
-	svc := Service{C: Config{AlertSpace: space, TelegramToken: "fixture-token", TelegramChat: "fixture-chat", Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: client}
+	svc := Service{C: Config{AlertSpace: space, TelegramToken: telegramToken, TelegramChat: "-100123456", Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: client}
 	o := input("e", "src", "codex", time.Now().UTC(), 90)
 	ms, _ := o.Measurements(time.Now())
 	d, _ := json.Marshal(o)
@@ -441,9 +442,9 @@ func TestCooldownRestartAndRetryScan(t *testing.T) {
 	status := 429
 	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
-		return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": []string{"1"}}, Body: http.NoBody}, nil
+		return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": []string{"1"}}, Body: acceptedAlertResponse().Body}, nil
 	})}
-	cfg := Config{AlertSpace: space, Discord: "https://discord.com/api/webhooks/test", Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}
+	cfg := Config{AlertSpace: space, Discord: discordA, Interval: time.Second, Retention: 24 * time.Hour, Threshold: 80}
 	svc := Service{C: cfg, Store: s, Client: client}
 	o := input("event", "src", "codex", time.Now(), 99)
 	if w := handlerCall(svc.Handler(), "POST", "/v1/observations", key, o); w.Code != 200 {
@@ -466,7 +467,7 @@ func TestCooldownRestartAndRetryScan(t *testing.T) {
 	a, _ := s.AlertState(space, metricKey(ms[0]), dest)
 	a.PendingUntil = stamp(time.Now().Add(-time.Second))
 	s.SetAlert(space, metricKey(ms[0]), dest, a)
-	status = 204
+	status = 200
 	svc.retryAlerts(context.Background())
 	if calls.Load() != 2 {
 		t.Fatal("retry worker did not resume")
@@ -477,9 +478,9 @@ func TestStaleObservationDoesNotAlert(t *testing.T) {
 	s := newStore(t)
 	space, key := newKey(t, s)
 	var calls atomic.Int32
-	svc := Service{C: Config{AlertSpace: space, Discord: "https://discord.com/api/webhooks/fixture", Interval: time.Minute, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+	svc := Service{C: Config{AlertSpace: space, Discord: discordA, Interval: time.Minute, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
-		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+		return acceptedAlertResponse(), nil
 	})}}
 	v := input("old", "src", "codex", time.Now().Add(-time.Hour), 90)
 	if w := handlerCall(svc.Handler(), "POST", "/v1/observations", key, v); w.Code != 200 {
@@ -559,9 +560,9 @@ func TestAlertNewCycleAndRecovery(t *testing.T) {
 	s := newStore(t)
 	space, key := newKey(t, s)
 	var calls atomic.Int32
-	svc := Service{C: Config{AlertSpace: space, Discord: "https://discord.com/api/webhooks/fixture", Interval: time.Minute, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+	svc := Service{C: Config{AlertSpace: space, Discord: discordA, Interval: time.Minute, Retention: 24 * time.Hour, Threshold: 80}, Store: s, Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
-		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+		return acceptedAlertResponse(), nil
 	})}}
 	h := svc.Handler()
 	now := time.Now().UTC()

@@ -197,8 +197,8 @@ if len(sys.argv)>5 and sys.argv[5]=="capture-pane":
 	calls := 0
 	svc := Service{Store: store, Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		calls++
-		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
-	})}, C: Config{ClaudeEnabled: true, ClaudeBinary: bin, ClaudeSpace: space, ClaudeSource: "review-claude", ClaudeLabel: "Review", ClaudeConfigDir: dir, Interval: time.Minute, Timeout: time.Second, Retention: 24 * time.Hour, AlertSpace: space, Discord: "https://discord.com/api/webhooks/fixture", Threshold: 50}}
+		return acceptedAlertResponse(), nil
+	})}, C: Config{ClaudeEnabled: true, ClaudeBinary: bin, ClaudeSpace: space, ClaudeSource: "review-claude", ClaudeLabel: "Review", ClaudeConfigDir: dir, Interval: time.Minute, Timeout: time.Second, Retention: 24 * time.Hour, AlertSpace: space, Discord: discordA, Threshold: 50}}
 	old := Measurement{Origin: "hub", Provider: "claude", Source: "review-claude", Kind: "subscription", Bucket: "claude", Window: "weekly", Unit: "percent", Used: 20, Remaining: 80, CollectedAt: now.Add(-time.Minute)}
 	if _, _, err := store.SaveObservation(space, "review-claude", "Review", "claude", "hub", "old", old.CollectedAt, []Measurement{old}, []byte("fixture"), 24*time.Hour); err != nil {
 		t.Fatal(err)

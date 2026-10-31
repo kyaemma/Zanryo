@@ -64,7 +64,7 @@ func OpenStore(path string) (*Store, error) {
 		return fail(e)
 	}
 	const appID = 1514234447
-	if !((version == 0 && app == 0 && tables == 0) || ((version == 3 || version == 4 || version == 5) && app == appID)) {
+	if !((version == 0 && app == 0 && tables == 0) || ((version == 3 || version == 4 || version == 5 || version == 6) && app == appID)) {
 		return fail(errors.New("incompatible database schema; stop the hub and manually reset its database after backup if desired"))
 	}
 	if _, e = db.Exec("PRAGMA journal_mode=WAL"); e != nil {
@@ -131,6 +131,21 @@ PRAGMA application_id=1514234447; PRAGMA user_version=3;`)
 		if err = tx.Commit(); err != nil {
 			return fail(err)
 		}
+		version = 5
+	}
+	if version == 5 {
+		tx, err := db.Begin()
+		if err != nil {
+			return fail(err)
+		}
+		_, err = tx.Exec(`CREATE TABLE alert_test_limits (space TEXT NOT NULL, channel TEXT NOT NULL, until_at TEXT NOT NULL, PRIMARY KEY(space,channel), FOREIGN KEY(space) REFERENCES spaces(id)); PRAGMA user_version=6;`)
+		if err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+		if err = tx.Commit(); err != nil {
+			return fail(err)
+		}
 	}
 	// Fail closed on malformed or partially initialized databases as well as old versions.
 	for _, q := range []string{
@@ -140,6 +155,7 @@ PRAGMA application_id=1514234447; PRAGMA user_version=3;`)
 		"SELECT space,metric,destination,high,cycle,pending_until,event,attempts FROM alerts LIMIT 0", "SELECT space,destination,until_at,rate_count FROM cooldowns LIMIT 0",
 		"SELECT space,source,home_id,identity_alias FROM managed_codex LIMIT 0",
 		"SELECT space,ciphertext FROM alert_settings LIMIT 0",
+		"SELECT space,channel,until_at FROM alert_test_limits LIMIT 0",
 	} {
 		rows, err := db.Query(q)
 		if err != nil {

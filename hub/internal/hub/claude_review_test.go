@@ -208,9 +208,9 @@ if len(sys.argv) > 5 and sys.argv[5] == "capture-pane":
 	calls := 0
 	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		calls++
-		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+		return acceptedAlertResponse(), nil
 	})}
-	svc := Service{Store: store, Client: client, C: Config{ClaudeEnabled: true, ClaudeSpace: space, ClaudeSource: "review-claude", ClaudeLabel: "Review", ClaudeBinary: bin, ClaudeConfigDir: dir, Interval: 15 * time.Minute, Timeout: 3 * time.Second, Retention: 24 * time.Hour, AlertSpace: space, Discord: "https://discord.com/api/webhooks/review-fixture", Threshold: 50}}
+	svc := Service{Store: store, Client: client, C: Config{ClaudeEnabled: true, ClaudeSpace: space, ClaudeSource: "review-claude", ClaudeLabel: "Review", ClaudeBinary: bin, ClaudeConfigDir: dir, Interval: 15 * time.Minute, Timeout: 3 * time.Second, Retention: 24 * time.Hour, AlertSpace: space, Discord: discordA, Threshold: 50}}
 	old := Measurement{Origin: "hub", Provider: "claude", Source: "review-claude", Kind: "subscription", Bucket: "claude", Window: "weekly", WindowMinutes: 10080, Unit: "percent", Used: 20, Remaining: 80, CollectedAt: now.Add(-time.Minute)}
 	if _, _, err := store.SaveObservation(space, "review-claude", "Review", "claude", "hub", "old", old.CollectedAt, []Measurement{old}, []byte("fixture"), 24*time.Hour); err != nil {
 		t.Fatal(err)
@@ -384,9 +384,9 @@ if len(sys.argv) > 5 and sys.argv[5] == "capture-pane":
 	calls := 0
 	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		calls++
-		return &http.Response{StatusCode: 204, Header: make(http.Header), Body: http.NoBody}, nil
+		return acceptedAlertResponse(), nil
 	})}
-	svc := Service{Store: store, Client: client, C: Config{ClaudeEnabled: true, ClaudeSpace: space, ClaudeSource: "review-claude", ClaudeLabel: "Review", ClaudeBinary: bin, ClaudeConfigDir: dir, Interval: 15 * time.Minute, Timeout: 3 * time.Second, Retention: 24 * time.Hour, AlertSpace: space, Discord: "https://discord.com/api/webhooks/review-fixture", Threshold: 50}}
+	svc := Service{Store: store, Client: client, C: Config{ClaudeEnabled: true, ClaudeSpace: space, ClaudeSource: "review-claude", ClaudeLabel: "Review", ClaudeBinary: bin, ClaudeConfigDir: dir, Interval: 15 * time.Minute, Timeout: 3 * time.Second, Retention: 24 * time.Hour, AlertSpace: space, Discord: discordA, Threshold: 50}}
 	old := Measurement{Origin: "hub", Provider: "claude", Source: "review-claude", Kind: "subscription", Bucket: "claude", Window: "weekly", WindowMinutes: 10080, Unit: "percent", Used: 20, Remaining: 80, CollectedAt: now.Add(-time.Minute)}
 	if _, _, err := store.SaveObservation(space, "review-claude", "Review", "claude", "hub", "old", old.CollectedAt, []Measurement{old}, []byte("fixture"), 24*time.Hour); err != nil {
 		t.Fatal(err)

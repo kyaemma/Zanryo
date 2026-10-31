@@ -12,7 +12,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -134,13 +133,10 @@ func ConfigFromEnv() (Config, error) {
 	if c.Enabled && !validID(c.CodexSpace) {
 		return c, errors.New("HUB_CODEX_SPACE must identify an active key")
 	}
-	if c.Discord != "" {
-		u, e := url.Parse(c.Discord)
-		if e != nil || u.Scheme != "https" || u.Hostname() != "discord.com" || !strings.HasPrefix(u.Path, "/api/webhooks/") {
-			return c, errors.New("invalid Discord webhook URL")
-		}
+	if c.Discord != "" && !validDiscord(c.Discord) {
+		return c, errors.New("invalid Discord webhook URL")
 	}
-	if (c.TelegramToken == "") != (c.TelegramChat == "") || (c.TelegramToken != "" && (!safeName(c.TelegramToken) || !safeName(c.TelegramChat) || strings.ContainsAny(c.TelegramToken, "/?#"))) {
+	if (c.TelegramToken != "" || c.TelegramChat != "") && !validTelegram(c.TelegramToken, c.TelegramChat) {
 		return c, errors.New("invalid Telegram configuration")
 	}
 	if (c.Discord != "" || c.TelegramToken != "") && !validID(c.AlertSpace) {

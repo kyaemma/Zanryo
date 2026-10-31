@@ -31,7 +31,7 @@ type alertView struct {
 }
 
 func (c alertConfig) view(source string) alertView {
-	return alertView{source, c.Threshold, c.Discord != "", c.TelegramToken != ""}
+	return alertView{source, c.Threshold, c.Discord != "", c.TelegramToken != "" && c.TelegramChat != ""}
 }
 func (s *Service) defaultAlertConfig(space string) (alertConfig, string) {
 	threshold := s.C.Threshold
@@ -43,8 +43,6 @@ func (s *Service) defaultAlertConfig(space string) (alertConfig, string) {
 		c.Discord = s.C.Discord
 		c.TelegramToken = s.C.TelegramToken
 		c.TelegramChat = s.C.TelegramChat
-		// Preserve historical thresholds for programmatic callers as well as environment configuration.
-		c.Threshold = s.C.Threshold
 		return c, "environment"
 	}
 	return c, "none"
@@ -170,7 +168,7 @@ func decryptAlert(key []byte, space string, data []byte) (alertConfig, error) {
 	e = json.Unmarshal(plain, &c)
 	return c, e
 }
-func (s *Service) effectiveAlerts(space string) (alertConfig, string, error) {
+func (s *Service) readAlertConfig(space string) (alertConfig, string, error) {
 	c, source := s.defaultAlertConfig(space)
 	var data []byte
 	err := s.Store.db.QueryRow("SELECT ciphertext FROM alert_settings WHERE space=?", space).Scan(&data)
@@ -190,28 +188,74 @@ func (s *Service) effectiveAlerts(space string) (alertConfig, string, error) {
 	}
 	return c, "space", nil
 }
+func (s *Service) effectiveAlerts(space string) (alertConfig, string, error) {
+	c, source, err := s.readAlertConfig(space)
+	if err != nil {
+		return alertConfig{}, "", err
+	}
+	if !validAlertConfig(c) {
+		return alertConfig{}, "", errInvalidAlert
+	}
+	return c, source, nil
+}
 func validDiscord(v string) bool {
 	if len(v) > 2048 {
 		return false
 	}
 	u, e := url.Parse(v)
-	return e == nil && u.Scheme == "https" && u.Host == "discord.com" && u.User == nil && u.Fragment == "" && strings.HasPrefix(u.Path, "/api/webhooks/") && len(strings.TrimPrefix(u.Path, "/api/webhooks/")) > 0
+	if e != nil || u.Scheme != "https" || u.Host != "discord.com" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.RawPath != "" || strings.ContainsAny(v, "%#") || !strings.HasPrefix(u.Path, "/api/webhooks/") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(u.Path, "/api/webhooks/"), "/")
+	return len(parts) == 2 && alertDigits(parts[0]) && len(parts[0]) <= 32 && alertToken(parts[1]) && len(parts[1]) <= 256
 }
 func validTelegram(token, chat string) bool {
 	if len(token) == 0 || len(token) > 256 || len(chat) == 0 || len(chat) > 256 {
 		return false
 	}
-	for _, ch := range token {
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || strings.ContainsRune(":_-", ch)) {
+	parts := strings.Split(token, ":")
+	if len(parts) != 2 || !alertDigits(parts[0]) || len(parts[0]) > 32 || !alertToken(parts[1]) {
+		return false
+	}
+	if strings.HasPrefix(chat, "@") {
+		name := strings.TrimPrefix(chat, "@")
+		if len(name) == 0 || len(name) > 64 {
 			return false
 		}
+		for _, ch := range name {
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+				return false
+			}
+		}
+		return true
 	}
-	for _, ch := range chat {
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || strings.ContainsRune("@_-", ch)) {
+	id := strings.TrimPrefix(chat, "-")
+	return len(id) <= 20 && alertDigits(id) && strings.Trim(id, "0") != ""
+}
+func alertDigits(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, ch := range v {
+		if ch < '0' || ch > '9' {
 			return false
 		}
 	}
 	return true
+}
+func alertToken(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, ch := range v {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+func validAlertConfig(c alertConfig) bool {
+	return c.Threshold > 0 && c.Threshold <= 100 && !math.IsNaN(c.Threshold) && !math.IsInf(c.Threshold, 0) && (c.Discord == "" || validDiscord(c.Discord)) && ((c.TelegramToken == "" && c.TelegramChat == "") || validTelegram(c.TelegramToken, c.TelegramChat))
 }
 func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessage) (alertView, error) {
 	// Serializes configuration changes with notification delivery in this Hub process.
@@ -220,7 +264,9 @@ func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessa
 	if !s.Store.Active(space) {
 		return alertView{}, ErrUnauthorized
 	}
-	c, _, err := s.effectiveAlerts(space)
+	// Read legacy settings without using them for delivery, so PATCH can repair
+	// a destination that was accepted by an older, weaker validator.
+	c, _, err := s.readAlertConfig(space)
 	if err != nil {
 		return alertView{}, err
 	}
@@ -242,22 +288,18 @@ func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessa
 				c.TelegramChat = ""
 				break
 			}
-			var tg struct {
-				Token  string `json:"token"`
-				ChatID string `json:"chat_id"`
-			}
-			dec := json.NewDecoder(strings.NewReader(string(raw)))
-			dec.DisallowUnknownFields()
-			if dec.Decode(&tg) != nil || !validTelegram(tg.Token, tg.ChatID) {
+			tg, e := decodeAlertObject(strings.NewReader(string(raw)))
+			var token, chat string
+			if e != nil || len(tg) != 2 || json.Unmarshal(tg["token"], &token) != nil || json.Unmarshal(tg["chat_id"], &chat) != nil || !validTelegram(token, chat) {
 				return alertView{}, errInvalidAlert
 			}
-			c.TelegramToken = tg.Token
-			c.TelegramChat = tg.ChatID
+			c.TelegramToken = token
+			c.TelegramChat = chat
 		default:
 			return alertView{}, errInvalidAlert
 		}
 	}
-	if len(patch) == 0 {
+	if len(patch) == 0 || !validAlertConfig(c) {
 		return alertView{}, errInvalidAlert
 	}
 	key, err := s.alertKey(true)
@@ -283,6 +325,37 @@ func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessa
 }
 
 var errInvalidAlert = errors.New("invalid alert settings")
+
+// Reject duplicate members as well as trailing JSON, so a Desktop review and the
+// stored configuration cannot disagree about which secret a request contains.
+func decodeAlertObject(r io.Reader) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(r)
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, errInvalidAlert
+	}
+	out := make(map[string]json.RawMessage)
+	for dec.More() {
+		token, err := dec.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || out[key] != nil {
+			return nil, errInvalidAlert
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil, errInvalidAlert
+		}
+		out[key] = value
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return nil, errInvalidAlert
+	}
+	var extra any
+	if dec.Decode(&extra) != io.EOF {
+		return nil, errInvalidAlert
+	}
+	return out, nil
+}
 
 func (s *Store) alertSpaces() (map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT a.space FROM alert_settings a JOIN spaces s ON s.id=a.space WHERE s.revoked=0`)
@@ -311,14 +384,8 @@ func (s *Service) alertRoutes(mux *http.ServeMux, space func(*http.Request) stri
 	})
 	mux.HandleFunc("PATCH /v1/alert-settings", func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 8192)
-		dec := json.NewDecoder(r.Body)
-		var patch map[string]json.RawMessage
-		if dec.Decode(&patch) != nil || patch == nil {
-			http.Error(w, "invalid alert settings", 400)
-			return
-		}
-		var extra any
-		if dec.Decode(&extra) != io.EOF {
+		patch, err := decodeAlertObject(r.Body)
+		if err != nil {
 			http.Error(w, "invalid alert settings", 400)
 			return
 		}
@@ -337,4 +404,5 @@ func (s *Service) alertRoutes(mux *http.ServeMux, space func(*http.Request) stri
 		}
 		write(w, v)
 	})
+	s.alertTestRoute(mux, space, write)
 }

@@ -17,9 +17,14 @@ import (
 )
 
 // These destinations and tokens are synthetic fixtures; all requests are routed to localhost.
-const discordA = "https://discord.com/api/webhooks/fixture-a/token-a"
-const discordB = "https://discord.com/api/webhooks/fixture-b/token-b"
+const discordA = "https://discord.com/api/webhooks/100000000000000001/FIXTURE_A"
+const discordB = "https://discord.com/api/webhooks/100000000000000002/FIXTURE_B"
 const telegramToken = "123456:FIXTURE_TOKEN"
+const acceptedAlertJSON = `{"id":"100000000000000003","ok":true}`
+
+func acceptedAlertResponse() *http.Response {
+	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(acceptedAlertJSON))}
+}
 
 func fakeAlertServer(t *testing.T) (*http.Client, *sync.Map) {
 	t.Helper()
@@ -28,7 +33,7 @@ func fakeAlertServer(t *testing.T) (*http.Client, *sync.Map) {
 		v, _ := counts.LoadOrStore(r.URL.Path, &atomic.Int32{})
 		v.(*atomic.Int32).Add(1)
 		io.Copy(io.Discard, r.Body)
-		w.WriteHeader(204)
+		w.Write([]byte(acceptedAlertJSON))
 	}))
 	t.Cleanup(server.Close)
 	target, err := url.Parse(server.URL)
@@ -59,7 +64,7 @@ func alertPatch(t *testing.T, svc *Service, key string, body any) alertView {
 	if w.Code != 200 {
 		t.Fatalf("settings update failed: HTTP %d", w.Code)
 	}
-	if strings.Contains(w.Body.String(), "fixture-") || strings.Contains(w.Body.String(), telegramToken) || strings.Contains(w.Body.String(), "chat_fixture") {
+	if strings.Contains(w.Body.String(), "FIXTURE_A") || strings.Contains(w.Body.String(), "FIXTURE_B") || strings.Contains(w.Body.String(), telegramToken) || strings.Contains(w.Body.String(), "@chat_fixture") {
 		t.Fatal("settings response disclosed destination")
 	}
 	var v alertView
@@ -95,17 +100,17 @@ func TestAlertSettingsIsolationPersistenceAndLegacy(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil || view.Source != "environment" || !view.DiscordConfigured {
 		t.Fatal("legacy view")
 	}
-	if strings.Contains(w.Body.String(), "fixture-a") {
+	if strings.Contains(w.Body.String(), "FIXTURE_A") {
 		t.Fatal("legacy secret exposed")
 	}
 	ingestAlert(t, svc, ka, "a1", 90)
-	pathA := "/api/webhooks/fixture-a/token-a"
-	pathB := "/api/webhooks/fixture-b/token-b"
+	pathA := "/api/webhooks/100000000000000001/FIXTURE_A"
+	pathB := "/api/webhooks/100000000000000002/FIXTURE_B"
 	tgPath := "/bot" + telegramToken + "/sendMessage"
 	if alertCount(counts, pathA) != 1 {
 		t.Fatal("legacy delivery missing")
 	}
-	view = alertPatch(t, svc, ka, map[string]any{"threshold": 70, "telegram": map[string]string{"token": telegramToken, "chat_id": "chat_fixture"}})
+	view = alertPatch(t, svc, ka, map[string]any{"threshold": 70, "telegram": map[string]string{"token": telegramToken, "chat_id": "@chat_fixture"}})
 	if view.Source != "space" || view.Threshold != 70 || !view.DiscordConfigured || !view.TelegramConfigured {
 		t.Fatal("settings missing")
 	}
@@ -143,7 +148,7 @@ func TestAlertSettingsIsolationPersistenceAndLegacy(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		for _, secret := range []string{discordA, discordB, telegramToken, "chat_fixture"} {
+		for _, secret := range []string{discordA, discordB, telegramToken, "@chat_fixture"} {
 			if strings.Contains(string(data), secret) {
 				t.Fatal("plaintext destination in database files")
 			}
@@ -324,7 +329,7 @@ func TestAlertSettingsAutonomousManagedSourcesAfterRestart(t *testing.T) {
 	if !svc.isVerified(a, "managed") || !svc.isVerified(b, "managed") {
 		t.Fatal("managed polling did not complete")
 	}
-	if alertCount(counts, "/api/webhooks/fixture-a/token-a") != 1 || alertCount(counts, "/api/webhooks/fixture-b/token-b") != 0 {
+	if alertCount(counts, "/api/webhooks/100000000000000001/FIXTURE_A") != 1 || alertCount(counts, "/api/webhooks/100000000000000002/FIXTURE_B") != 0 {
 		t.Fatal("autonomous thresholds or isolation failed")
 	}
 	for _, space := range []string{a, b} {
@@ -354,7 +359,7 @@ func TestAlertSettingsRetryAfterRestart(t *testing.T) {
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(429)
 		} else {
-			w.WriteHeader(204)
+			w.Write([]byte(acceptedAlertJSON))
 		}
 	}))
 	defer server.Close()
@@ -433,7 +438,7 @@ func TestAlertSettingsV4MigrationAndEncryptionBinding(t *testing.T) {
 	if err = s.SetAlert(a, "metric", "destination", alertState{High: true, Cycle: "cycle"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("DROP TABLE alert_settings; PRAGMA user_version=4"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE alert_test_limits; DROP TABLE alert_settings; PRAGMA user_version=4"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

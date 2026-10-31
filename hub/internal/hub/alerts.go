@@ -1,11 +1,8 @@
 package hub
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -42,19 +39,7 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 	if !current {
 		return
 	}
-	type destination struct {
-		kind, url, identity string
-		payload             any
-	}
-	text := fmt.Sprintf("Zanryo (%s): %s %s %s %.1f%% used (threshold %.1f%%)", m.Origin, m.Provider, m.Bucket, m.Window, m.Used, c.Threshold)
-	ds := []destination{}
-	if c.Discord != "" {
-		ds = append(ds, destination{"discord", c.Discord, c.Discord, map[string]string{"content": text}})
-	}
-	if c.TelegramToken != "" {
-		ds = append(ds, destination{"telegram", "https://api.telegram.org/bot" + c.TelegramToken + "/sendMessage", c.TelegramToken + "/" + c.TelegramChat, map[string]string{"chat_id": c.TelegramChat, "text": text}})
-	}
-	for _, d := range ds {
+	for _, d := range alertDestinations(c) {
 		dest, e := s.Store.secretHash("destination", space, d.kind, d.identity)
 		if e != nil {
 			log.Print("alert destination unavailable")
@@ -115,13 +100,9 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 		if until, e := time.Parse(time.RFC3339Nano, a.PendingUntil); e == nil && now.Before(until) {
 			continue
 		}
+		text := fmt.Sprintf("Zanryo (%s): %s source %s / %s %s %.1f%% used (threshold %.1f%%)", m.Origin, m.Provider, m.Source, m.Bucket, m.Window, m.Used, c.Threshold)
 		if !high {
-			text = fmt.Sprintf("Zanryo (%s): %s %s %s below threshold: %.1f%% used", m.Origin, m.Provider, m.Bucket, m.Window, m.Used)
-			if d.kind == "discord" {
-				d.payload = map[string]string{"content": text}
-			} else {
-				d.payload = map[string]string{"chat_id": c.TelegramChat, "text": text}
-			}
+			text = fmt.Sprintf("Zanryo (%s): %s source %s / %s %s below threshold: %.1f%% used", m.Origin, m.Provider, m.Source, m.Bucket, m.Window, m.Used)
 		}
 		a.Attempts++
 		a.PendingUntil = stamp(now.Add(6 * time.Hour))
@@ -129,25 +110,12 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 			log.Print("alert state write failed")
 			continue
 		}
-		body, _ := json.Marshal(d.payload)
-		req, e := http.NewRequestWithContext(ctx, "POST", d.url, bytes.NewReader(body))
-		if e != nil {
-			log.Print("alert configuration invalid")
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, e := s.Client.Do(req)
-		if e != nil {
-			log.Printf("%s delivery uncertain", d.kind)
-			continue
-		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			if resp.StatusCode == 429 {
+		result, e := s.deliverAlert(ctx, space, d, text)
+		if !result.accepted {
+			if result.status == http.StatusTooManyRequests {
 				rate++
-				delay := retryDelay(resp.Header.Get("Retry-After"), s.C.Interval, rate)
-				until := now.Add(delay)
+				delay := result.delay(s.C.Interval, rate)
+				until := time.Now().Add(delay)
 				a.Attempts--
 				a.PendingUntil = stamp(until)
 				if e = s.Store.SetCooldown(space, dest, until, rate); e != nil {
@@ -157,7 +125,11 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 					log.Print("alert state write failed")
 				}
 			}
-			log.Printf("%s alert rejected (HTTP %d)", d.kind, resp.StatusCode)
+			if e != nil {
+				log.Printf("%s delivery uncertain", d.kind)
+			} else {
+				log.Printf("%s alert rejected (HTTP %d)", d.kind, result.status)
+			}
 			continue
 		}
 		a.High = high

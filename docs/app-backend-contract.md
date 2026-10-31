@@ -27,6 +27,8 @@ dates RFC3339 UTC. Les rejets sont des chaînes françaises assainies.
 | `snapshot()` | `get_snapshot` | Réglages, sources, fraîcheur, compteurs et cache distant |
 | `saveConfig(config)` | `save_config` | Valide/remplace les réglages ; conserve les mesures des sources retenues |
 | `refresh(sourceId)` | `refresh_source` | Collecte immédiate ; erreur fournisseur dans `SourceView.error` |
+| `renameSource(sourceId, label)` | `rename_source` | Renomme une source locale (libellé 1–120 octets, sans doublon insensible à la casse) ; identité, historique et réglages de collecte intacts |
+| `setHubAlias(sourceId, label \| null)` | `set_hub_alias` | Alias d’affichage local d’une source du Hub ; `null` rétablit le libellé du Hub |
 | `setHubKey(key, remember)` | `set_hub_key` | Remplace/retire la clé, jamais renvoyée |
 | `testHub()` | `test_hub` | GET sources/latest authentifiés, puis sync autorisée des observations dues |
 | `clearPending()` | `clear_pending` | Abandonne les envois, conserve l’historique |
@@ -37,6 +39,17 @@ dates RFC3339 UTC. Les rejets sont des chaînes françaises assainies.
 Après rejet, relire le snapshot. `refresh` peut réussir comme commande tout en
 signalant un échec de collecte sur la source. Les interfaces TS documentent tous
 les champs ; les commandes mutantes renvoient un `Snapshot` cohérent.
+
+## Noms d’affichage
+
+Un renommage local ne modifie que `Source.label` : il ne marque pas la mesure comme à revérifier et
+ne touche ni l’identité, ni l’historique, ni la file Hub (les observations déjà en file gardent leur
+libellé). Le Hub n’expose aucune route de renommage : un **alias** est donc conservé dans le JSON de
+l’App (`hub_aliases`) sous la clé `(destination Hub, identifiant de source Hub)`. La destination est
+une empreinte HMAC (sel d’installation) de l’URL et de la clé du Hub, qui ne sont jamais persistées en
+clair ; une autre URL ou une autre clé donne un autre espace, sans alias. `Snapshot.hub_aliases` ne
+liste que les alias de la destination courante. Le libellé d’origine du Hub reste dans
+`remote.sources[].label` ; l’import de configuration oublie les alias.
 
 ## Sources, collecte et identité
 

@@ -3,6 +3,7 @@
   import type { QuotaSource } from '$lib/model';
   import { ago } from '$lib/format';
   import { prefs } from '$lib/prefs.svelte';
+  import { renamer } from '$lib/rename.svelte';
   import { providerOf } from '$lib/providers';
   import Gauge from './Gauge.svelte';
   import Icon from './Icon.svelte';
@@ -30,9 +31,24 @@
   <header>
     <ProviderMark provider={source.provider} size={34} />
     <div class="grow">
-      <h3 class="selectable">{source.label}</h3>
+      <h3>
+        <span class="selectable">{source.label}</span>
+        <button
+          class="rename"
+          type="button"
+          aria-label={`Renommer ${source.label}`}
+          title={source.origin === 'local' ? 'Renommer la source' : 'Nom d’affichage (local à cet ordinateur)'}
+          onclick={() => renamer.start(source)}
+        >
+          <Icon name="edit" size={13} />
+        </button>
+      </h3>
       <p class="meta">
         <span>{originNote}</span>
+        {#if source.hubLabel}
+          <span aria-hidden="true">·</span>
+          <span title="Libellé d’origine sur le Hub">Hub : « {source.hubLabel} »</span>
+        {/if}
         {#if source.observedAt}
           <span aria-hidden="true">·</span>
           <span>mesure {ago(source.observedAt, now)}</span>
@@ -121,6 +137,34 @@
   h3 {
     font: 600 16px/1.3 var(--font-display);
     overflow-wrap: anywhere;
+  }
+  /* Le crayon n'apparaît qu'au survol de la carte ou au focus clavier, mais reste toujours atteignable. */
+  .rename {
+    appearance: none;
+    border: 0;
+    background: none;
+    padding: 4px;
+    margin-left: 2px;
+    vertical-align: -2px;
+    border-radius: 4px;
+    color: var(--text-3);
+    cursor: pointer;
+    opacity: 0;
+    transition:
+      opacity 0.14s,
+      color 0.14s;
+  }
+  .source:hover .rename,
+  .rename:focus-visible {
+    opacity: 1;
+  }
+  .rename:hover {
+    color: var(--text);
+  }
+  @media (hover: none) {
+    .rename {
+      opacity: 0.7;
+    }
   }
   .meta {
     display: flex;

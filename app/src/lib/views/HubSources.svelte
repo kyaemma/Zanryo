@@ -2,6 +2,7 @@
   import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { ago, slug } from '$lib/format';
+  import { renamer } from '$lib/rename.svelte';
   import { hubConfigured, remoteSources, type QuotaSource } from '$lib/model';
   import { providerOf } from '$lib/providers';
   import { supportedCodexSources } from '$lib/hubCapabilities';
@@ -101,10 +102,14 @@
             <h3 class="selectable">{source.label}</h3>
             <p class="faint small">
               <span class="mono selectable">{source.id}</span> · {providerOf(source.provider).name} ·
+              {#if source.hubLabel}nom Hub « {source.hubLabel} » ·{/if}
               {#if source.observedAt}dernière mesure {ago(source.observedAt, app.now)}{:else}aucune mesure reçue{/if}
             </p>
           </div>
           <StatusChip health={source.health} />
+          <button class="btn quiet small" type="button" aria-label={`Renommer ${source.label}`} onclick={() => renamer.start(source)}>
+            <Icon name="edit" size={14} />Renommer
+          </button>
           {#if capabilities.snapshot === snapshot && capabilities.ids.includes(source.id)}
             <button class="btn small" type="button" onclick={() => authorize(source)}>
               <Icon name="key" size={14} />Autorisation du compte
@@ -113,6 +118,7 @@
         </article>
       {/each}
       <p class="faint small">
+        Renommer ne change que l’affichage dans Zanryo, sur cet ordinateur : le Hub et vos autres appareils gardent le libellé d’origine.
         Zanryo ne peut pas supprimer une source du Hub, déconnecter un compte ni forcer un renouvellement : ces actions n’existent
         pas encore côté Hub.
       </p>

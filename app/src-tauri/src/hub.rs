@@ -1,8 +1,10 @@
 use crate::model::{HubConfig, Observation, Result, valid_id, valid_label};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
+use hmac::{Hmac, Mac};
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::Sha256;
 use std::{net::IpAddr, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +40,18 @@ pub fn base_url(config: &HubConfig) -> Result<Url> {
         return Err("HTTPS requis. HTTP exige une adresse localhost/IP privée et une acceptation explicite du risque.".into());
     }
     Ok(url)
+}
+/// Keyed fingerprint of one Hub destination (origin + key): the identity of a Hub space as far as
+/// the Desktop can tell. It scopes local display aliases; the key itself is never stored.
+pub fn scope(salt: &str, config: &HubConfig, key: &str) -> Result<String> {
+    let url = base_url(config)?;
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(salt.as_bytes()).map_err(|_| "Empreinte impossible.")?;
+    mac.update(b"zanryo-hub-scope\0");
+    mac.update(url.as_str().as_bytes());
+    mac.update(&[0]);
+    mac.update(key.as_bytes());
+    Ok(format!("{:x}", mac.finalize().into_bytes()))
 }
 pub fn valid_key(key: &str) -> bool {
     key.len() == 47

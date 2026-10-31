@@ -7,7 +7,7 @@ export interface Toast {
 }
 
 /** Dans un navigateur simple (aperçu Vite), aucune commande native n’existe. */
-const native = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+const isNative = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 /** Les rejets IPC sont des chaînes françaises assainies ; tout le reste reçoit un message neutre. */
 function message(e: unknown): string {
@@ -17,18 +17,22 @@ function message(e: unknown): string {
 }
 
 class App {
-  native = native;
+  get native(): boolean {
+    return isNative();
+  }
   snapshot = $state<Snapshot | null>(null);
   /** Échec de lecture du snapshot, distinct des erreurs d’action (toasts). */
   loadError = $state('');
   now = $state(Date.now());
   toasts = $state<Toast[]>([]);
   busy = $state<Record<string, boolean>>({});
+  /** Résultat récent d’une action, affiché brièvement sur son bouton. */
+  flash = $state<Record<string, 'ok' | 'bad' | undefined>>({});
   #toastId = 0;
 
   /** Démarre le rafraîchissement d’affichage. La collecte reste celle du planificateur Rust. */
   start(): () => void {
-    if (!native) {
+    if (!this.native) {
       this.loadError = 'Le backend natif n’est pas disponible dans un navigateur.';
       return () => {};
     }
@@ -69,6 +73,13 @@ class App {
   fail(text: string): void {
     const id = ++this.#toastId;
     this.toasts = [...this.toasts.filter((t) => t.text !== text), { id, kind: 'bad', text }];
+  }
+
+  flashResult(key: string, kind: 'ok' | 'bad'): void {
+    this.flash[key] = kind;
+    setTimeout(() => {
+      if (this.flash[key] === kind) this.flash[key] = undefined;
+    }, 2600);
   }
 
   dismiss(id: number): void {

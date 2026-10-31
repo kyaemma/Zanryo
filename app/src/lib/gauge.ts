@@ -19,7 +19,7 @@ export interface GaugeView {
   stale: boolean;
   length: string;
   reset: { text: string; past: boolean; at: string | null } | null;
-  /** « Dernière mesure connue » : périmée ou source désactivée. */
+  /** « Dernière mesure connue » : données anciennes ou source désactivée. */
   staleNote: string | null;
   aria: string;
 }
@@ -36,7 +36,8 @@ export function describeGauge(gauge: QuotaGauge | null, health: Health, now: num
       const delta = Date.parse(gauge.resetsAt) - now;
       reset =
         delta <= 0
-          ? { text: `Réinitialisée ${ago(gauge.resetsAt, now)}`, past: true, at: null }
+          ? // L’échéance est passée, mais seule une nouvelle mesure peut confirmer la réinitialisation.
+            { text: `Réinitialisation prévue ${ago(gauge.resetsAt, now)} · à confirmer`, past: true, at: null }
           : { text: `Réinitialisation dans ${span(delta)}`, past: false, at: clock(gauge.resetsAt) };
     }
   }
@@ -45,7 +46,7 @@ export function describeGauge(gauge: QuotaGauge | null, health: Health, now: num
   const aria =
     gauge === null || left === null
       ? 'Aucune mesure disponible'
-      : `Fenêtre de ${length} : ${percent(left)} % restant${stale ? ', mesure périmée' : ''}`;
+      : `Fenêtre de ${length} : ${percent(left)} % restant${stale ? ', données anciennes' : ''}${reset?.past ? ', réinitialisation prévue non confirmée' : ''}`;
 
   return {
     left,
@@ -53,7 +54,7 @@ export function describeGauge(gauge: QuotaGauge | null, health: Health, now: num
     stale,
     length,
     reset,
-    staleNote: stale && gauge ? `${health === 'disabled' ? 'Désactivée · ' : 'Périmée · '}mesurée ${ago(gauge.collectedAt, now)}` : null,
+    staleNote: stale && gauge ? `${health === 'disabled' ? 'Désactivée · ' : 'Données anciennes · '}mesurée ${ago(gauge.collectedAt, now)}` : null,
     aria,
   };
 }

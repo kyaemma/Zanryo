@@ -150,7 +150,7 @@
   <form class="panel stack" onsubmit={saveCollect}>
     <div class="stack" style="gap: 3px">
       <h2>Collecte locale</h2>
-      <p class="faint small">Appliquée par le planificateur natif, y compris fenêtre réduite. Une mesure de plus de deux intervalles est marquée périmée.</p>
+      <p class="faint small">Appliquée par le planificateur natif, y compris fenêtre réduite. Une mesure de plus de deux intervalles passe en « Données anciennes ».</p>
     </div>
     <div class="pair">
       <label class="field">

@@ -24,6 +24,24 @@ async fn refresh_source(source_id: String, runtime: State<'_, Arc<Runtime>>) -> 
     Ok(runtime.snapshot().await)
 }
 #[tauri::command]
+async fn rename_source(
+    source_id: String,
+    label: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime.rename_source(&source_id, &label).await?;
+    Ok(runtime.snapshot().await)
+}
+#[tauri::command]
+async fn set_hub_alias(
+    source_id: String,
+    label: Option<String>,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime.set_hub_alias(&source_id, label.as_deref()).await?;
+    Ok(runtime.snapshot().await)
+}
+#[tauri::command]
 async fn set_hub_key(
     key: String,
     remember: bool,
@@ -159,6 +177,8 @@ pub fn run() {
             get_snapshot,
             save_config,
             refresh_source,
+            rename_source,
+            set_hub_alias,
             set_hub_key,
             test_hub,
             clear_pending,

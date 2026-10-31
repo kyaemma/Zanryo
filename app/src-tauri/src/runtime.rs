@@ -43,6 +43,11 @@ pub struct SourceView {
     pub identity: Option<String>,
 }
 #[derive(Serialize)]
+pub struct AliasView {
+    pub source_id: String,
+    pub label: String,
+}
+#[derive(Serialize)]
 pub struct Snapshot {
     pub config: Config,
     pub sources: Vec<SourceView>,
@@ -51,6 +56,8 @@ pub struct Snapshot {
     pub blocked_count: usize,
     pub sync_error: Option<String>,
     pub remote: Remote,
+    /// Local display names of Hub sources for the current Hub destination only.
+    pub hub_aliases: Vec<AliasView>,
     pub hub_busy: bool,
     pub has_hub_key: bool,
     pub key_persisted: bool,
@@ -122,6 +129,11 @@ impl Runtime {
         self.emit();
         Ok(())
     }
+    /// Hub destination fingerprint, only while the Hub is enabled and a key is in memory.
+    fn scope_of(s: &State) -> Option<String> {
+        let key = s.key.as_ref().filter(|_| s.data.config.hub.enabled)?;
+        hub::scope(&s.data.identity_salt, &s.data.config.hub, key).ok()
+    }
     pub async fn snapshot(&self) -> Snapshot {
         let s = self.state.lock().await;
         let mut remote = s.remote.clone();
@@ -171,6 +183,19 @@ impl Runtime {
             blocked_count: s.data.pending.iter().filter(|p| p.blocked).count(),
             sync_error: s.data.pending.iter().rev().find_map(|p| p.error.clone()),
             remote,
+            hub_aliases: Self::scope_of(&s)
+                .map(|scope| {
+                    s.data
+                        .hub_aliases
+                        .iter()
+                        .filter(|a| a.scope == scope)
+                        .map(|a| AliasView {
+                            source_id: a.source_id.clone(),
+                            label: a.label.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             hub_busy: s.hub_busy,
             has_hub_key: s.key.is_some(),
             key_persisted: s.key_persisted,
@@ -188,16 +213,17 @@ impl Runtime {
         next.records
             .retain(|r| config.sources.iter().any(|source| source.id == r.source_id));
         for r in &mut next.records {
-            if s.data
+            let old = s
+                .data
                 .config
                 .sources
                 .iter()
-                .find(|source| source.id == r.source_id)
-                != config
-                    .sources
-                    .iter()
-                    .find(|source| source.id == r.source_id)
-            {
+                .find(|source| source.id == r.source_id);
+            let new = config
+                .sources
+                .iter()
+                .find(|source| source.id == r.source_id);
+            if !matches!((old, new), (Some(a), Some(b)) if a.same_collection(b)) {
                 r.error =
                     Some("Réglages modifiés ; rafraîchissez pour revérifier cette source.".into());
             }
@@ -287,6 +313,7 @@ impl Runtime {
         next.records.clear();
         next.history.clear();
         next.pending.clear();
+        next.hub_aliases.clear();
         next.credential_ref = None;
         self.commit(&mut s, next)?;
         s.key = None;
@@ -310,6 +337,88 @@ impl Runtime {
         self.commit(&mut s, next)?;
         s.hub_revision += 1;
         Ok(())
+    }
+    /// Cosmetic rename of a local source: identity, history and collection settings stay untouched.
+    pub async fn rename_source(&self, source_id: &str, label: &str) -> Result<()> {
+        let label = label.trim();
+        if !valid_label(label) {
+            return Err("Libellé invalide : 1 à 120 octets, sans caractère de contrôle.".into());
+        }
+        let mut s = self.state.lock().await;
+        let mut next = s.data.clone();
+        let index = next
+            .config
+            .sources
+            .iter()
+            .position(|source| source.id == source_id)
+            .ok_or("Source inconnue.")?;
+        if next.config.sources[index].label == label {
+            return Ok(());
+        }
+        if next
+            .config
+            .sources
+            .iter()
+            .any(|source| source.id != source_id && same_label(&source.label, label))
+        {
+            return Err("Une autre source locale porte déjà ce nom.".into());
+        }
+        next.config.sources[index].label = label.into();
+        self.commit(&mut s, next)
+    }
+    /// Local display alias for a Hub source; `None` (or the original label) restores the original.
+    /// The Hub itself is never renamed and other devices keep seeing its own label.
+    pub async fn set_hub_alias(&self, source_id: &str, label: Option<&str>) -> Result<()> {
+        if !valid_id(source_id) {
+            return Err("ID de source Hub invalide.".into());
+        }
+        let label = label.map(str::trim).filter(|l| !l.is_empty());
+        if let Some(label) = label
+            && !valid_label(label)
+        {
+            return Err("Libellé invalide : 1 à 120 octets, sans caractère de contrôle.".into());
+        }
+        let mut s = self.state.lock().await;
+        let scope = Self::scope_of(&s).ok_or("Connexion Hub requise pour nommer ses sources.")?;
+        let original = s
+            .remote
+            .sources
+            .iter()
+            .find(|source| source.id == source_id)
+            .map(|source| source.label.clone())
+            .ok_or("Source Hub inconnue : relisez le Hub puis réessayez.")?;
+        let mut next = s.data.clone();
+        next.hub_aliases
+            .retain(|a| !(a.scope == scope && a.source_id == source_id));
+        if let Some(label) = label.filter(|l| *l != original) {
+            let aliases = &next.hub_aliases;
+            let displayed = |other: &hub::RemoteSource| {
+                aliases
+                    .iter()
+                    .find(|a| a.scope == scope && a.source_id == other.id)
+                    .map_or(other.label.as_str(), |a| a.label.as_str())
+                    .to_string()
+            };
+            if s.remote
+                .sources
+                .iter()
+                .any(|other| other.id != source_id && same_label(&displayed(other), label))
+            {
+                return Err("Une autre source du Hub porte déjà ce nom.".into());
+            }
+            if next.hub_aliases.len() >= MAX_HUB_ALIASES {
+                next.hub_aliases.remove(0);
+            }
+            next.hub_aliases.push(HubAlias {
+                scope,
+                source_id: source_id.into(),
+                label: label.into(),
+            });
+        }
+        if next.hub_aliases == s.data.hub_aliases {
+            return Ok(());
+        }
+        self.commit(&mut s, next)
     }
     pub async fn refresh(&self, source_id: &str) -> Result<()> {
         let (source, salt, timeout, revision) = {
@@ -347,12 +456,18 @@ impl Runtime {
             return Ok(());
         }
         // Ignore late results after edits/imports; they belong to the previous settings.
-        if s.data.config.sources.iter().find(|v| v.id == source_id) != Some(&source)
-            || revision != s.collection_revision
-        {
+        let current_label = s
+            .data
+            .config
+            .sources
+            .iter()
+            .find(|v| v.id == source_id && v.same_collection(&source))
+            .map(|v| v.label.clone());
+        let Some(current_label) = current_label.filter(|_| revision == s.collection_revision)
+        else {
             self.emit();
             return Ok(());
-        }
+        };
         let mut next = s.data.clone();
         let index = match next.records.iter().position(|r| r.source_id == source_id) {
             Some(i) => i,
@@ -377,10 +492,11 @@ impl Runtime {
         match result {
             Err(e) => next.records[index].error = Some(e),
             Ok((identity, windows)) => {
+                // A rename during collection must not leave the previous label on the new measure.
                 let observation = Observation {
                     id: id(),
                     source_id: identity.clone(),
-                    label: source.label,
+                    label: current_label,
                     provider: "codex".into(),
                     observed_at: Utc::now(),
                     windows,
@@ -602,6 +718,10 @@ impl Runtime {
             }
         }
     }
+}
+/// Labels are compared case-insensitively so "Codex" and "codex" cannot pass as two accounts.
+fn same_label(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 pub fn preview_import(text: &str) -> Result<Config> {
     if text.len() > 128 * 1024 {

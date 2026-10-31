@@ -33,7 +33,7 @@
     <h1>Votre Hub, si vous en avez un</h1>
     <p class="muted lede">
       Un Hub auto-hébergé collecte de son côté et vous alerte même PC éteint. Zanryo Desktop reste pleinement utilisable sans lui.
-      <span class="state" class:on={ready && !down} class:down>{down ? '● Injoignable' : ready ? '● Connecté' : '○ Non connecté'}</span>
+      <span class="state" class:on={ready && !down} class:down>{down ? 'Hub injoignable' : ready ? 'Hub connecté' : 'Hub non connecté'}</span>
     </p>
   </header>
 

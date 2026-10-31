@@ -30,7 +30,7 @@
       {/if}
     </div>
     {#if v.stale}
-      <span class="badge" title="Mesure périmée : la valeur affichée est la dernière connue"><Icon name="warn" size={13} /></span>
+      <span class="badge" title="Données anciennes : la valeur affichée est la dernière connue"><Icon name="warn" size={13} /></span>
     {/if}
   </div>
 

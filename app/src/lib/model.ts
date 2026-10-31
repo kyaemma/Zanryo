@@ -1,6 +1,10 @@
 import type { Snapshot } from './backend';
 
-/** Les cinq états visibles d’une source. Une absence de mesure n’est jamais 0 %. */
+/**
+ * Les cinq états visibles d’une source, qui qualifient la fraîcheur des chiffres et rien d’autre :
+ * qu’une collecte soit activée ou qu’un Hub soit connecté ne prouve pas que les mesures sont récentes.
+ * Une absence de mesure n’est jamais 0 %.
+ */
 export type Health = 'fresh' | 'stale' | 'missing' | 'error' | 'disabled';
 export type Origin = 'local' | 'hub' | 'client';
 
@@ -19,7 +23,10 @@ export interface QuotaGauge {
 export interface QuotaSource {
   key: string;
   id: string;
+  /** Nom affiché : libellé de la source locale, ou alias local d’une source du Hub s’il existe. */
   label: string;
+  /** Libellé d’origine du Hub quand un alias le remplace, sinon `null`. */
+  hubLabel: string | null;
   origin: Origin;
   provider: string;
   health: Health;
@@ -31,11 +38,20 @@ export interface QuotaSource {
 }
 
 export const healthLabel: Record<Health, string> = {
-  fresh: 'Fraîche',
-  stale: 'Périmée',
-  missing: 'Aucune mesure',
+  fresh: 'À jour',
+  stale: 'Données anciennes',
+  missing: 'En attente',
   error: 'Erreur',
   disabled: 'Désactivée',
+};
+
+/** Phrase complète pour les technologies d’assistance et les info-bulles. */
+export const healthHint: Record<Health, string> = {
+  fresh: 'Mesure récente, dans les délais attendus',
+  stale: 'Dernière mesure ancienne ou non confirmée : les chiffres peuvent avoir changé',
+  missing: 'En attente d’une première mesure',
+  error: 'La dernière lecture a échoué',
+  disabled: 'Collecte désactivée',
 };
 
 /** Sources locales Desktop : lues telles quelles depuis le snapshot. */
@@ -62,6 +78,7 @@ export function localSources(snapshot: Snapshot): QuotaSource[] {
       key: `local:${view.source.id}`,
       id: view.source.id,
       label: view.source.label,
+      hubLabel: null,
       origin: 'local',
       provider: 'codex',
       health,
@@ -77,7 +94,10 @@ export function localSources(snapshot: Snapshot): QuotaSource[] {
 /** Sources vues par le Hub. `origin: hub` = collecte autonome ; `client` = relevé poussé par un Desktop. */
 export function remoteSources(snapshot: Snapshot): QuotaSource[] {
   const { remote } = snapshot;
+  // Les alias sont rattachés à l’identifiant de la source du Hub, jamais à son libellé ni à un fournisseur.
+  const aliases = new Map((snapshot.hub_aliases ?? []).map((a) => [a.source_id, a.label]));
   return remote.sources.map((source) => {
+    const alias = aliases.get(source.id);
     const windows = remote.latest.filter((w) => w.source === source.id);
     const gauges: QuotaGauge[] = windows.map((w) => ({
       key: JSON.stringify([w.source, w.account ?? '', w.kind, w.bucket, w.window]),
@@ -98,7 +118,8 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
     return {
       key: `${source.origin}:${source.id}`,
       id: source.id,
-      label: source.label,
+      label: alias ?? source.label,
+      hubLabel: alias !== undefined && alias !== source.label ? source.label : null,
       origin: source.origin === 'hub' ? 'hub' : 'client',
       provider: source.provider,
       health,
@@ -113,4 +134,65 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
 
 export function hubConfigured(snapshot: Snapshot): boolean {
   return snapshot.config.hub.enabled && snapshot.config.hub.url !== '' && snapshot.has_hub_key;
+}
+
+/** Résumé de l’aperçu : nombre réel de sources, jamais de fenêtres de quota. */
+export interface Tally {
+  /** Sources dont la collecte ou la lecture est active (toutes sauf les désactivées). */
+  tracked: number;
+  fresh: number;
+  stale: number;
+  missing: number;
+  error: number;
+  disabled: number;
+}
+
+export function tally(sources: QuotaSource[]): Tally {
+  const t: Tally = { tracked: 0, fresh: 0, stale: 0, missing: 0, error: 0, disabled: 0 };
+  for (const s of sources) {
+    t[s.health]++;
+    if (s.health !== 'disabled') t.tracked++;
+  }
+  return t;
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+
+export interface SummaryLine {
+  /** « 3 sources suivies » */
+  headline: string;
+  /** Détail d’état, du plus rassurant au plus urgent ; vide si tout est dans le titre. */
+  parts: { health: Health; text: string }[];
+}
+
+export function summaryLine(t: Tally): SummaryLine {
+  const headline = t.tracked > 0 ? count(t.tracked, 'source suivie', 'sources suivies') : t.disabled > 0 ? 'Aucune source suivie' : 'Rien à suivre pour l’instant';
+  const parts: SummaryLine['parts'] = [];
+  if (t.fresh) parts.push({ health: 'fresh', text: `${t.fresh} à jour` });
+  if (t.stale) parts.push({ health: 'stale', text: `${t.stale} avec données anciennes` });
+  if (t.missing) parts.push({ health: 'missing', text: `${t.missing} en attente` });
+  if (t.error) parts.push({ health: 'error', text: `${t.error} en erreur` });
+  if (t.disabled) parts.push({ health: 'disabled', text: count(t.disabled, 'désactivée', 'désactivées') });
+  return { headline, parts };
+}
+
+export type HubState = 'connected' | 'down' | 'off';
+
+export function hubState(snapshot: Snapshot): HubState {
+  if (!hubConfigured(snapshot)) return 'off';
+  return snapshot.remote.error ? 'down' : 'connected';
+}
+
+/** Pied de navigation : ce qui est activé, sans suggérer que les chiffres sont récents. */
+export function railStatus(snapshot: Snapshot): { local: string; hub: string; hubState: HubState } {
+  const enabled = snapshot.sources.filter((s) => s.source.enabled).length;
+  const paused = snapshot.sources.length - enabled;
+  const local =
+    enabled === 0
+      ? snapshot.sources.length === 0
+        ? 'Aucune source locale'
+        : count(paused, 'source locale en pause', 'sources locales en pause')
+      : count(enabled, 'source locale', 'sources locales') + (paused ? ` · ${paused} en pause` : '');
+  const state = hubState(snapshot);
+  return { local, hub: state === 'down' ? 'Hub injoignable' : state === 'connected' ? 'Hub connecté' : 'Hub non connecté', hubState: state };
 }

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '$lib/store.svelte';
-  import { hubConfigured } from '$lib/model';
+  import { railStatus } from '$lib/model';
   import { onboarding } from '$lib/onboarding.svelte';
   import { intro } from '$lib/intro.svelte';
   import type { View } from '$lib/nav';
   import Backdrop from '$lib/ui/Backdrop.svelte';
+  import RenameDialog from '$lib/ui/RenameDialog.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
   import TitleBar from '$lib/ui/TitleBar.svelte';
   import Toasts from '$lib/ui/Toasts.svelte';
@@ -28,13 +29,8 @@
   const settings = items[3];
 
   const snapshot = $derived(app.snapshot);
-  const hubOn = $derived(snapshot ? hubConfigured(snapshot) : false);
-  const hubDown = $derived(hubOn && !!snapshot?.remote.error);
-  const active = $derived(snapshot ? snapshot.sources.filter((s) => s.source.enabled).length : 0);
-  const activeLabel = $derived(
-    active > 0 ? `${active} source${active > 1 ? 's' : ''} locale${active > 1 ? 's' : ''} active${active > 1 ? 's' : ''}` : 'Aucune source active',
-  );
-  const hubLabel = $derived(hubDown ? 'Hub injoignable' : hubOn ? 'Hub connecté' : 'Hub non connecté');
+  // Ce que le pied de navigation dit : ce qui est activé, pas si les chiffres sont récents.
+  const status = $derived(snapshot ? railStatus(snapshot) : null);
 
   let stage = $state<HTMLElement>();
   function go(next: View) {
@@ -117,10 +113,10 @@
         <ul>
           {@render entry(settings)}
         </ul>
-      {#if snapshot}
-        <div class="status" aria-label="État des connexions">
-          <p title={activeLabel}><i class:on={active > 0}></i><span>{activeLabel}</span></p>
-          <p title={hubLabel}><i class:on={hubOn && !hubDown} class:down={hubDown}></i><span>{hubLabel}</span></p>
+      {#if status}
+        <div class="status" aria-label="Sources suivies et connexion">
+          <p title={status.local}><Icon name="sources" size={14} /><span>{status.local}</span></p>
+          <p class={status.hubState} title={status.hub}><Icon name="hub" size={14} /><span>{status.hub}</span></p>
         </div>
       {/if}
       </div>
@@ -171,6 +167,7 @@
   {/if}
   </div>
 
+  <RenameDialog />
   <Toasts />
 </div>
 
@@ -324,25 +321,30 @@
     font-size: 12px;
     color: var(--text-2);
   }
+  /* Deux lignes de texte avec une mini-icône : ni point répété, ni vert permanent. */
   .status p {
     display: flex;
     align-items: center;
     gap: 9px;
+    min-width: 0;
   }
-  .status i {
+  .status p :global(svg) {
     flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    border: 1.5px solid var(--idle);
+    color: var(--text-3);
   }
-  .status i.down {
-    border-color: transparent;
-    background: var(--warn);
+  .status span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .status i.on {
-    border-color: transparent;
-    background: var(--ok);
+  .status p.off {
+    color: var(--text-3);
+  }
+  .status p.down {
+    color: var(--warn);
+  }
+  .status p.down :global(svg) {
+    color: var(--warn);
   }
 
   /* ——— Scène ——— */

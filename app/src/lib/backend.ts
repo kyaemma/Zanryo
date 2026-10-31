@@ -81,6 +81,8 @@ export interface Remote {
   checked_at: string | null;
   error: string | null;
 }
+/** Nom d’affichage local d’une source du Hub, limité à la destination Hub courante. Le Hub n’est pas renommé. */
+export interface HubAlias { source_id: string; label: string }
 export interface Snapshot {
   config: Config;
   sources: SourceView[];
@@ -89,6 +91,7 @@ export interface Snapshot {
   blocked_count: number;
   sync_error: string | null;
   remote: Remote;
+  hub_aliases: HubAlias[];
   hub_busy: boolean;
   has_hub_key: boolean;
   key_persisted: boolean;
@@ -112,6 +115,10 @@ export const backend = {
   snapshot: () => invoke<Snapshot>('get_snapshot'),
   saveConfig: (config: Config) => invoke<Snapshot>('save_config', { config }),
   refresh: (sourceId: string) => invoke<Snapshot>('refresh_source', { sourceId }),
+  /** Renomme une source locale sans toucher à son identité, son historique ni sa collecte. */
+  renameSource: (sourceId: string, label: string) => invoke<Snapshot>('rename_source', { sourceId, label }),
+  /** Alias d’affichage local d’une source du Hub ; `null` rétablit le libellé du Hub. */
+  setHubAlias: (sourceId: string, label: string | null) => invoke<Snapshot>('set_hub_alias', { sourceId, label }),
   setHubKey: (key: string, remember: boolean) => invoke<Snapshot>('set_hub_key', { key, remember }),
   testHub: () => invoke<Snapshot>('test_hub'),
   clearPending: () => invoke<Snapshot>('clear_pending'),

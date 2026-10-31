@@ -26,6 +26,15 @@ pub struct Source {
     pub binary: String,
     pub codex_home: Option<String>,
 }
+impl Source {
+    /// Same collection settings; the label is cosmetic and may change without invalidating a measure.
+    pub fn same_collection(&self, other: &Source) -> bool {
+        self.id == other.id
+            && self.enabled == other.enabled
+            && self.binary == other.binary
+            && self.codex_home == other.codex_home
+    }
+}
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HubConfig {
@@ -159,6 +168,17 @@ pub struct Pending {
     pub blocked: bool,
     pub error: Option<String>,
 }
+/// Local display name for a Hub source. `scope` is a keyed fingerprint of one Hub destination
+/// (URL + key), so the same source id in another space never inherits the alias.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HubAlias {
+    pub scope: String,
+    pub source_id: String,
+    pub label: String,
+}
+pub const MAX_HUB_ALIASES: usize = 256;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Data {
@@ -169,6 +189,8 @@ pub struct Data {
     pub records: Vec<Record>,
     pub history: Vec<Observation>,
     pub pending: Vec<Pending>,
+    #[serde(default)]
+    pub hub_aliases: Vec<HubAlias>,
 }
 impl Default for Data {
     fn default() -> Self {
@@ -180,6 +202,7 @@ impl Default for Data {
             records: vec![],
             history: vec![],
             pending: vec![],
+            hub_aliases: vec![],
         }
     }
 }
@@ -196,6 +219,13 @@ impl Data {
             || self.history.len() > 1000
             || self.pending.len() > 100
             || self.records.len() > 32
+            || self.hub_aliases.len() > MAX_HUB_ALIASES
+            || !self.hub_aliases.iter().all(|a| {
+                a.scope.len() == 64
+                    && valid_id(&a.scope)
+                    && valid_id(&a.source_id)
+                    && valid_label(&a.label)
+            })
             || !self.history.iter().all(|o| o.validate(o.observed_at))
             || !self
                 .pending
@@ -218,6 +248,14 @@ impl Data {
         let mut ids = HashSet::new();
         if !self.records.iter().all(|r| ids.insert(&r.source_id)) {
             return Err("Enregistrements dupliqués ; original conservé.".into());
+        }
+        let mut aliases = HashSet::new();
+        if !self
+            .hub_aliases
+            .iter()
+            .all(|a| aliases.insert((&a.scope, &a.source_id)))
+        {
+            return Err("Alias dupliqués ; original conservé.".into());
         }
         Ok(())
     }

@@ -1,0 +1,35 @@
+import type { Snapshot } from './backend';
+import { localSources, remoteSources, type QuotaSource } from './model';
+
+/** Octets UTF-8, comme la validation native (1 à 120). */
+export const labelBytes = (label: string) => new TextEncoder().encode(label).length;
+
+/** Cible d’un renommage : une source locale, ou un nom d’affichage local pour une source du Hub. */
+export type RenameTarget = Pick<QuotaSource, 'key' | 'id' | 'label' | 'hubLabel' | 'origin'>;
+
+export type LabelProblem = 'empty' | 'long' | 'control' | 'duplicate';
+
+export const problemText: Record<LabelProblem, string> = {
+  empty: 'Le nom ne peut pas être vide.',
+  long: 'Le nom est trop long (120 octets au maximum).',
+  control: 'Le nom ne peut pas contenir de caractère de contrôle.',
+  duplicate: 'Un autre élément de cette liste porte déjà ce nom : ajoutez un détail pour les distinguer.',
+};
+
+/** Les libellés se comparent sans tenir compte de la casse, comme côté natif. */
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Vérifie un nom avant l’envoi. Les doublons ne sont cherchés que dans la même famille (sources
+ * locales entre elles, sources du Hub entre elles) : deux sources de même nom ne sont jamais
+ * supposées être le même compte, et l’origine reste visible sur chaque carte.
+ */
+export function checkLabel(snapshot: Snapshot, target: RenameTarget, raw: string): LabelProblem | null {
+  const label = raw.trim();
+  if (label === '') return 'empty';
+  if (labelBytes(label) > 120) return 'long';
+  if (/\p{Cc}/u.test(label)) return 'control';
+  const family = target.origin === 'local' ? localSources(snapshot) : remoteSources(snapshot);
+  if (family.some((s) => s.key !== target.key && same(s.label, label))) return 'duplicate';
+  return null;
+}

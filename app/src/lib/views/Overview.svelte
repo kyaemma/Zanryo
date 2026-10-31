@@ -2,8 +2,10 @@
   import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { ago, plural } from '$lib/format';
-  import { hubConfigured, localSources, remoteSources, type Health } from '$lib/model';
+  import { hubConfigured, localSources, remoteSources, summaryLine, tally } from '$lib/model';
+  import { collectableIds, isRefreshing, refreshAll, refreshing, refreshLocal, rereadHub } from '$lib/refresh';
   import Icon from '$lib/ui/Icon.svelte';
+  import RefreshButton from '$lib/ui/RefreshButton.svelte';
   import SourcePanel from '$lib/ui/SourcePanel.svelte';
   import type { View } from '$lib/nav';
 
@@ -16,42 +18,14 @@
   const synced = $derived(remote.filter((s) => s.origin === 'client'));
   const hubUrlSet = $derived(snapshot.config.hub.url !== '');
   const hubReady = $derived(hubConfigured(snapshot));
-  const canRefresh = $derived(!snapshot.read_only && local.some((s) => s.health !== 'disabled' && !s.collecting));
+  const canCollect = $derived(collectableIds().length > 0);
 
-  const counts = $derived.by(() => {
-    const tally: Record<Health, number> = { fresh: 0, stale: 0, missing: 0, error: 0, disabled: 0 };
-    for (const s of [...local, ...remote]) tally[s.health]++;
-    return tally;
-  });
-  const summary = $derived(
-    (
-      [
-        ['fresh', counts.fresh && plural(counts.fresh, 'fraîche', 'fraîches')],
-        ['stale', counts.stale && plural(counts.stale, 'périmée', 'périmées')],
-        ['missing', counts.missing && plural(counts.missing, 'sans mesure', 'sans mesure')],
-        ['error', counts.error && plural(counts.error, 'en erreur', 'en erreur')],
-        ['disabled', counts.disabled && plural(counts.disabled, 'désactivée', 'désactivées')],
-      ] as [Health, string | 0][]
-    ).filter((entry): entry is [Health, string] => !!entry[1]),
-  );
+  const summary = $derived(summaryLine(tally([...local, ...remote])));
   const total = $derived(local.length + remote.length);
+  const busy = $derived(isRefreshing());
 
-  async function refreshAll() {
-    await app.run(
-      'refresh-all',
-      async () => {
-        for (const s of local) {
-          if (s.health === 'disabled' || s.collecting) continue;
-          app.snapshot = await backend.refresh(s.id);
-        }
-      },
-      'Collecte terminée.',
-    );
-  }
   const refreshOne = (id: string) =>
     app.run(`refresh:${id}`, async () => (app.snapshot = await backend.refresh(id)));
-  const refreshHub = () =>
-    app.run('hub-test', async () => (app.snapshot = await backend.testHub()), 'Données du Hub actualisées.');
 </script>
 
 <div class="stack page">
@@ -59,21 +33,30 @@
     <div class="stack tight">
       <span class="eyebrow">Aperçu</span>
       <h1>Ce qu’il vous reste</h1>
-      <p class="muted lede">
+      <p class="muted lede" aria-live="polite">
         {#if total === 0}
           Rien à surveiller pour l’instant.
         {:else}
-          {#each summary as [health, text] (health)}
-            <span class="sum {health}"><i aria-hidden="true"></i>{text}</span>
+          <strong class="headline">{summary.headline}</strong>
+          {#each summary.parts as part (part.health)}
+            <span class="part {part.health}">{part.text}</span>
           {/each}
         {/if}
       </p>
     </div>
-    {#if local.length > 0}
-      <button class="btn" type="button" disabled={!canRefresh || app.busy['refresh-all']} onclick={refreshAll}>
-        <Icon name="refresh" size={15} />
-        {app.busy['refresh-all'] ? 'Collecte…' : 'Tout actualiser'}
-      </button>
+    {#if local.length > 0 || hubReady}
+      <div class="stack tight actions">
+        <RefreshButton
+          label="Tout actualiser"
+          busyLabel="Actualisation…"
+          doneLabel="Actualisé"
+          busy={!!app.busy[refreshing.all]}
+          flash={app.flash[refreshing.all]}
+          disabled={busy || (!canCollect && !hubReady)}
+          hint="Relance la collecte des sources locales, puis relit les données déjà collectées par le Hub."
+          onclick={refreshAll}
+        />
+      </div>
     {/if}
   </header>
 
@@ -97,7 +80,21 @@
     <section class="group" aria-labelledby="g-local">
       <div class="group-head">
         <h2 id="g-local">Sur cet ordinateur</h2>
-        <p class="faint small">Lecture seule de votre session Codex · {plural(snapshot.history_count, 'mesure conservée', 'mesures conservées')}</p>
+        <p class="faint small grow">Lecture seule de votre session Codex · {plural(snapshot.history_count, 'mesure conservée', 'mesures conservées')}</p>
+        {#if local.length > 0}
+          <RefreshButton
+            quiet
+            small
+            label="Collecter"
+            busyLabel="Collecte…"
+            doneLabel="Collecté"
+            busy={!!app.busy[refreshing.local]}
+            flash={app.flash[refreshing.local]}
+            disabled={busy || !canCollect}
+            hint="Lance une nouvelle lecture de votre session Codex sur cet ordinateur."
+            onclick={refreshLocal}
+          />
+        {/if}
       </div>
       <div class="cards">
       {#each local as source (source.key)}
@@ -108,7 +105,7 @@
                 class="btn quiet small"
                 type="button"
                 aria-label={`Actualiser ${source.label}`}
-                disabled={source.collecting || snapshot.read_only || app.busy[`refresh:${source.id}`]}
+                disabled={source.collecting || snapshot.read_only || busy || app.busy[`refresh:${source.id}`]}
                 onclick={() => refreshOne(source.id)}
               >
                 <Icon name="refresh" size={15} />
@@ -131,10 +128,19 @@
     <div class="group-head">
       <h2 id="g-hub">Via le Hub</h2>
       {#if hubReady}
-        <p class="faint small">
-          Consulté {ago(snapshot.remote.checked_at, app.now)}
-          <button class="link" type="button" disabled={snapshot.hub_busy || app.busy['hub-test']} onclick={refreshHub}>Actualiser</button>
-        </p>
+        <p class="faint small grow">Consulté {ago(snapshot.remote.checked_at, app.now)} · relit ce que le Hub a déjà collecté</p>
+        <RefreshButton
+          quiet
+          small
+          label="Relire le Hub"
+          busyLabel="Lecture…"
+          doneLabel="Relu"
+          busy={!!app.busy[refreshing.hub] || snapshot.hub_busy}
+          flash={app.flash[refreshing.hub]}
+          disabled={busy}
+          hint="Relit les données déjà collectées par le Hub. Cela ne force pas Claude ni Codex à interroger le fournisseur côté serveur."
+          onclick={rereadHub}
+        />
       {/if}
     </div>
 
@@ -217,32 +223,32 @@
     min-height: 21px;
     display: flex;
     flex-wrap: wrap;
-    gap: 2px 18px;
+    align-items: baseline;
+    gap: 2px 10px;
   }
-  /* Bilan : un point d’état par catégorie, jamais l’accent. */
-  .sum {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
+  /* Bilan : le nombre de sources en titre, puis le détail en texte seul. La couleur ne s'applique
+     qu'aux états à traiter ; « à jour » reste neutre pour ne pas multiplier les repères verts. */
+  .headline {
+    color: var(--text);
+    font-weight: 600;
   }
-  .sum i {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--c, var(--idle));
+  .part {
+    color: var(--text-2);
   }
-  .sum.fresh {
-    --c: var(--ok);
+  .headline:not(:last-child)::after,
+  .part:not(:last-child)::after {
+    content: '·';
+    margin-left: 10px;
+    color: var(--text-3);
   }
-  .sum.stale {
-    --c: var(--warn);
+  .part.stale {
+    color: var(--warn);
   }
-  .sum.error {
-    --c: var(--bad);
+  .part.error {
+    color: var(--bad);
   }
-  .sum.missing i {
-    background: none;
-    border: 1.5px dashed var(--text-3);
+  .actions {
+    align-items: flex-end;
   }
   .welcome {
     display: flex;

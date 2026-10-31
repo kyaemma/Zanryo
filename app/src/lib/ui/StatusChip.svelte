@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { healthLabel, type Health } from '$lib/model';
+  import { healthHint, healthLabel, type Health } from '$lib/model';
 
   let { health }: { health: Health } = $props();
 </script>
 
-<span class="chip {health}"><i aria-hidden="true"></i>{healthLabel[health]}</span>
+<span class="chip {health}" title={healthHint[health]}><i aria-hidden="true"></i>{healthLabel[health]}</span>
 
 <style>
-  /* Pastille d’état : vert frais, ambre périmé, rouge en échec, gris sans mesure ou désactivé. */
+  /* Pastille d’état : vert à jour, ambre données anciennes, rouge en échec, gris en attente ou désactivé. */
   .chip {
     --c: var(--idle);
     display: inline-flex;
@@ -29,8 +29,11 @@
     border-radius: 50%;
     background: var(--c);
   }
+  /* Tout va bien : l'indicateur se fait discret pour que les états à traiter ressortent. */
   .fresh {
     --c: var(--ok);
+    border-color: transparent;
+    background: transparent;
   }
   .stale {
     --c: var(--warn);

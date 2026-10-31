@@ -1364,3 +1364,222 @@ async fn confirmed_import_replaces_settings_and_requires_hub_reactivation() {
     assert!(snapshot.sources[0].latest.is_none());
     assert_eq!(snapshot.config.hub.url, config.hub.url);
 }
+
+fn remote_source(id: &str, label: &str) -> hub::RemoteSource {
+    hub::RemoteSource {
+        id: id.into(),
+        label: label.into(),
+        provider: "codex".into(),
+        origin: "hub".into(),
+        last_observed: None,
+        last_attempt: None,
+        error: None,
+    }
+}
+async fn hub_ready(r: &Runtime, key: &str, sources: &[(&str, &str)]) {
+    let mut s = r.state.lock().await;
+    s.data.config.hub = HubConfig {
+        url: "https://fixture-hub.invalid".into(),
+        enabled: true,
+        ..Default::default()
+    };
+    s.key = Some(zeroize::Zeroizing::new(key.into()));
+    s.remote = Remote {
+        sources: sources.iter().map(|(i, l)| remote_source(i, l)).collect(),
+        ..Default::default()
+    };
+}
+
+#[tokio::test]
+async fn local_rename_keeps_identity_history_and_collection_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let a = source(String::new(), None);
+    let mut b = source(String::new(), None);
+    b.label = "Codex VM".into();
+    r.save_config(Config {
+        sources: vec![a.clone(), b.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let measured = observation();
+    {
+        let mut s = r.state.lock().await;
+        s.data.records.push(Record {
+            source_id: a.id.clone(),
+            identity: Some("f".repeat(64)),
+            latest: Some(Observation {
+                source_id: "f".repeat(64),
+                ..measured.clone()
+            }),
+            last_attempt: Some(Utc::now()),
+            error: None,
+        });
+        s.data.history.push(measured.clone());
+        s.data.pending.push(Pending {
+            observation: measured.clone(),
+            attempts: 0,
+            next_attempt: Utc::now(),
+            blocked: false,
+            error: None,
+        });
+    }
+    r.rename_source(&a.id, "  Codex bureau ").await.unwrap();
+    let snap = r.snapshot().await;
+    assert_eq!(snap.config.sources[0].label, "Codex bureau");
+    assert_eq!(snap.config.sources[0].id, a.id);
+    // Same identity, same measure, no spurious "settings changed" error, history and queue intact.
+    assert_eq!(
+        snap.sources[0].identity.as_deref(),
+        Some("f".repeat(64).as_str())
+    );
+    assert!(snap.sources[0].latest.is_some());
+    assert!(snap.sources[0].error.is_none());
+    assert!(matches!(snap.sources[0].freshness, Freshness::Fresh));
+    assert_eq!((snap.history_count, snap.pending_count), (1, 1));
+    // Case-insensitive duplicates and invalid labels are refused; renaming to the same name is a no-op.
+    assert!(
+        r.rename_source(&b.id, "codex BUREAU")
+            .await
+            .unwrap_err()
+            .contains("déjà ce nom")
+    );
+    assert!(r.rename_source(&b.id, "   ").await.is_err());
+    assert!(r.rename_source(&b.id, &"é".repeat(61)).await.is_err());
+    assert!(
+        r.rename_source("absent", "Nom")
+            .await
+            .unwrap_err()
+            .contains("inconnue")
+    );
+    r.rename_source(&a.id, "Codex bureau").await.unwrap();
+    // A label-only save from the configuration path does not taint the measure either.
+    let mut config = r.snapshot().await.config;
+    config.sources[0].label = "Autre libellé".into();
+    r.save_config(config).await.unwrap();
+    assert!(r.snapshot().await.sources[0].error.is_none());
+    // A real settings change still requires re-verification.
+    let mut config = r.snapshot().await.config;
+    config.sources[0].binary = "other".into();
+    r.save_config(config).await.unwrap();
+    assert!(r.snapshot().await.sources[0].error.is_some());
+    // Persisted: a restart sees the new name.
+    let reopened = Runtime::test(Storage {
+        path: dir.path().join("zanryo-v1.json"),
+    });
+    assert_eq!(
+        reopened.snapshot().await.config.sources[0].label,
+        "Autre libellé"
+    );
+}
+
+#[tokio::test]
+async fn hub_alias_is_local_scoped_and_never_renames_the_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let sources = [("codex-vm", "Codex VM"), ("claude-vm", "Claude VM")];
+    // Without a connected Hub nothing can be aliased.
+    assert!(
+        r.set_hub_alias("codex-vm", Some("Mon Codex"))
+            .await
+            .is_err()
+    );
+    hub_ready(&r, KEY_A, &sources).await;
+    assert!(
+        r.set_hub_alias("absent", Some("X"))
+            .await
+            .unwrap_err()
+            .contains("inconnue")
+    );
+    assert!(r.set_hub_alias("../x", Some("X")).await.is_err());
+    r.set_hub_alias("codex-vm", Some(" Codex serveur "))
+        .await
+        .unwrap();
+    let snap = r.snapshot().await;
+    assert_eq!(snap.hub_aliases.len(), 1);
+    assert_eq!(snap.hub_aliases[0].source_id, "codex-vm");
+    assert_eq!(snap.hub_aliases[0].label, "Codex serveur");
+    // The original Hub label stays available and untouched in the remote cache.
+    assert_eq!(snap.remote.sources[0].label, "Codex VM");
+    // Duplicates are checked against what is displayed.
+    assert!(
+        r.set_hub_alias("claude-vm", Some("codex SERVEUR"))
+            .await
+            .is_err()
+    );
+    r.set_hub_alias("claude-vm", Some("Codex VM"))
+        .await
+        .expect("the original name of an aliased source is free");
+    // A source whose alias equals its original label simply has no alias.
+    r.set_hub_alias("claude-vm", Some("Claude VM"))
+        .await
+        .unwrap();
+    assert_eq!(r.snapshot().await.hub_aliases.len(), 1);
+    // Another key means another space: the alias is neither shown nor reused there.
+    r.state.lock().await.key = Some(zeroize::Zeroizing::new(KEY_B.into()));
+    assert!(r.snapshot().await.hub_aliases.is_empty());
+    {
+        let mut s = r.state.lock().await;
+        s.data.config.hub.url = "https://another-hub.invalid".into();
+        s.key = Some(zeroize::Zeroizing::new(KEY_A.into()));
+    }
+    assert!(r.snapshot().await.hub_aliases.is_empty());
+    r.state.lock().await.data.config.hub.url = "https://fixture-hub.invalid".into();
+    assert_eq!(r.snapshot().await.hub_aliases.len(), 1);
+    // Disabling the Hub hides aliases with its sources; the stored alias is kept for later.
+    r.state.lock().await.data.config.hub.enabled = false;
+    assert!(r.snapshot().await.hub_aliases.is_empty());
+    r.state.lock().await.data.config.hub.enabled = true;
+    // Persisted in the app JSON, without any key material.
+    let text = std::fs::read_to_string(dir.path().join("zanryo-v1.json")).unwrap();
+    assert!(text.contains("hub_aliases") && text.contains("Codex serveur"));
+    assert!(!text.contains(KEY_A));
+    let reopened = Runtime::test(Storage {
+        path: dir.path().join("zanryo-v1.json"),
+    });
+    assert_eq!(reopened.state.lock().await.data.hub_aliases.len(), 1);
+    // Clearing restores the Hub label.
+    r.set_hub_alias("codex-vm", None).await.unwrap();
+    assert!(r.snapshot().await.hub_aliases.is_empty());
+}
+
+#[tokio::test]
+async fn import_forgets_hub_aliases_and_invalid_aliases_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    hub_ready(&r, KEY_A, &[("codex-vm", "Codex VM")]).await;
+    r.set_hub_alias("codex-vm", Some("Alias")).await.unwrap();
+    assert_eq!(r.state.lock().await.data.hub_aliases.len(), 1);
+    r.import(&serde_json::to_string(&Config::default()).unwrap(), true)
+        .await
+        .unwrap();
+    assert!(r.state.lock().await.data.hub_aliases.is_empty());
+    let alias = HubAlias {
+        scope: "a".repeat(64),
+        source_id: "codex-vm".into(),
+        label: "Alias".into(),
+    };
+    let mut data = Data {
+        hub_aliases: vec![alias.clone()],
+        ..Default::default()
+    };
+    data.validate().unwrap();
+    data.hub_aliases.push(alias.clone());
+    assert!(data.validate().is_err(), "duplicate alias");
+    data.hub_aliases = vec![HubAlias {
+        label: " padded ".into(),
+        ..alias.clone()
+    }];
+    assert!(data.validate().is_err());
+    data.hub_aliases = vec![HubAlias {
+        scope: "short".into(),
+        ..alias
+    }];
+    assert!(data.validate().is_err());
+    // Files written before aliases existed still load.
+    let mut old = serde_json::to_value(Data::default()).unwrap();
+    old.as_object_mut().unwrap().remove("hub_aliases");
+    let legacy: Data = serde_json::from_value(old).unwrap();
+    legacy.validate().unwrap();
+}

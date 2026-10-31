@@ -56,7 +56,8 @@
       app.fail('Le libellé doit contenir entre 1 et 120 octets.');
       return;
     }
-    await patch((s) => (s.label = label.trim()), 'Libellé enregistré.');
+    const done = await app.run(`source:${id}`, async () => (app.snapshot = await backend.renameSource(id, label.trim())), 'Libellé enregistré.');
+    if (!done) label = view.source.label;
   }
   const refresh = () => app.run(`refresh:${id}`, async () => (app.snapshot = await backend.refresh(id)));
   const remove = () =>
@@ -104,7 +105,7 @@
     <Toggle
       checked={view.source.enabled}
       label="Collecte activée"
-      hint={view.source.enabled ? 'Relevée selon l’intervalle des réglages.' : 'En pause : la dernière mesure est conservée comme périmée.'}
+      hint={view.source.enabled ? 'Relevée selon l’intervalle des réglages.' : 'En pause : la dernière mesure est conservée, signalée comme ancienne.'}
       disabled={readOnly || app.busy[`source:${id}`]}
       onchange={(value) => patch((s) => (s.enabled = value), value ? 'Source activée.' : 'Source désactivée.')}
     />

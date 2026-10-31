@@ -2,7 +2,7 @@
 
 L’interface Svelte V1 consomme ce contrat et reste remplaçable. Le contrat public est `app/src/lib/backend.ts` ;
 collecteur, persistance et planificateur résident dans `app/src-tauri/src/`.
-Le Hub Go reste inchangé.
+Le Hub Go expose son propre contrat HTTP ; les fonctions et commandes Desktop disponibles sont précisées ci-dessous.
 
 ## Utilisation depuis Svelte
 
@@ -232,6 +232,8 @@ Les appels suivants exigent un Hub activé et sa clé déjà configurée. Ils ut
 L'ID contient 1 à 64 caractères ASCII alphanumériques, point, tiret ou souligné ; `.` et `..` sont interdits. Libellé : 1 à 120 octets, sans caractères de contrôle ni espaces aux extrémités. Les états Device Code sont `idle`, `starting`, `pending`, `cancelling`, `cancelled`, `finalizing`, `succeeded`, `expired`, `failed`. `idle` après redémarrage signifie absence de tentative courante, pas déconnexion. En `pending`, `verification_url`, `user_code` et `expires_at` sont disponibles ; ils sont temporaires, à afficher sans journalisation ni persistance. L'utilisatrice approuve elle-même dans son navigateur. Sonder uniquement pendant l'écran d'autorisation, à cadence raisonnable, sans relancer automatiquement le démarrage ; un 429 impose d'attendre. Un 409 peut signaler une tentative active ou une finalisation déjà engagée. 401 indique une clé invalide ou révoquée, 404 une source absente ; délais, 429 et 5xx peuvent être temporaires.
 
 `HubAlertSettings` contient `source` (`none`, `environment`, `space`), `threshold` et les booléens `discord_configured`, `telegram_configured`. Les secrets existants ne sont jamais renvoyés. `HubAlertPatch` accepte `threshold` (> 0 et ≤ 100), `discord_webhook?: string | null` et `telegram?: {token: string; chat_id: string} | null` : champ absent inchangé, `null` désactive, remplacement Telegram avec les deux champs. Le premier PATCH crée une configuration d'espace qui remplace les réglages d'environnement effectifs. Ne pas conserver les valeurs saisies ni les inclure dans les journaux ou exports.
+
+Le Hub HTTP documente aussi `POST /v1/alert-settings/test`, qui envoie un message fixe à une seule destination configurée. Cette route n'est pas encore représentée par une fonction TypeScript ou une commande Tauri/IPC ; ne pas la considérer comme disponible dans le contrat Desktop. Une intégration future doit traiter un `404`/`405` d'un ancien Hub comme « fonctionnalité indisponible », sans fallback vers `POST /v1/observations` ou une alerte réelle, et ne jamais relancer automatiquement un POST de test. Voir la [référence HTTP des notifications Hub](hub-notifications-api.md) pour les statuts, limites et règles exactes.
 
 Exemple minimal (gérer les erreurs et nettoyer les valeurs temporaires à la fermeture de l'écran) :
 

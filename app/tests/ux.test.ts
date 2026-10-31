@@ -79,15 +79,28 @@ describe('résumé de l’aperçu', () => {
     // Trois sources, trois fenêtres au total : le titre dit « 3 sources suivies ».
     assert.equal(all.reduce((n, s) => n + s.gauges.length, 0), 3);
     const line = summaryLine(tally(all));
-    assert.equal(line.headline, '3 sources suivies');
-    assert.deepEqual(line.parts.map((p) => p.text), ['3 à jour']);
+    // Tout est frais : une seule phrase globale, sans détail par catégorie ni par source.
+    assert.equal(line.headline, 'Toutes les sources sont à jour');
+    assert.equal(line.allFresh, true);
+    assert.deepEqual(line.parts, []);
+    assert.equal(summaryLine(tally(all), true).headline, 'Tout est à jour');
+    // Une source ancienne ou en erreur ne permet jamais ce message.
+    const mixed = tally([...all, { health: 'stale' } as QuotaSource]);
+    assert.equal(summaryLine(mixed).allFresh, false);
+    assert.equal(summaryLine(mixed).headline, '4 sources suivies');
   });
 
   test('états mixtes, désactivées exclues des sources suivies', () => {
     const line = summaryLine(tally(sources(['fresh', 'fresh', 'stale', 'missing', 'error', 'disabled'])));
     assert.equal(line.headline, '5 sources suivies');
     assert.deepEqual(line.parts.map((p) => p.text), ['2 à jour', '1 avec données anciennes', '1 en attente', '1 en erreur', '1 désactivée']);
-    assert.equal(summaryLine(tally(sources(['fresh']))).headline, '1 source suivie');
+    assert.equal(summaryLine(tally(sources(['fresh']))).headline, 'Toutes les sources sont à jour');
+    // Désactivée : jamais présentée comme fraîche, mais elle n’empêche pas le message global des sources suivies.
+    const withOff = summaryLine(tally(sources(['fresh', 'disabled'])));
+    assert.equal(withOff.headline, 'Toutes les sources sont à jour');
+    assert.deepEqual(withOff.parts.map((p) => p.text), ['1 désactivée']);
+    for (const bad of ['stale', 'missing', 'error'] as const) assert.equal(summaryLine(tally(sources(['fresh', bad]))).allFresh, false);
+    assert.equal(summaryLine(tally(sources(['stale']))).headline, '1 source suivie');
     assert.equal(summaryLine(tally(sources(['disabled', 'disabled']))).headline, 'Aucune source suivie');
     assert.equal(summaryLine(tally([])).parts.length, 0);
   });

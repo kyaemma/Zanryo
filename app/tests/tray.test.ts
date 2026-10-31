@@ -54,6 +54,7 @@ describe('mini-fenêtre de la zone de notification', () => {
   test('résume les sources locales et du Hub avec le même vocabulaire que l’application', () => {
     const view = trayView(snapshot(), NOW);
     assert.equal(view.headline, '3 sources suivies');
+    assert.equal(view.allFresh, false);
     assert.deepEqual(view.attention, ['1 avec données anciennes']);
     assert.deepEqual(view.rows.map((r) => [r.label, r.origin, r.health]), [
       ['Codex Windows', 'local', 'fresh'],
@@ -61,6 +62,9 @@ describe('mini-fenêtre de la zone de notification', () => {
       ['Codex VM', 'hub', 'stale'],
     ]);
     assert.equal(view.notice, null);
+    // Tout frais : titre court, aucun détail d’anomalie.
+    const fresh = trayView(snapshot({ remote: { ...snapshot().remote, latest: snapshot().remote.latest.map((w) => ({ ...w, status: 'ok' as const })) } }), NOW);
+    assert.deepEqual([fresh.headline, fresh.allFresh, fresh.attention], ['Tout est à jour', true, []]);
   });
 
   test('libellés personnalisés : alias du Hub et nom local, jamais l’original', () => {
@@ -102,7 +106,7 @@ describe('mini-fenêtre de la zone de notification', () => {
     ]) {
       const view = trayView(hidden, NOW);
       assert.deepEqual(view.rows.map((r) => r.label), ['Codex Windows']);
-      assert.equal(view.headline, '1 source suivie');
+      assert.equal(view.headline, 'Tout est à jour');
       assert.equal(view.notice, null);
     }
   });

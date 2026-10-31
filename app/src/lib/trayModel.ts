@@ -63,6 +63,8 @@ export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_G
 
 export interface TrayView {
   headline: string;
+  /** Rien à signaler : le titre suffit, aucun indicateur par source n’est affiché. */
+  allFresh: boolean;
   /** Détail des états à traiter ; « à jour » seul n’est pas répété. */
   attention: string[];
   rows: TrayRow[];
@@ -75,11 +77,11 @@ export function trayView(snapshot: Snapshot, now: number): TrayView {
   // Sans Hub activé et clé en mémoire, ses sources ne sont pas montrées : même règle que l’aperçu.
   const remote = hubConfigured(snapshot) ? remoteSources(snapshot) : [];
   const all = [...local, ...remote];
-  const line = summaryLine(tally(all));
+  const line = summaryLine(tally(all), true);
   const attention = line.parts.filter((p) => p.health !== 'fresh').map((p) => p.text);
   let notice: TrayView['notice'] = null;
   if (snapshot.storage_error) notice = { kind: 'bad', text: 'Stockage en erreur : les données existantes sont conservées.' };
   else if (remote.length > 0 && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable : dernières valeurs connues.' };
   else if (hubConfigured(snapshot) && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable.' };
-  return { headline: line.headline, attention, rows: all.map((s) => trayRow(s, now)), notice };
+  return { headline: line.headline, allFresh: line.allFresh, attention, rows: all.map((s) => trayRow(s, now)), notice };
 }

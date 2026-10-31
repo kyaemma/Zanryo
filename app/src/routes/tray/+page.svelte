@@ -97,7 +97,7 @@
     {#if view}
       <p class="headline" aria-live="polite">
         <strong>{view.headline}</strong>
-        {#if view.attention.length}<span class="attn">{view.attention.join(' · ')}</span>{:else if view.rows.length}<span class="calm">tout est à jour</span>{/if}
+        {#if view.attention.length}<span class="attn">{view.attention.join(' · ')}</span>{/if}
       </p>
     {/if}
   </header>
@@ -123,7 +123,7 @@
           <div class="body">
             <div class="line">
               <h2 title={row.label}>{row.label}</h2>
-              <StatusChip health={row.health} />
+              {#if row.health !== 'fresh'}<StatusChip health={row.health} />{/if}
             </div>
             <p class="meta">
               <span class="orig"><Icon name={row.origin === 'local' ? 'sources' : 'hub'} size={11} />{originNote[row.origin]}</span>
@@ -204,9 +204,6 @@
   }
   .attn {
     color: var(--warn);
-  }
-  .calm {
-    color: var(--text-3);
   }
   .notice {
     display: flex;

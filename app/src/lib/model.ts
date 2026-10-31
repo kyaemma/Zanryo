@@ -159,21 +159,36 @@ export function tally(sources: QuotaSource[]): Tally {
 const count = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 export interface SummaryLine {
-  /** « 3 sources suivies » */
+  /** « 3 sources suivies », ou « Toutes les sources sont à jour » quand rien n’est à signaler. */
   headline: string;
+  /** Toutes les sources suivies sont à jour : aucune anomalie à détailler. */
+  allFresh: boolean;
   /** Détail d’état, du plus rassurant au plus urgent ; vide si tout est dans le titre. */
   parts: { health: Health; text: string }[];
 }
 
-export function summaryLine(t: Tally): SummaryLine {
-  const headline = t.tracked > 0 ? count(t.tracked, 'source suivie', 'sources suivies') : t.disabled > 0 ? 'Aucune source suivie' : 'Rien à suivre pour l’instant';
+/**
+ * `short` : version brève pour le tray. Les sources désactivées ne sont pas « suivies » : elles ne
+ * rendent pas le résumé inexact, mais restent mentionnées à part.
+ */
+export function summaryLine(t: Tally, short = false): SummaryLine {
+  const allFresh = t.tracked > 0 && t.fresh === t.tracked;
+  const headline = allFresh
+    ? short
+      ? 'Tout est à jour'
+      : 'Toutes les sources sont à jour'
+    : t.tracked > 0
+      ? count(t.tracked, 'source suivie', 'sources suivies')
+      : t.disabled > 0
+        ? 'Aucune source suivie'
+        : 'Rien à suivre pour l’instant';
   const parts: SummaryLine['parts'] = [];
-  if (t.fresh) parts.push({ health: 'fresh', text: `${t.fresh} à jour` });
+  if (t.fresh && !allFresh) parts.push({ health: 'fresh', text: `${t.fresh} à jour` });
   if (t.stale) parts.push({ health: 'stale', text: `${t.stale} avec données anciennes` });
   if (t.missing) parts.push({ health: 'missing', text: `${t.missing} en attente` });
   if (t.error) parts.push({ health: 'error', text: `${t.error} en erreur` });
   if (t.disabled) parts.push({ health: 'disabled', text: count(t.disabled, 'désactivée', 'désactivées') });
-  return { headline, parts };
+  return { headline, allFresh, parts };
 }
 
 export type HubState = 'connected' | 'down' | 'off';

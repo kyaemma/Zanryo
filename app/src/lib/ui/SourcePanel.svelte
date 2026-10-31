@@ -61,7 +61,8 @@
     </div>
     <div class="row">
       {#if source.collecting}<span class="busy"><Icon name="refresh" size={14} />Collecte…</span>{/if}
-      <StatusChip health={source.health} />
+      <!-- Un statut n’apparaît que lorsqu’il y a quelque chose à signaler ; l’aperçu résume la fraîcheur globale. -->
+      {#if source.health !== 'fresh'}<StatusChip health={source.health} />{/if}
       {@render actions?.()}
     </div>
   </header>

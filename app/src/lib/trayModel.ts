@@ -1,7 +1,7 @@
 import type { Snapshot } from './backend';
 import { ago, windowLength } from './format';
 import { describeGauge, type Level } from './gauge';
-import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type Origin, type QuotaSource } from './model';
+import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
 
 /**
  * Vue compacte pour la mini-fenêtre de la zone de notification. Elle lit le même snapshot que
@@ -62,11 +62,8 @@ export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_G
 }
 
 export interface TrayView {
-  headline: string;
-  /** Rien à signaler : le titre suffit, aucun indicateur par source n’est affiché. */
-  allFresh: boolean;
-  /** Détail des états à traiter ; « à jour » seul n’est pas répété. */
-  attention: string[];
+  /** Résumé global (rond + phrase courte) ; aucun indicateur n’est répété par source tant que tout est à jour. */
+  summary: SummaryLine;
   rows: TrayRow[];
   /** Avertissement de connexion à afficher en tête, jamais un secret. */
   notice: { kind: 'warn' | 'bad'; text: string } | null;
@@ -78,10 +75,9 @@ export function trayView(snapshot: Snapshot, now: number): TrayView {
   const remote = hubConfigured(snapshot) ? remoteSources(snapshot) : [];
   const all = [...local, ...remote];
   const line = summaryLine(tally(all), true);
-  const attention = line.parts.filter((p) => p.health !== 'fresh').map((p) => p.text);
   let notice: TrayView['notice'] = null;
   if (snapshot.storage_error) notice = { kind: 'bad', text: 'Stockage en erreur : les données existantes sont conservées.' };
   else if (remote.length > 0 && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable : dernières valeurs connues.' };
   else if (hubConfigured(snapshot) && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable.' };
-  return { headline: line.headline, allFresh: line.allFresh, attention, rows: all.map((s) => trayRow(s, now)), notice };
+  return { summary: line, rows: all.map((s) => trayRow(s, now)), notice };
 }

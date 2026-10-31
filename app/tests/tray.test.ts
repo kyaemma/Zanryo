@@ -53,9 +53,8 @@ const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot =>
 describe('mini-fenêtre de la zone de notification', () => {
   test('résume les sources locales et du Hub avec le même vocabulaire que l’application', () => {
     const view = trayView(snapshot(), NOW);
-    assert.equal(view.headline, '3 sources suivies');
-    assert.equal(view.allFresh, false);
-    assert.deepEqual(view.attention, ['1 avec données anciennes']);
+    assert.deepEqual([view.summary.headline, view.summary.tone], ['1 source à vérifier', 'bad']);
+    assert.deepEqual(view.summary.parts.map((p) => p.text), ['1 avec données anciennes']);
     assert.deepEqual(view.rows.map((r) => [r.label, r.origin, r.health]), [
       ['Codex Windows', 'local', 'fresh'],
       ['Claude VM', 'hub', 'fresh'],
@@ -64,7 +63,9 @@ describe('mini-fenêtre de la zone de notification', () => {
     assert.equal(view.notice, null);
     // Tout frais : titre court, aucun détail d’anomalie.
     const fresh = trayView(snapshot({ remote: { ...snapshot().remote, latest: snapshot().remote.latest.map((w) => ({ ...w, status: 'ok' as const })) } }), NOW);
-    assert.deepEqual([fresh.headline, fresh.allFresh, fresh.attention], ['Tout est à jour', true, []]);
+    assert.deepEqual([fresh.summary.headline, fresh.summary.tone, fresh.summary.parts], ['Tout est à jour', 'ok', []]);
+    // Aucun statut individuel n’est attendu : seules les lignes non nominales en portent un.
+    assert.deepEqual(fresh.rows.map((r) => r.health), ['fresh', 'fresh', 'fresh']);
   });
 
   test('libellés personnalisés : alias du Hub et nom local, jamais l’original', () => {
@@ -106,7 +107,7 @@ describe('mini-fenêtre de la zone de notification', () => {
     ]) {
       const view = trayView(hidden, NOW);
       assert.deepEqual(view.rows.map((r) => r.label), ['Codex Windows']);
-      assert.equal(view.headline, 'Tout est à jour');
+      assert.equal(view.summary.headline, 'Tout est à jour');
       assert.equal(view.notice, null);
     }
   });
@@ -115,13 +116,13 @@ describe('mini-fenêtre de la zone de notification', () => {
     const many = snapshot({ sources: Array.from({ length: 12 }, (_, i) => local(`s${i}`, `Source ${i}`)) });
     const view = trayView(many, NOW);
     assert.equal(view.rows.length, 14);
-    assert.equal(view.headline, '14 sources suivies');
+    assert.equal(view.summary.headline, '1 source à vérifier');
   });
 
   test('aucune source : état vide sans chiffres fictifs ; stockage en erreur signalé', () => {
     const empty = trayView(snapshot({ sources: [], has_hub_key: false }), NOW);
     assert.equal(empty.rows.length, 0);
-    assert.equal(empty.headline, 'Rien à suivre pour l’instant');
+    assert.deepEqual([empty.summary.headline, empty.summary.tone], ['Rien à suivre pour l’instant', 'none']);
     const broken = trayView(snapshot({ storage_error: 'Fichier illisible' }), NOW);
     assert.equal(broken.notice?.kind, 'bad');
   });

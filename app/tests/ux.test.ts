@@ -73,36 +73,35 @@ describe('vocabulaire d’état', () => {
 describe('résumé de l’aperçu', () => {
   const sources = (health: Health[]) => health.map((h) => ({ health: h }) as QuotaSource);
 
-  test('compte les sources suivies, pas les fenêtres de quota', () => {
+  test('tout frais : une phrase globale et un rond vert, sans détail ni indicateur par source', () => {
     const snap = snapshot({ sources: [view('l', 'Codex bureau')] });
     const all = [...localSources(snap), ...remoteSources(snap)];
-    // Trois sources, trois fenêtres au total : le titre dit « 3 sources suivies ».
+    // Trois sources, trois fenêtres : on compte des sources, jamais des fenêtres.
     assert.equal(all.reduce((n, s) => n + s.gauges.length, 0), 3);
     const line = summaryLine(tally(all));
-    // Tout est frais : une seule phrase globale, sans détail par catégorie ni par source.
-    assert.equal(line.headline, 'Toutes les sources sont à jour');
-    assert.equal(line.allFresh, true);
-    assert.deepEqual(line.parts, []);
+    assert.deepEqual([line.headline, line.tone, line.allFresh, line.parts], ['Toutes les sources sont à jour', 'ok', true, []]);
     assert.equal(summaryLine(tally(all), true).headline, 'Tout est à jour');
-    // Une source ancienne ou en erreur ne permet jamais ce message.
-    const mixed = tally([...all, { health: 'stale' } as QuotaSource]);
-    assert.equal(summaryLine(mixed).allFresh, false);
-    assert.equal(summaryLine(mixed).headline, '4 sources suivies');
   });
 
-  test('états mixtes, désactivées exclues des sources suivies', () => {
-    const line = summaryLine(tally(sources(['fresh', 'fresh', 'stale', 'missing', 'error', 'disabled'])));
-    assert.equal(line.headline, '5 sources suivies');
-    assert.deepEqual(line.parts.map((p) => p.text), ['2 à jour', '1 avec données anciennes', '1 en attente', '1 en erreur', '1 désactivée']);
-    assert.equal(summaryLine(tally(sources(['fresh']))).headline, 'Toutes les sources sont à jour');
-    // Désactivée : jamais présentée comme fraîche, mais elle n’empêche pas le message global des sources suivies.
+  test('au moins une source non fraîche : rond rouge et « N sources à vérifier », jamais « à jour »', () => {
+    const mixed = summaryLine(tally(sources(['fresh', 'fresh', 'stale', 'missing', 'error', 'disabled'])));
+    assert.deepEqual([mixed.headline, mixed.tone, mixed.allFresh], ['3 sources à vérifier', 'bad', false]);
+    assert.deepEqual(mixed.parts.map((p) => p.text), ['1 avec données anciennes', '1 en attente', '1 en erreur', '1 désactivée']);
+    for (const bad of ['stale', 'missing', 'error'] as const) {
+      const one = summaryLine(tally(sources(['fresh', 'fresh', bad])));
+      assert.deepEqual([one.headline, one.tone, one.allFresh], ['1 source à vérifier', 'bad', false]);
+      assert.equal(summaryLine(tally(sources([bad])), true).headline, '1 source à vérifier');
+    }
+  });
+
+  test('désactivée : jamais présentée comme fraîche, sans rendre le résumé des sources suivies inexact', () => {
     const withOff = summaryLine(tally(sources(['fresh', 'disabled'])));
-    assert.equal(withOff.headline, 'Toutes les sources sont à jour');
+    assert.deepEqual([withOff.headline, withOff.tone], ['Toutes les sources sont à jour', 'ok']);
     assert.deepEqual(withOff.parts.map((p) => p.text), ['1 désactivée']);
-    for (const bad of ['stale', 'missing', 'error'] as const) assert.equal(summaryLine(tally(sources(['fresh', bad]))).allFresh, false);
-    assert.equal(summaryLine(tally(sources(['stale']))).headline, '1 source suivie');
-    assert.equal(summaryLine(tally(sources(['disabled', 'disabled']))).headline, 'Aucune source suivie');
-    assert.equal(summaryLine(tally([])).parts.length, 0);
+    const off = summaryLine(tally(sources(['disabled', 'disabled'])));
+    assert.deepEqual([off.headline, off.tone], ['Aucune source suivie', 'none']);
+    const none = summaryLine(tally([]));
+    assert.deepEqual([none.tone, none.parts.length], ['none', 0]);
   });
 
   test('pied de navigation : sources locales activées et Hub, sans mélanger fraîcheur et activité', () => {

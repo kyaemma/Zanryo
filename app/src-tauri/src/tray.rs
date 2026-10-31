@@ -81,10 +81,9 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .item(&quit)
         .build()?;
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .ok_or_else(|| tauri::Error::AssetNotFound("icône de la zone de notification".into()))?;
+    // Dedicated asset: the bare mark without background, cropped tight so it reads at 16–24 px.
+    // The application icon (icons/icon.*) is untouched.
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip("Zanryo")

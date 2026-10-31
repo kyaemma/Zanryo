@@ -159,36 +159,39 @@ export function tally(sources: QuotaSource[]): Tally {
 const count = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 export interface SummaryLine {
-  /** « 3 sources suivies », ou « Toutes les sources sont à jour » quand rien n’est à signaler. */
+  /** « Toutes les sources sont à jour », ou « 2 sources à vérifier » dès qu’une source n’est pas fraîche. */
   headline: string;
+  /** Couleur du rond global : vert tout frais, rouge au moins une anomalie, aucun s’il n’y a rien à suivre. */
+  tone: 'ok' | 'bad' | 'none';
   /** Toutes les sources suivies sont à jour : aucune anomalie à détailler. */
   allFresh: boolean;
-  /** Détail d’état, du plus rassurant au plus urgent ; vide si tout est dans le titre. */
+  /** Détail des états non nominaux (jamais « à jour ») ; les sources désactivées y figurent à part. */
   parts: { health: Health; text: string }[];
 }
 
 /**
- * `short` : version brève pour le tray. Les sources désactivées ne sont pas « suivies » : elles ne
- * rendent pas le résumé inexact, mais restent mentionnées à part.
+ * Résumé global de fraîcheur. `short` : version brève pour le tray. Une source ancienne, en attente ou
+ * en erreur compte toujours comme « à vérifier » ; une source désactivée n’est pas suivie, elle est
+ * seulement mentionnée.
  */
 export function summaryLine(t: Tally, short = false): SummaryLine {
   const allFresh = t.tracked > 0 && t.fresh === t.tracked;
+  const toCheck = t.stale + t.missing + t.error;
   const headline = allFresh
     ? short
       ? 'Tout est à jour'
       : 'Toutes les sources sont à jour'
-    : t.tracked > 0
-      ? count(t.tracked, 'source suivie', 'sources suivies')
+    : toCheck > 0
+      ? count(toCheck, 'source à vérifier', 'sources à vérifier')
       : t.disabled > 0
         ? 'Aucune source suivie'
         : 'Rien à suivre pour l’instant';
   const parts: SummaryLine['parts'] = [];
-  if (t.fresh && !allFresh) parts.push({ health: 'fresh', text: `${t.fresh} à jour` });
   if (t.stale) parts.push({ health: 'stale', text: `${t.stale} avec données anciennes` });
   if (t.missing) parts.push({ health: 'missing', text: `${t.missing} en attente` });
   if (t.error) parts.push({ health: 'error', text: `${t.error} en erreur` });
   if (t.disabled) parts.push({ health: 'disabled', text: count(t.disabled, 'désactivée', 'désactivées') });
-  return { headline, allFresh, parts };
+  return { headline, tone: allFresh ? 'ok' : toCheck > 0 ? 'bad' : 'none', allFresh, parts };
 }
 
 export type HubState = 'connected' | 'down' | 'off';

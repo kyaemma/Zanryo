@@ -5,6 +5,7 @@
   import { percent } from '$lib/format';
   import { providerOf } from '$lib/providers';
   import { trayView } from '$lib/trayModel';
+  import GlobalStatus from '$lib/ui/GlobalStatus.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import ProviderMark from '$lib/ui/ProviderMark.svelte';
   import StatusChip from '$lib/ui/StatusChip.svelte';
@@ -95,10 +96,7 @@
   <header>
     <div class="brand" aria-hidden="true"><span class="sign">残量</span><span class="name">Zanryo</span></div>
     {#if view}
-      <p class="headline" aria-live="polite">
-        <strong>{view.headline}</strong>
-        {#if view.attention.length}<span class="attn">{view.attention.join(' · ')}</span>{/if}
-      </p>
+      <p class="headline" aria-live="polite"><GlobalStatus line={view.summary} /></p>
     {/if}
   </header>
 
@@ -193,17 +191,7 @@
     color: color-mix(in srgb, var(--accent) 16%, var(--text-3));
   }
   .headline {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 10px;
     font-size: 13px;
-  }
-  .headline strong {
-    font-weight: 600;
-  }
-  .attn {
-    color: var(--warn);
   }
   .notice {
     display: flex;

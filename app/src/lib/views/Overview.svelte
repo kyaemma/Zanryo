@@ -4,6 +4,7 @@
   import { ago, plural } from '$lib/format';
   import { hubConfigured, localSources, remoteSources, summaryLine, tally } from '$lib/model';
   import { collectableIds, isRefreshing, refreshAll, refreshing, refreshLocal, rereadHub } from '$lib/refresh';
+  import GlobalStatus from '$lib/ui/GlobalStatus.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import RefreshButton from '$lib/ui/RefreshButton.svelte';
   import SourcePanel from '$lib/ui/SourcePanel.svelte';
@@ -37,10 +38,7 @@
         {#if total === 0}
           Rien à surveiller pour l’instant.
         {:else}
-          <strong class="headline">{summary.headline}</strong>
-          {#each summary.parts as part (part.health)}
-            <span class="part {part.health}">{part.text}</span>
-          {/each}
+          <GlobalStatus line={summary} />
         {/if}
       </p>
     </div>
@@ -225,27 +223,6 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 10px;
-  }
-  /* Bilan : le nombre de sources en titre, puis le détail en texte seul. La couleur ne s'applique
-     qu'aux états à traiter ; « à jour » reste neutre pour ne pas multiplier les repères verts. */
-  .headline {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .part {
-    color: var(--text-2);
-  }
-  .headline:not(:last-child)::after,
-  .part:not(:last-child)::after {
-    content: '·';
-    margin-left: 10px;
-    color: var(--text-3);
-  }
-  .part.stale {
-    color: var(--warn);
-  }
-  .part.error {
-    color: var(--bad);
   }
   .actions {
     align-items: flex-end;

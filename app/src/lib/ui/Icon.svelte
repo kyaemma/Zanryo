@@ -18,7 +18,11 @@
     | 'cloud'
     | 'trash'
     | 'edit'
-    | 'chart';
+    | 'chart'
+    | 'desktop'
+    | 'discord'
+    | 'telegram'
+    | 'send';
 </script>
 
 <script lang="ts">
@@ -41,6 +45,12 @@
     <circle cx="12" cy="12" r="8.5" />
     <path d="M12 3.5a8.5 8.5 0 0 1 8.2 6.3" stroke-width="2.6" />
     <circle cx="12" cy="12" r="3" />
+  {:else if name === 'desktop'}
+    <rect x="3" y="4.5" width="18" height="12" rx="2" /><path d="M8 20h8M12 16.5V20" />
+  {:else if name === 'discord'}
+    <path d="M8 5.5l.7 1M16 5.5l-.7 1M7.5 6.2a17 17 0 0 1 9 0c2.2 2.8 3.2 6 3.5 9.3-1.6 1.3-3.1 1.9-4.5 2.2l-1-1.8M9.5 15.9l-1 1.8A12 12 0 0 1 4 15.5c.3-3.3 1.3-6.5 3.5-9.3ZM8.5 15.5c2.3.9 4.7.9 7 0" /><ellipse cx="8.6" cy="11.6" rx=".8" ry="1.1" /><ellipse cx="15.4" cy="11.6" rx=".8" ry="1.1" />
+  {:else if name === 'telegram' || name === 'send'}
+    <path d="M20.5 3.5L3 10.6l6.8 2.6 2.6 6.8zM9.8 13.2l6.3-6.3" />
   {:else if name === 'sources'}
     <rect x="3.5" y="4.5" width="17" height="6.5" rx="2" />
     <rect x="3.5" y="13" width="17" height="6.5" rx="2" />

@@ -3,6 +3,10 @@
 Application autonome Tauri v2 + Svelte 5 + TypeScript + Rust. Collecte des quotas
 d’abonnement Codex en lecture seule, JSON local et Hub Go facultatif.
 
+Notifications Discord Webhook et Telegram : moteur Rust autonome pour les nouvelles
+collectes locales, ou alertes gérées par le Hub, avec tests explicites et secrets dans
+le coffre système. Voir le [contrat Notifications](../docs/desktop-notifications.md).
+
 ```powershell
 bun install
 bun run tauri dev

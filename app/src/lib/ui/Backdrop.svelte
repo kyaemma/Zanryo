@@ -80,6 +80,14 @@
     --g2x: 22%;
     --g2y: 96%;
   }
+  .backdrop[data-view='notifications'] {
+    --sx: 83%;
+    --sy: 58%;
+    --g1x: 80%;
+    --g1y: 25%;
+    --g2x: 25%;
+    --g2y: 96%;
+  }
   .backdrop[data-view='settings'] {
     --sx: 74%;
     --sy: 42%;

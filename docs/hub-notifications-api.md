@@ -1,6 +1,6 @@
 # Notifications Hub
 
-Ce document décrit les réglages et l'envoi de notifications par le Hub. Les routes exigent la clé Bearer de l'espace ; une clé ne permet d'accéder qu'à son propre espace. La lecture et la modification des réglages sont déjà disponibles dans le contrat Desktop ; seule la route HTTP de test décrite ici n'est pas encore intégrée à une commande IPC.
+Ce document décrit les réglages et l'envoi de notifications par le Hub. Les routes exigent la clé Bearer de l'espace ; une clé ne permet d'accéder qu'à son propre espace. Desktop expose la lecture, la modification et le test explicite des destinations ; voir le [contrat des notifications Desktop](desktop-notifications.md).
 
 Les notifications automatiques déjà configurées continuent d'être gérées par le Hub. Un appel explicite à l'endpoint de test déclenche un vrai envoi au fournisseur. Seule une action explicite de l'utilisateur doit le déclencher : ni l'affichage/lecture des réglages, ni un PATCH, un import, ni une interrogation périodique ne doit appeler cette route.
 
@@ -94,4 +94,4 @@ La limite des tests (60 secondes) est stockée de manière persistante par espac
 
 Les messages d'alertes automatiques distinguent l'origine (`hub` ou `client`) et incluent fournisseur, ID source, compartiment, fenêtre, pourcentage utilisé et seuil (pour l'alerte critique). Ils n'incluent pas le libellé de la source. Le message de test n'inclut aucune donnée d'observation.
 
-Lorsqu'une intégration Desktop sera ajoutée, un Hub antérieur qui ne connaît pas cette route peut répondre `404` ou `405` ; afficher alors la fonctionnalité comme indisponible. Ne pas remplacer cet appel par `POST /v1/observations` ni par un déclenchement d'alerte réelle. Cette route de test n'ajoute pour l'instant aucune commande IPC.
+Un Hub antérieur qui ne connaît pas cette route peut répondre `404` ou `405` ; Desktop affiche alors le test comme indisponible. Il ne remplace jamais cet appel par `POST /v1/observations` ni par un déclenchement d'alerte réelle. La commande IPC `test_hub_alert`, exposée par `backend.testHubAlert(channel)`, n'est appelée que par une action explicite de test et ne fait aucun nouvel essai automatique.

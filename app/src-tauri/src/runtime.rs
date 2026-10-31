@@ -2,6 +2,7 @@ use crate::{
     codex,
     hub::{self, Hub, Remote},
     model::*,
+    notifications::{self, Channel, Delivery},
     storage::Storage,
 };
 use chrono::Utc;
@@ -28,12 +29,18 @@ pub struct State {
     /// Set by the shell once the tray icon exists; never assumed.
     pub tray_available: bool,
     pub tray_popover: bool,
+    pub notification_secrets: notifications::Secrets,
+    pub notification_busy: bool,
+    pub notification_revision: u64,
 }
 pub struct Runtime {
     pub state: Mutex<State>,
     pub storage: Storage,
     pub cancel: CancellationToken,
     app: Option<tauri::AppHandle>,
+    notification_lock: Mutex<()>,
+    #[cfg(test)]
+    pub notification_endpoint: Option<reqwest::Url>,
 }
 #[derive(Serialize)]
 pub struct SourceView {
@@ -72,11 +79,13 @@ pub struct Snapshot {
     pub hub_aliases: Vec<AliasView>,
     pub ui: UiView,
     pub hub_busy: bool,
+    pub hub_revision: u64,
     pub has_hub_key: bool,
     pub key_persisted: bool,
     pub secret_warning: Option<String>,
     pub storage_error: Option<String>,
     pub read_only: bool,
+    pub notifications: notifications::View,
 }
 impl Snapshot {
     /// Tray tooltip: how many sources are tracked and how many deserve a look. Disabled sources and
@@ -135,10 +144,18 @@ impl Runtime {
         let warning = key.as_ref().err().cloned();
         let key = key.unwrap_or(None);
         let key_persisted = key.is_some();
+        let notification_secrets = if load_credential {
+            notifications::Secrets::load(&data.notifications)
+        } else {
+            Default::default()
+        };
         Self {
             storage,
             cancel: CancellationToken::new(),
             app,
+            notification_lock: Mutex::new(()),
+            #[cfg(test)]
+            notification_endpoint: None,
             state: Mutex::new(State {
                 data,
                 collecting: HashSet::new(),
@@ -154,6 +171,9 @@ impl Runtime {
                 collection_revision: 0,
                 tray_available: false,
                 tray_popover: false,
+                notification_secrets,
+                notification_busy: false,
+                notification_revision: 0,
             }),
         }
     }
@@ -251,11 +271,15 @@ impl Runtime {
                 tray_popover: s.tray_popover,
             },
             hub_busy: s.hub_busy,
+            hub_revision: s.hub_revision,
             has_hub_key: s.key.is_some(),
             key_persisted: s.key_persisted,
             secret_warning: s.secret_warning.clone(),
             storage_error: s.storage_error.clone(),
             read_only: s.read_only,
+            notifications: s
+                .notification_secrets
+                .view(&s.data.notifications, s.notification_busy),
         }
     }
     pub async fn save_config(&self, config: Config) -> Result<()> {
@@ -386,6 +410,8 @@ impl Runtime {
         }
         let mut s = self.state.lock().await;
         let old_credential = s.data.credential_ref.clone();
+        let notification_slots =
+            Channel::ALL.map(|c| s.data.notifications.channel(c).credential_ref.clone());
         let mut next = s.data.clone();
         next.config = config;
         for source in &mut next.config.sources {
@@ -398,6 +424,7 @@ impl Runtime {
         next.pending.clear();
         next.hub_aliases.clear();
         next.credential_ref = None;
+        next.notifications = Default::default();
         self.commit(&mut s, next)?;
         s.key = None;
         s.key_persisted = false;
@@ -405,6 +432,16 @@ impl Runtime {
         s.hub_revision += 1;
         s.last_hub_attempt = None;
         s.collection_revision += 1;
+        s.notification_revision += 1;
+        s.notification_secrets = Default::default();
+        for slot in notification_slots.into_iter().flatten() {
+            if hub::store_key(&slot, None).is_err() {
+                s.secret_warning = Some(
+                    "Ancienne destination non supprimée du coffre ; elle n’est plus référencée."
+                        .into(),
+                );
+            }
+        }
         if let Some(slot) = old_credential
             && let Err(e) = hub::store_key(&slot, None)
         {
@@ -652,9 +689,260 @@ impl Runtime {
                 }
             }
         }
+        let observation = next.records[index]
+            .latest
+            .clone()
+            .filter(|_| next.records[index].error.is_none());
         self.commit(&mut s, next)?;
         self.emit();
+        drop(s);
+        if let Some(observation) = observation {
+            self.notify_local(source_id, &observation).await?;
+        }
         Ok(())
+    }
+
+    pub async fn save_notifications(
+        &self,
+        enabled: bool,
+        threshold: f64,
+        recovery: bool,
+    ) -> Result<()> {
+        let mut s = self.state.lock().await;
+        let mut next = s.data.clone();
+        next.notifications.enabled = enabled;
+        next.notifications.threshold = threshold;
+        next.notifications.recovery = recovery;
+        next.notifications.validate()?;
+        self.commit(&mut s, next)?;
+        s.notification_revision += 1;
+        Ok(())
+    }
+    /// A new random vault slot prevents a crash from reviving a previous destination.
+    pub async fn set_notification_destination(
+        &self,
+        input: notifications::DestinationInput,
+    ) -> Result<()> {
+        let destination = input.checked()?;
+        let mut s = self.state.lock().await;
+        if s.read_only {
+            return Err("Stockage en lecture seule ; destination inchangée.".into());
+        }
+        let channel = input.channel;
+        let same_destination = s.notification_secrets.get(channel) == Some(&destination);
+        let old_slot = s.data.notifications.channel(channel).credential_ref.clone();
+        let slot = input.remember.then(id);
+        if let Some(slot) = &slot {
+            hub::store_key(slot, Some(&destination.stored()))?;
+        }
+        let mut next = s.data.clone();
+        if same_destination {
+            next.notifications.channel_mut(channel).credential_ref = slot.clone();
+        } else {
+            *next.notifications.channel_mut(channel) = notifications::DestinationState {
+                credential_ref: slot.clone(),
+                next_test_at: s.data.notifications.channel(channel).next_test_at,
+                ..Default::default()
+            };
+            next.notifications
+                .transitions
+                .retain(|t| t.channel != channel);
+        }
+        if let Err(e) = self.commit(&mut s, next) {
+            if let Some(slot) = slot {
+                let _ = hub::store_key(&slot, None);
+            }
+            return Err(e);
+        }
+        s.notification_secrets.set(channel, Some(destination));
+        s.notification_revision += 1;
+        if let Some(slot) = old_slot
+            && hub::store_key(&slot, None).is_err()
+        {
+            s.secret_warning = Some(
+                "Ancienne destination non supprimée du coffre ; elle n’est plus référencée.".into(),
+            );
+        }
+        self.emit();
+        Ok(())
+    }
+    pub async fn remove_notification_destination(&self, channel: Channel) -> Result<()> {
+        let mut s = self.state.lock().await;
+        let old_slot = s.data.notifications.channel(channel).credential_ref.clone();
+        let mut next = s.data.clone();
+        *next.notifications.channel_mut(channel) = Default::default();
+        next.notifications
+            .transitions
+            .retain(|t| t.channel != channel);
+        self.commit(&mut s, next)?;
+        s.notification_secrets.set(channel, None);
+        s.notification_revision += 1;
+        if let Some(slot) = old_slot
+            && hub::store_key(&slot, None).is_err()
+        {
+            s.secret_warning = Some(
+                "Ancienne destination non supprimée du coffre ; elle n’est plus référencée.".into(),
+            );
+        }
+        self.emit();
+        Ok(())
+    }
+    async fn notification_outcome(
+        &self,
+        channel: Channel,
+        revision: u64,
+        result: &Delivery,
+    ) -> Result<()> {
+        let mut s = self.state.lock().await;
+        s.notification_busy = false;
+        self.emit();
+        if s.notification_revision != revision {
+            return Ok(());
+        }
+        let mut next = s.data.clone();
+        let state = next.notifications.channel_mut(channel);
+        if let Some(seconds) = result.retry_after {
+            state.cooldown_until = Some(
+                i64::try_from(seconds)
+                    .ok()
+                    .and_then(chrono::Duration::try_seconds)
+                    .and_then(|delay| Utc::now().checked_add_signed(delay))
+                    .unwrap_or(chrono::DateTime::<Utc>::MAX_UTC),
+            );
+        }
+        state.last_result = Some(result.clone());
+        self.commit(&mut s, next)
+    }
+    pub async fn test_notification(&self, channel: Channel) -> Result<Delivery> {
+        let _guard = self.notification_lock.lock().await;
+        let (destination, timeout, revision) = {
+            let mut s = self.state.lock().await;
+            let destination = s
+                .notification_secrets
+                .get(channel)
+                .cloned()
+                .ok_or("Destination non configurée ou coffre inaccessible.")?;
+            let now = Utc::now();
+            let state = s.data.notifications.channel(channel);
+            if let Some(until) = [state.next_test_at, state.cooldown_until]
+                .into_iter()
+                .flatten()
+                .max()
+                .filter(|at| *at > now)
+            {
+                return Ok(Delivery::limited(
+                    (until - now).num_seconds().max(0) as u64 + 1,
+                ));
+            }
+            let mut next = s.data.clone();
+            let state = next.notifications.channel_mut(channel);
+            state.next_test_at = Some(now + chrono::Duration::seconds(60));
+            state.last_attempt = Some(now);
+            state.last_result = Some(Delivery::failed());
+            self.commit(&mut s, next)?;
+            s.notification_busy = true;
+            self.emit();
+            (
+                destination,
+                s.data.config.timeout_seconds,
+                s.notification_revision,
+            )
+        };
+        let result = match self.notification_transport(timeout) {
+            Ok(client) => client
+                .send(
+                    &destination,
+                    "Zanryo : test de notification demandé explicitement depuis cet ordinateur.",
+                    &self.cancel,
+                )
+                .await,
+            Err(_) => Delivery::failed(),
+        };
+        self.notification_outcome(channel, revision, &result)
+            .await?;
+        Ok(result)
+    }
+    pub(crate) async fn notify_local(
+        &self,
+        source_id: &str,
+        observation: &Observation,
+    ) -> Result<()> {
+        let _guard = self.notification_lock.lock().await;
+        for channel in Channel::ALL {
+            let job = {
+                let mut s = self.state.lock().await;
+                let now = Utc::now();
+                if self.cancel.is_cancelled() || s.read_only || !s.data.notifications.enabled {
+                    return Ok(());
+                }
+                let current = s
+                    .data
+                    .config
+                    .sources
+                    .iter()
+                    .find(|v| v.id == source_id)
+                    .zip(s.data.records.iter().find(|v| v.source_id == source_id));
+                if !current.is_some_and(|(source, record)| {
+                    matches!(
+                        freshness(source, record, s.data.config.interval_minutes, now),
+                        Freshness::Fresh
+                    ) && record
+                        .latest
+                        .as_ref()
+                        .is_some_and(|o| o.id == observation.id)
+                }) {
+                    return Ok(());
+                }
+                let Some(destination) = s.notification_secrets.get(channel).cloned() else {
+                    continue;
+                };
+                if s.data
+                    .notifications
+                    .channel(channel)
+                    .cooldown_until
+                    .is_some_and(|at| at > now)
+                {
+                    continue;
+                }
+                let mut next = s.data.clone();
+                let text = next.notifications.plan(channel, observation);
+                if text.is_some() {
+                    let state = next.notifications.channel_mut(channel);
+                    state.last_attempt = Some(now);
+                    state.last_result = Some(Delivery::failed());
+                }
+                self.commit(&mut s, next)?;
+                text.map(|text| {
+                    s.notification_busy = true;
+                    self.emit();
+                    (
+                        destination,
+                        text,
+                        s.data.config.timeout_seconds,
+                        s.notification_revision,
+                    )
+                })
+            };
+            if let Some((destination, text, timeout, revision)) = job {
+                let result = match self.notification_transport(timeout) {
+                    Ok(client) => client.send(&destination, &text, &self.cancel).await,
+                    Err(_) => Delivery::failed(),
+                };
+                self.notification_outcome(channel, revision, &result)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    fn notification_transport(&self, timeout: u32) -> Result<notifications::Transport> {
+        let client = notifications::Transport::new(timeout)?;
+        #[cfg(test)]
+        let client = {
+            let mut client = client;
+            client.endpoint = self.notification_endpoint.clone();
+            client
+        };
+        Ok(client)
     }
     pub async fn hub_context(&self) -> Result<(Hub, Zeroizing<String>, u64)> {
         let s = self.state.lock().await;

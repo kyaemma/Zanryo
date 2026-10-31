@@ -3,6 +3,11 @@
 /// list identical to `generate_handler!` in `src/lib.rs`.
 const COMMANDS: &[&str] = &[
     "get_snapshot",
+    "save_notifications",
+    "set_notification_destination",
+    "remove_notification_destination",
+    "test_notification",
+    "test_hub_alert",
     "save_config",
     "refresh_source",
     "rename_source",

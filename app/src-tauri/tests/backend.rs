@@ -5,6 +5,10 @@ mod codex;
 mod hub;
 #[path = "../src/model.rs"]
 mod model;
+#[path = "../src/notifications.rs"]
+mod notifications;
+#[path = "notifications/mod.rs"]
+mod notifications_tests;
 #[path = "../src/placement.rs"]
 mod placement;
 #[path = "../src/runtime.rs"]

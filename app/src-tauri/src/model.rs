@@ -231,6 +231,11 @@ pub struct Data {
     pub hub_aliases: Vec<HubAlias>,
     #[serde(default, skip_serializing_if = "UiPrefs::is_default")]
     pub ui: UiPrefs,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::notifications::Settings::is_default"
+    )]
+    pub notifications: crate::notifications::Settings,
 }
 impl Default for Data {
     fn default() -> Self {
@@ -244,12 +249,14 @@ impl Default for Data {
             pending: vec![],
             hub_aliases: vec![],
             ui: UiPrefs::default(),
+            notifications: Default::default(),
         }
     }
 }
 impl Data {
     pub fn validate(&self) -> Result<()> {
         self.config.validate()?;
+        self.notifications.validate()?;
         if self.version != 1
             || self.identity_salt.len() != 32
             || !valid_id(&self.identity_salt)

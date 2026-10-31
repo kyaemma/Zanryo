@@ -109,6 +109,8 @@ export interface Snapshot {
   secret_warning: string | null;
   storage_error: string | null;
   read_only: boolean;
+  hub_revision: number;
+  notifications: NotificationSettings;
 }
 
 /** Une fenêtre mesurée à un instant, issue de l’historique local ou de `/v1/history` du Hub. `used` est un pourcentage. */
@@ -143,6 +145,27 @@ export interface HubAlertSettings { source: 'none' | 'environment' | 'space'; th
 /** Omit to leave unchanged; null disables. Existing destination secrets are never returned. */
 export interface HubAlertPatch { threshold?: number; discord_webhook?: string | null; telegram?: { token: string; chat_id: string } | null }
 
+export type NotificationChannel = 'discord' | 'telegram';
+export interface Delivery { status: 'sent' | 'failed' | 'rate_limited' | 'unavailable' | 'not_configured'; message: string; retry_after: number | null }
+export interface NotificationDestination {
+  configured: boolean;
+  persisted: boolean;
+  warning: string | null;
+  next_test_at: string | null;
+  cooldown_until: string | null;
+  last_attempt: string | null;
+  last_result: Delivery | null;
+}
+export interface NotificationSettings {
+  enabled: boolean;
+  threshold: number;
+  recovery: boolean;
+  busy: boolean;
+  discord: NotificationDestination;
+  telegram: NotificationDestination;
+}
+export interface NotificationInput { channel: NotificationChannel; webhook?: string; token?: string; chat_id?: string; remember: boolean }
+
 /** Errors reject with a sanitized French string; refresh errors also appear on SourceView. */
 export const backend = {
   snapshot: () => invoke<Snapshot>('get_snapshot'),
@@ -169,6 +192,12 @@ export const backend = {
   cancelHubCodexLogin: (id: string) => invoke<HubLoginState>('cancel_hub_codex_login', { id }),
   getHubAlertSettings: () => invoke<HubAlertSettings>('get_hub_alert_settings'),
   patchHubAlertSettings: (patch: HubAlertPatch) => invoke<HubAlertSettings>('patch_hub_alert_settings', { patch }),
+  /** Explicit test only. No automatic retry, even after a timeout. */
+  testHubAlert: (channel: NotificationChannel) => invoke<Delivery>('test_hub_alert', { channel }),
+  saveNotifications: (enabled: boolean, threshold: number, recovery: boolean) => invoke<Snapshot>('save_notifications', { enabled, threshold, recovery }),
+  setNotificationDestination: (input: NotificationInput) => invoke<Snapshot>('set_notification_destination', { input }),
+  removeNotificationDestination: (channel: NotificationChannel) => invoke<Snapshot>('remove_notification_destination', { channel }),
+  testNotification: (channel: NotificationChannel) => invoke<Delivery>('test_notification', { channel }),
   setCloseToTray: (enabled: boolean) => invoke<Snapshot>('set_close_to_tray', { enabled }),
   /** Après l’information unique : retient qu’elle a été donnée puis masque la fenêtre. */
   confirmCloseToTray: () => invoke<Snapshot>('confirm_close_to_tray'),

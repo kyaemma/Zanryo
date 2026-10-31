@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Sha256;
 use std::{net::IpAddr, time::Duration};
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroize;
 
 pub fn base_url(config: &HubConfig) -> Result<Url> {
     let url = Url::parse(&config.url).map_err(|_| "URL Hub invalide.")?;
@@ -214,6 +215,12 @@ pub struct TelegramPatch {
     pub token: String,
     pub chat_id: String,
 }
+impl Drop for TelegramPatch {
+    fn drop(&mut self) {
+        self.token.zeroize();
+        self.chat_id.zeroize();
+    }
+}
 fn double_option<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -238,6 +245,11 @@ pub struct AlertPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub telegram: Option<Option<TelegramPatch>>,
+}
+impl Drop for AlertPatch {
+    fn drop(&mut self) {
+        self.discord_webhook.zeroize();
+    }
 }
 fn source_path(id: &str) -> Result<String> {
     if !valid_id(id) || id == "." || id == ".." {
@@ -266,6 +278,7 @@ impl Hub {
     pub fn new(config: &HubConfig, timeout: u32) -> Result<Self> {
         let base = base_url(config)?;
         let client = Client::builder()
+            .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .timeout(Duration::from_secs(u64::from(timeout)))
@@ -429,6 +442,86 @@ impl Hub {
         }
         Ok(result)
     }
+    /// One explicit action, one POST. Never retry: a timeout can follow a successful delivery.
+    pub async fn test_alert(
+        &self,
+        key: &str,
+        channel: crate::notifications::Channel,
+        cancel: &CancellationToken,
+    ) -> Result<crate::notifications::Delivery> {
+        use crate::notifications::{Delivery, DeliveryStatus};
+        if !valid_key(key) {
+            return Err("Clé Hub absente ou invalide (zry_…).".into());
+        }
+        let work = async {
+            let response = match self
+                .client
+                .post(
+                    self.base
+                        .join("/v1/alert-settings/test")
+                        .map_err(|_| "Route Hub invalide.")?,
+                )
+                .bearer_auth(key)
+                .json(&serde_json::json!({"destination":channel}))
+                .send()
+                .await
+            {
+                Ok(response) => response,
+                Err(_) => return Ok(Delivery::failed()),
+            };
+            match response.status().as_u16() {
+                200 => (),
+                404 | 405 => {
+                    return Ok(Delivery::new(
+                        DeliveryStatus::Unavailable,
+                        "Ce Hub ne propose pas le test d’envoi. Mettez-le à jour pour l’utiliser.",
+                    ));
+                }
+                409 => {
+                    return Ok(Delivery::new(
+                        DeliveryStatus::NotConfigured,
+                        "Cette destination n’est pas configurée sur le Hub.",
+                    ));
+                }
+                429 => {
+                    let seconds = response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|h| h.to_str().ok())
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(60);
+                    return Ok(Delivery::limited(seconds));
+                }
+                401 => return Err("Hub 401 : clé invalide ou révoquée.".into()),
+                400 => return Err("Hub 400 : requête de test invalide.".into()),
+                500 => return Err("Réglages d’alerte du Hub indisponibles.".into()),
+                _ => return Ok(Delivery::failed()),
+            }
+            let mut bytes = Vec::new();
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let Ok(chunk) = chunk else {
+                    return Ok(Delivery::failed());
+                };
+                if bytes.len() + chunk.len() > 1024 {
+                    return Ok(Delivery::failed());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            if json.get("status").and_then(|v| v.as_str()) == Some("sent")
+                && json.get("destination") == Some(&serde_json::to_value(channel).unwrap())
+            {
+                Ok(Delivery::new(
+                    DeliveryStatus::Sent,
+                    "Requête acceptée par le fournisseur via le Hub. La lecture du message n’est pas confirmée.",
+                ))
+            } else {
+                Ok(Delivery::failed())
+            }
+        };
+        tokio::select! { biased; _ = cancel.cancelled() => Ok(Delivery::failed()), result = work => result }
+    }
     pub async fn read(&self, key: &str, cancel: &CancellationToken) -> Result<Remote> {
         // Success is authenticated data access, never /health.
         let sources = self
@@ -511,7 +604,8 @@ impl Hub {
     }
 }
 
-// Only Zanryo's own key is stored here. Provider credentials are never accessed.
+// Random native vault slots hold the Hub key and explicit notification destinations.
+// Collector/provider login credentials are never accessed here.
 pub fn saved_key(slot: &str) -> Result<Option<zeroize::Zeroizing<String>>> {
     #[cfg(any(windows, target_os = "linux"))]
     {

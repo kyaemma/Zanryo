@@ -1,6 +1,7 @@
 mod codex;
 mod hub;
 mod model;
+mod notifications;
 mod placement;
 mod runtime;
 mod storage;
@@ -15,6 +16,51 @@ use tray::TrayState;
 #[tauri::command]
 async fn get_snapshot(runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
     Ok(runtime.snapshot().await)
+}
+#[tauri::command]
+async fn save_notifications(
+    enabled: bool,
+    threshold: f64,
+    recovery: bool,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime
+        .save_notifications(enabled, threshold, recovery)
+        .await?;
+    Ok(runtime.snapshot().await)
+}
+#[tauri::command]
+async fn set_notification_destination(
+    input: notifications::DestinationInput,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime.set_notification_destination(input).await?;
+    Ok(runtime.snapshot().await)
+}
+#[tauri::command]
+async fn remove_notification_destination(
+    channel: notifications::Channel,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime.remove_notification_destination(channel).await?;
+    Ok(runtime.snapshot().await)
+}
+#[tauri::command]
+async fn test_notification(
+    channel: notifications::Channel,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<notifications::Delivery> {
+    runtime.test_notification(channel).await
+}
+#[tauri::command]
+async fn test_hub_alert(
+    channel: notifications::Channel,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<notifications::Delivery> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.test_alert(&key, channel, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
 }
 #[tauri::command]
 async fn save_config(config: Config, runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
@@ -255,6 +301,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            save_notifications,
+            set_notification_destination,
+            remove_notification_destination,
+            test_notification,
+            test_hub_alert,
             save_config,
             refresh_source,
             rename_source,
@@ -296,7 +347,10 @@ pub fn run() {
                     for _ in 0..40 {
                         {
                             let state = runtime.state.lock().await;
-                            if state.collecting.is_empty() && !state.hub_busy {
+                            if state.collecting.is_empty()
+                                && !state.hub_busy
+                                && !state.notification_busy
+                            {
                                 break;
                             }
                         }

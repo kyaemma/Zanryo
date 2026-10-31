@@ -58,7 +58,19 @@
   });
   const line = (seg: SeriesPoint[]) => seg.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(value(p)).toFixed(1)}`).join(' ');
   const area = (seg: SeriesPoint[]) => `${line(seg)} L${x(seg[seg.length - 1].t).toFixed(1)} ${y(0)} L${x(seg[0].t).toFixed(1)} ${y(0)} Z`;
-  const showDots = $derived(points.length <= 80);
+  /** Un repère par mesure tant que le graphique reste lisible ; des points trop serrés se confondraient en un trait épais. */
+  const dots = $derived.by(() => {
+    const out: SeriesPoint[] = [];
+    let lastX = -Infinity;
+    for (const p of points) {
+      const px = x(p.t);
+      if (px - lastX >= 9) {
+        out.push(p);
+        lastX = px;
+      }
+    }
+    return out;
+  });
 
   const visibleGaps = $derived(gaps.filter((g) => g.to > t0 && g.from < t1).map((g) => ({ ...g, from: Math.max(g.from, t0), to: Math.min(g.to, t1) })));
   const visibleResets = $derived(resets.filter((r) => r.at >= t0 && r.at <= t1));
@@ -125,7 +137,7 @@
     <svg {width} height={H} viewBox={`0 0 ${width} ${H}`} aria-hidden="true" focusable="false">
       <defs>
         <pattern id={`${hatch}-gap`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="6" stroke="var(--text-3)" stroke-width="1" opacity="0.35" />
+          <line x1="0" y1="0" x2="0" y2="6" stroke="var(--text-3)" stroke-width="1" opacity="0.22" />
         </pattern>
         <pattern id={`${hatch}-old`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <line x1="0" y1="0" x2="0" y2="6" stroke="var(--warn)" stroke-width="1" opacity="0.5" />
@@ -155,11 +167,9 @@
           <path class="line" d={line(seg)} />
         {/if}
       {/each}
-      {#if showDots}
-        {#each points as p (p.t)}
-          <circle class="dot" cx={x(p.t)} cy={y(value(p))} r="2.5" />
-        {/each}
-      {/if}
+      {#each dots as p (p.t)}
+        <circle class="dot" cx={x(p.t)} cy={y(value(p))} r="2.5" />
+      {/each}
 
       {#if current}
         <line class="cross" x1={x(current.t)} x2={x(current.t)} y1={M.t} y2={H - M.b} />

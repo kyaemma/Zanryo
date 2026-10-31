@@ -63,10 +63,13 @@
   const trailing = $derived(gaps.find((g) => g.trailing) ?? null);
 
   const origin = (s: QuotaSource) => (s.origin === 'local' ? 'Cet ordinateur' : s.origin === 'hub' ? 'Hub' : 'Via un Desktop');
+  // Le Hub étiquette chaque mesure d’un alias de compte, même avec un seul compte : il n’est utile à
+  // lire que lorsqu’une source en a eu plusieurs, pour distinguer des séries qu’on ne doit pas mêler.
+  const multiAccount = $derived(new Set(series.map((s) => s.account)).size > 1);
+  const accountOf = (s: { account: string }) => (multiAccount ? (s.account ? s.account.slice(0, 6) : 'sans alias') : '');
   const seriesName = (s: { minutes: number; bucket: string; window: string; account: string }) =>
-    `Fenêtre de ${windowLength(s.minutes)}${s.account ? `, compte ${s.account.slice(0, 6)}` : ''} (${s.bucket} · ${s.window})`;
+    `Fenêtre de ${windowLength(s.minutes)}${accountOf(s) ? `, compte ${accountOf(s)}` : ''} (${s.bucket} · ${s.window})`;
   const rangeLabel = (id: RangeId) => RANGES.find((r) => r.id === id)?.label ?? 'Tout';
-  const hasAccounts = $derived(new Set(series.map((s) => s.account)).size > 1);
   const sameProvider = $derived(!!selected && sources.some((s) => s.key !== selected.key && s.provider === selected.provider));
   const iso = (t: number) => new Date(t).toISOString();
 
@@ -148,7 +151,7 @@
                 onkeydown={(e) => arrows(e, series.length, i, (n) => (stats.seriesKey = series[n].key))}
               >
                 <span class="stack-t">
-                  <span class="name">{windowLength(s.minutes)}{#if s.account}<span class="acct"> · compte {s.account.slice(0, 6)}</span>{/if}</span>
+                  <span class="name">{windowLength(s.minutes)}{#if accountOf(s)}<span class="acct"> · compte {accountOf(s)}</span>{/if}</span>
                   <span class="tag mono">{s.bucket} · {s.window}</span>
                 </span>
                 {#if last}<span class="val">{percent(remaining(last.used) ?? 0)}<small>%</small></span>{/if}
@@ -165,7 +168,7 @@
         Plusieurs sources du même fournisseur peuvent suivre le même abonnement : Zanryo ne les additionne ni ne les compare entre elles.
       </p>
     {/if}
-    {#if hasAccounts}
+    {#if multiAccount}
       <p class="faint small note">
         <Icon name="info" size={14} />
         Plusieurs comptes ont été mesurés sur cette source : chaque compte a sa propre série, sans cumul.
@@ -202,7 +205,7 @@
             <h2 id="chart-title">{selected?.label} · {windowLength(active.minutes)}</h2>
             <p class="faint small">
               {origin(selected!)} · {providerOf(selected!.provider).name}
-              {#if active.account}· compte historique {active.account.slice(0, 6)}{/if}
+              {#if accountOf(active)}· compte {accountOf(active)}{/if}
             </p>
           </div>
           <div class="controls">

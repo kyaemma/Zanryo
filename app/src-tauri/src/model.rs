@@ -179,6 +179,43 @@ pub struct HubAlias {
 }
 pub const MAX_HUB_ALIASES: usize = 256;
 
+/// What closing the main window does, decided from facts only.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Keep running in the tray and tell the person once.
+    HideWithNotice,
+    HideSilently,
+    Quit,
+}
+pub fn close_action(available: bool, close_to_tray: bool, notice_seen: bool) -> CloseAction {
+    match (available && close_to_tray, notice_seen) {
+        // Never hide an app that has no working tray icon: it would become unreachable.
+        (false, _) => CloseAction::Quit,
+        (true, false) => CloseAction::HideWithNotice,
+        (true, true) => CloseAction::HideSilently,
+    }
+}
+
+/// Window behaviour preferences owned by the native side (it decides what closing a window does).
+/// `close_to_tray: None` follows the platform default: hide to the tray on Windows, quit elsewhere.
+#[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UiPrefs {
+    #[serde(default)]
+    pub close_to_tray: Option<bool>,
+    /// The person has been told once that closing the window keeps Zanryo running.
+    #[serde(default)]
+    pub close_notice_seen: bool,
+}
+impl UiPrefs {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn close_to_tray(&self) -> bool {
+        self.close_to_tray.unwrap_or(cfg!(windows))
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Data {
@@ -189,8 +226,11 @@ pub struct Data {
     pub records: Vec<Record>,
     pub history: Vec<Observation>,
     pub pending: Vec<Pending>,
-    #[serde(default)]
+    /// Omitted while empty so a file that never used aliases stays readable by an older build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hub_aliases: Vec<HubAlias>,
+    #[serde(default, skip_serializing_if = "UiPrefs::is_default")]
+    pub ui: UiPrefs,
 }
 impl Default for Data {
     fn default() -> Self {
@@ -203,6 +243,7 @@ impl Default for Data {
             history: vec![],
             pending: vec![],
             hub_aliases: vec![],
+            ui: UiPrefs::default(),
         }
     }
 }

@@ -6,6 +6,7 @@
   import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
+  import Toggle from '$lib/ui/Toggle.svelte';
 
   const snapshot = $derived(app.snapshot!);
   const readOnly = $derived(snapshot.read_only);
@@ -145,6 +146,33 @@
         </label>
       {/each}
     </div>
+  </section>
+
+  <section class="panel stack" aria-labelledby="st-tray">
+    <div class="stack" style="gap: 3px">
+      <h2 id="st-tray">Fenêtre et zone de notification</h2>
+      <p class="faint small">
+        {#if snapshot.ui.tray_available}
+          {snapshot.ui.tray_popover
+            ? 'Un clic sur l’icône de Zanryo ouvre un résumé de vos sources ; un clic droit propose « Ouvrir Zanryo » et « Quitter Zanryo ».'
+            : 'Le menu de l’icône propose « Ouvrir Zanryo » et « Quitter Zanryo ». Le résumé en mini-fenêtre n’est pas proposé sur ce système.'}
+        {:else}
+          L’icône de la zone de notification n’a pas pu être créée : fermer la fenêtre quitte donc Zanryo.
+        {/if}
+      </p>
+    </div>
+    <Toggle
+      checked={snapshot.ui.close_to_tray && snapshot.ui.tray_available}
+      label="Fermer la fenêtre réduit Zanryo dans la zone de notification"
+      hint={snapshot.ui.close_to_tray && snapshot.ui.tray_available
+        ? 'La collecte continue en arrière-plan. Pour arrêter Zanryo : clic droit sur l’icône, puis « Quitter Zanryo ».'
+        : 'Fermer la fenêtre quitte Zanryo et arrête la collecte. Réduire la fenêtre (–) ne l’arrête jamais.'}
+      disabled={!snapshot.ui.tray_available || app.busy['close-to-tray']}
+      onchange={(value) => app.run('close-to-tray', async () => (app.snapshot = await backend.setCloseToTray(value)))}
+    />
+    {#if snapshot.ui.tray_available && !snapshot.ui.tray_popover}
+      <p class="faint small">Comportement non vérifié sur ce système : certains bureaux Linux n’affichent pas les icônes de notification. Gardez-le désactivé si l’icône reste invisible.</p>
+    {/if}
   </section>
 
   <form class="panel stack" onsubmit={saveCollect}>

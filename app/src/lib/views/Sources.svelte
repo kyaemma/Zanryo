@@ -41,7 +41,7 @@
     <h1>Sur cet ordinateur</h1>
     <p class="muted lede">
       Zanryo lit la session Codex déjà connectée sur cette machine, en lecture seule. La collecte continue quand la fenêtre est
-      réduite ; fermer l’application l’arrête.
+      réduite, et aussi fenêtre masquée dans la zone de notification ; quitter Zanryo l’arrête.
     </p>
   </header>
 

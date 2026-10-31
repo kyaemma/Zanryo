@@ -1,13 +1,16 @@
 mod codex;
 mod hub;
 mod model;
+mod placement;
 mod runtime;
 mod storage;
+mod tray;
 
 use model::{Config, Result};
 use runtime::{Runtime, Snapshot};
-use std::sync::Arc;
-use tauri::{Manager, State};
+use std::sync::{Arc, atomic::Ordering};
+use tauri::{AppHandle, Manager, State};
+use tray::TrayState;
 
 #[tauri::command]
 async fn get_snapshot(runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
@@ -76,6 +79,54 @@ async fn import_config(
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<Snapshot> {
     runtime.import(&text, confirmed).await?;
+    Ok(runtime.snapshot().await)
+}
+
+/// Window and tray commands. They carry no secret and only drive the shell of the app.
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+#[tauri::command]
+fn show_main(app: AppHandle) {
+    tray::show_main(&app);
+}
+#[tauri::command]
+fn hide_tray(app: AppHandle) {
+    tray::hide_popover(&app, false);
+}
+#[tauri::command]
+fn tray_ready(app: AppHandle) {
+    tray::ready(&app);
+}
+#[tauri::command]
+fn tray_resize(height: f64, app: AppHandle) {
+    tray::resize(&app, height);
+}
+#[tauri::command]
+async fn set_close_to_tray(
+    enabled: bool,
+    runtime: State<'_, Arc<Runtime>>,
+    tray: State<'_, TrayState>,
+) -> Result<Snapshot> {
+    runtime.set_ui(Some(enabled), None).await?;
+    tray.close_to_tray.store(enabled, Ordering::SeqCst);
+    Ok(runtime.snapshot().await)
+}
+/// After the one-time notice: remember it was shown, then hide the window.
+#[tauri::command]
+async fn confirm_close_to_tray(
+    app: AppHandle,
+    runtime: State<'_, Arc<Runtime>>,
+    tray: State<'_, TrayState>,
+) -> Result<Snapshot> {
+    // The notice counts as seen even if the preference file cannot be written (read-only storage).
+    tray.notice_seen.store(true, Ordering::SeqCst);
+    let saved = runtime.set_ui(None, Some(true)).await;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    saved?;
     Ok(runtime.snapshot().await)
 }
 
@@ -178,6 +229,7 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .on_window_event(tray::on_window_event)
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             let runtime = Arc::new(Runtime::open(
@@ -186,7 +238,18 @@ pub fn run() {
                 },
                 Some(app.handle().clone()),
             ));
+            let prefs = tauri::async_runtime::block_on(runtime.ui_prefs());
+            app.manage(TrayState::new(&prefs));
             app.manage(runtime.clone());
+            // A tray failure must never prevent the app from starting: without the icon the window
+            // simply keeps its plain close-quits behaviour.
+            let tray_ok = tray::init(app.handle()).is_ok();
+            tauri::async_runtime::block_on(
+                runtime.set_tray_status(tray_ok, tray_ok && tray::popover_supported()),
+            );
+            if tray_ok {
+                tray::watch_tooltip(app.handle(), runtime.clone());
+            }
             tauri::async_runtime::spawn(runtime.run());
             Ok(())
         })
@@ -204,6 +267,13 @@ pub fn run() {
             import_config,
             get_local_history,
             get_hub_history,
+            quit_app,
+            show_main,
+            hide_tray,
+            tray_ready,
+            tray_resize,
+            set_close_to_tray,
+            confirm_close_to_tray,
             create_hub_codex_source,
             get_hub_codex_source,
             start_hub_codex_login,

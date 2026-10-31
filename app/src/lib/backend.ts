@@ -81,6 +81,16 @@ export interface Remote {
   checked_at: string | null;
   error: string | null;
 }
+/** Comportement des fenêtres. `tray_available` n’est vrai que si l’icône de la zone de notification existe réellement. */
+export interface UiState {
+  /** Fermer la fenêtre principale la masque dans la zone de notification au lieu de quitter. */
+  close_to_tray: boolean;
+  /** L’information « Zanryo continue en arrière-plan » a déjà été donnée. */
+  close_notice_seen: boolean;
+  tray_available: boolean;
+  /** Mini-fenêtre personnalisée (Windows) ; ailleurs, le menu de l’icône est la seule entrée. */
+  tray_popover: boolean;
+}
 /** Nom d’affichage local d’une source du Hub, limité à la destination Hub courante. Le Hub n’est pas renommé. */
 export interface HubAlias { source_id: string; label: string }
 export interface Snapshot {
@@ -92,6 +102,7 @@ export interface Snapshot {
   sync_error: string | null;
   remote: Remote;
   hub_aliases: HubAlias[];
+  ui: UiState;
   hub_busy: boolean;
   has_hub_key: boolean;
   key_persisted: boolean;
@@ -158,5 +169,18 @@ export const backend = {
   cancelHubCodexLogin: (id: string) => invoke<HubLoginState>('cancel_hub_codex_login', { id }),
   getHubAlertSettings: () => invoke<HubAlertSettings>('get_hub_alert_settings'),
   patchHubAlertSettings: (patch: HubAlertPatch) => invoke<HubAlertSettings>('patch_hub_alert_settings', { patch }),
+  setCloseToTray: (enabled: boolean) => invoke<Snapshot>('set_close_to_tray', { enabled }),
+  /** Après l’information unique : retient qu’elle a été donnée puis masque la fenêtre. */
+  confirmCloseToTray: () => invoke<Snapshot>('confirm_close_to_tray'),
+  /** Arrête réellement Zanryo : collectes annulées, processus enfants terminés. */
+  quitApp: () => invoke<void>('quit_app'),
+  showMain: () => invoke<void>('show_main'),
+  hideTray: () => invoke<void>('hide_tray'),
+  trayReady: () => invoke<void>('tray_ready'),
+  trayResize: (height: number) => invoke<void>('tray_resize', { height }),
+  /** Fermeture de la fenêtre demandée alors que l’information unique n’a pas encore été donnée. */
+  onCloseNotice: (notice: () => void): Promise<UnlistenFn> => listen('zanryo:close-notice', notice),
+  onTrayVisible: (changed: (visible: boolean) => void): Promise<UnlistenFn> =>
+    listen<boolean>('zanryo:tray-visible', (event) => changed(event.payload)),
   onChange: (reload: () => void): Promise<UnlistenFn> => listen('zanryo:changed', reload),
 };

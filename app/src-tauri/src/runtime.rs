@@ -25,6 +25,9 @@ pub struct State {
     pub hub_revision: u64,
     pub last_hub_attempt: Option<chrono::DateTime<Utc>>,
     pub collection_revision: u64,
+    /// Set by the shell once the tray icon exists; never assumed.
+    pub tray_available: bool,
+    pub tray_popover: bool,
 }
 pub struct Runtime {
     pub state: Mutex<State>,
@@ -47,6 +50,15 @@ pub struct AliasView {
     pub source_id: String,
     pub label: String,
 }
+/// Window behaviour as the interface needs it. `tray_available` is true only once the tray icon was
+/// really created; closing the window never hides the app without it.
+#[derive(Serialize)]
+pub struct UiView {
+    pub close_to_tray: bool,
+    pub close_notice_seen: bool,
+    pub tray_available: bool,
+    pub tray_popover: bool,
+}
 #[derive(Serialize)]
 pub struct Snapshot {
     pub config: Config,
@@ -58,12 +70,46 @@ pub struct Snapshot {
     pub remote: Remote,
     /// Local display names of Hub sources for the current Hub destination only.
     pub hub_aliases: Vec<AliasView>,
+    pub ui: UiView,
     pub hub_busy: bool,
     pub has_hub_key: bool,
     pub key_persisted: bool,
     pub secret_warning: Option<String>,
     pub storage_error: Option<String>,
     pub read_only: bool,
+}
+impl Snapshot {
+    /// Tray tooltip: how many sources are tracked and how many deserve a look. Disabled sources and
+    /// an unconnected Hub are not counted; a measure that is not fresh counts as "à vérifier".
+    pub fn tooltip(&self) -> String {
+        let mut tracked = 0;
+        let mut attention = 0;
+        for view in self.sources.iter().filter(|v| v.source.enabled) {
+            tracked += 1;
+            if view.error.is_some() || !matches!(view.freshness, Freshness::Fresh) {
+                attention += 1;
+            }
+        }
+        if self.config.hub.enabled && self.has_hub_key {
+            for source in &self.remote.sources {
+                tracked += 1;
+                let mut windows = self.remote.latest.iter().filter(|w| w.source == source.id);
+                if source.error.is_some()
+                    || windows.clone().next().is_none()
+                    || windows.any(|w| w.status != "ok")
+                {
+                    attention += 1;
+                }
+            }
+        }
+        match (tracked, attention) {
+            (0, _) => "Zanryo".into(),
+            (1, 0) => "Zanryo · 1 source suivie".into(),
+            (n, 0) => format!("Zanryo · {n} sources suivies"),
+            (1, a) => format!("Zanryo · 1 source suivie · {a} à vérifier"),
+            (n, a) => format!("Zanryo · {n} sources suivies · {a} à vérifier"),
+        }
+    }
 }
 impl Runtime {
     pub fn open(storage: Storage, app: Option<tauri::AppHandle>) -> Self {
@@ -106,6 +152,8 @@ impl Runtime {
                 hub_revision: 0,
                 last_hub_attempt: None,
                 collection_revision: 0,
+                tray_available: false,
+                tray_popover: false,
             }),
         }
     }
@@ -196,6 +244,12 @@ impl Runtime {
                         .collect()
                 })
                 .unwrap_or_default(),
+            ui: UiView {
+                close_to_tray: s.data.ui.close_to_tray(),
+                close_notice_seen: s.data.ui.close_notice_seen,
+                tray_available: s.tray_available,
+                tray_popover: s.tray_popover,
+            },
             hub_busy: s.hub_busy,
             has_hub_key: s.key.is_some(),
             key_persisted: s.key_persisted,
@@ -249,6 +303,35 @@ impl Runtime {
         }
         self.emit();
         Ok(())
+    }
+    pub async fn set_tray_status(&self, available: bool, popover: bool) {
+        let mut s = self.state.lock().await;
+        s.tray_available = available;
+        s.tray_popover = popover;
+        self.emit();
+    }
+    pub async fn ui_prefs(&self) -> UiPrefs {
+        self.state.lock().await.data.ui.clone()
+    }
+    /// Persists window behaviour; `None` leaves a field unchanged.
+    pub async fn set_ui(
+        &self,
+        close_to_tray: Option<bool>,
+        notice_seen: Option<bool>,
+    ) -> Result<UiPrefs> {
+        let mut s = self.state.lock().await;
+        let mut next = s.data.clone();
+        if let Some(v) = close_to_tray {
+            next.ui.close_to_tray = Some(v);
+        }
+        if let Some(v) = notice_seen {
+            next.ui.close_notice_seen = v;
+        }
+        let prefs = next.ui.clone();
+        if next.ui != s.data.ui {
+            self.commit(&mut s, next)?;
+        }
+        Ok(prefs)
     }
     pub async fn set_key(&self, key: String, remember: bool) -> Result<()> {
         let key = Zeroizing::new(key);

@@ -20,6 +20,7 @@ n’affiche aucune donnée fictive : le backend natif est requis.
 
 ```powershell
 bun run check
+bun test tests
 bun run build
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -27,8 +28,12 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 bun run tauri build --debug --no-bundle
 ```
 
-Fermer l’application avant de reconstruire l’exécutable Windows. Fermer la fenêtre
-arrête la collecte ; la réduire la conserve. Aucun serveur Hub n’est requis.
+Fermer l’application (clic droit sur l’icône de la zone de notification, « Quitter Zanryo »)
+avant de reconstruire l’exécutable Windows. Sous Windows, fermer la fenêtre la masque dans la
+zone de notification et la collecte continue (information donnée une fois, réglable) ; réduire
+la fenêtre ne l’arrête pas non plus, et seul « Quitter Zanryo » arrête la collecte. Sous
+Linux, seul le menu de l’icône est fourni, sans mini-fenêtre, et fermer la fenêtre quitte par
+défaut. Aucun serveur Hub n’est requis.
 Ne pas confondre le JSON de configuration exporté sans secrets et le fichier
 applicatif privé contenant les mesures. Voir le [contrat backend](../docs/app-backend-contract.md)
 pour commandes, types, stockage sécurisé et limites actuelles.

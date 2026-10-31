@@ -1,0 +1,124 @@
+// @ts-ignore Node's test runner types are not part of the frontend build.
+import { describe, test } from 'node:test';
+// @ts-ignore Node's test runner types are not part of the frontend build.
+import assert from 'node:assert/strict';
+import { MAX_TRAY_GAUGES, trayView } from '../src/lib/trayModel';
+import type { RemoteWindow, Snapshot, SourceView } from '../src/lib/backend';
+
+const NOW = Date.parse('2026-01-01T12:00:00Z');
+
+const local = (id: string, label: string, overrides: Partial<SourceView> = {}): SourceView => ({
+  source: { id, label, enabled: true, binary: '', codex_home: null },
+  latest: {
+    id: 'o', source_id: `identity-${id}`, label, provider: 'codex', observed_at: '2026-01-01T11:58:00Z',
+    windows: [
+      { bucket: 'codex', window: 'secondary', kind: 'subscription', window_minutes: 10080, used_percent: 61, resets_at: '2026-01-04T00:00:00Z' },
+      { bucket: 'codex', window: 'primary', kind: 'subscription', window_minutes: 300, used_percent: 38, resets_at: '2026-01-01T13:35:00Z' },
+    ],
+  },
+  last_attempt: '2026-01-01T11:58:00Z', error: null, freshness: 'fresh', collecting: false, identity: `identity-${id}`, ...overrides,
+});
+
+const win = (source: string, window: string, minutes: number, used: number, overrides: Partial<RemoteWindow> = {}): RemoteWindow => ({
+  source, account: null, provider: 'claude', origin: 'hub', kind: 'subscription', bucket: 'claude', window, window_minutes: minutes,
+  used, remaining: 100 - used, resets_at: null, collected_at: '2026-01-01T11:59:00Z', status: 'ok', provenance: 'hub', error: null, ...overrides,
+});
+
+const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot =>
+  ({
+    config: { hub: { url: 'https://hub.example', enabled: true, sync_enabled: false, allow_insecure_local: false } },
+    sources: [local('l1', 'Codex Windows')],
+    remote: {
+      sources: [
+        { id: 'claude-vm', label: 'Claude VM', provider: 'claude', origin: 'hub', last_observed: null, last_attempt: null, error: null },
+        { id: 'codex-vm', label: 'Codex VM', provider: 'codex', origin: 'hub', last_observed: null, last_attempt: null, error: null },
+      ],
+      latest: [
+        win('claude-vm', 'seven_day', 10080, 45),
+        win('claude-vm', 'five_hour', 300, 12),
+        win('claude-vm', 'opus', 10080, 5),
+        win('claude-vm', 'sonnet', 10080, 9),
+        win('codex-vm', 'primary', 300, 72, { provider: 'codex', bucket: 'codex', status: 'stale' }),
+      ],
+      checked_at: '2026-01-01T11:59:00Z',
+      error: null,
+    },
+    hub_aliases: [],
+    has_hub_key: true,
+    storage_error: null,
+    read_only: false,
+    ...overrides,
+  }) as unknown as Snapshot;
+
+describe('mini-fenêtre de la zone de notification', () => {
+  test('résume les sources locales et du Hub avec le même vocabulaire que l’application', () => {
+    const view = trayView(snapshot(), NOW);
+    assert.equal(view.headline, '3 sources suivies');
+    assert.deepEqual(view.attention, ['1 avec données anciennes']);
+    assert.deepEqual(view.rows.map((r) => [r.label, r.origin, r.health]), [
+      ['Codex Windows', 'local', 'fresh'],
+      ['Claude VM', 'hub', 'fresh'],
+      ['Codex VM', 'hub', 'stale'],
+    ]);
+    assert.equal(view.notice, null);
+  });
+
+  test('libellés personnalisés : alias du Hub et nom local, jamais l’original', () => {
+    const view = trayView(snapshot({ hub_aliases: [{ source_id: 'claude-vm', label: 'Claude serveur' }] }), NOW);
+    assert.deepEqual(view.rows.map((r) => r.label), ['Codex Windows', 'Claude serveur', 'Codex VM']);
+  });
+
+  test('fenêtres essentielles : les plus courtes d’abord, plafonnées, le reste annoncé', () => {
+    const claude = trayView(snapshot(), NOW).rows[1];
+    assert.equal(MAX_TRAY_GAUGES, 3);
+    assert.deepEqual(claude.gauges.map((g) => [g.window, g.left]), [['5 h', 88], ['7 jours', 55], ['7 jours', 95]]);
+    assert.equal(claude.more, 1);
+    const codex = trayView(snapshot(), NOW).rows[0];
+    assert.deepEqual(codex.gauges.map((g) => [g.window, g.left]), [['5 h', 62], ['7 jours', 39]]);
+    assert.equal(codex.more, 0);
+  });
+
+  test('un pourcentage restant n’est jamais inventé : valeurs anciennes signalées comme telles', () => {
+    const stale = trayView(snapshot(), NOW).rows[2];
+    assert.deepEqual([stale.gauges[0].left, stale.gauges[0].stale], [28, true]);
+    assert.match(stale.gauges[0].title, /Données anciennes/);
+    const waiting = trayView(snapshot({ sources: [local('w', 'Codex attente', { latest: null, freshness: 'missing', last_attempt: null })] }), NOW).rows[0];
+    assert.deepEqual([waiting.health, waiting.gauges.length, waiting.measured], ['missing', 0, null]);
+  });
+
+  test('Hub injoignable : dernières valeurs conservées et avertissement lisible', () => {
+    const down = snapshot({ remote: { ...snapshot().remote, error: 'Hub indisponible' } });
+    const view = trayView(down, NOW);
+    assert.equal(view.notice?.kind, 'warn');
+    assert.match(view.notice!.text, /injoignable/);
+    assert.equal(view.rows.length, 3);
+    assert.equal(view.rows[1].gauges[0].left, 88);
+  });
+
+  test('Hub désactivé ou sans clé : ses sources ne sont pas montrées, la collecte locale reste', () => {
+    for (const hidden of [
+      snapshot({ config: { hub: { url: 'https://hub.example', enabled: false } } as Snapshot['config'] }),
+      snapshot({ has_hub_key: false }),
+    ]) {
+      const view = trayView(hidden, NOW);
+      assert.deepEqual(view.rows.map((r) => r.label), ['Codex Windows']);
+      assert.equal(view.headline, '1 source suivie');
+      assert.equal(view.notice, null);
+    }
+  });
+
+  test('beaucoup de sources : toutes présentes dans la liste défilante', () => {
+    const many = snapshot({ sources: Array.from({ length: 12 }, (_, i) => local(`s${i}`, `Source ${i}`)) });
+    const view = trayView(many, NOW);
+    assert.equal(view.rows.length, 14);
+    assert.equal(view.headline, '14 sources suivies');
+  });
+
+  test('aucune source : état vide sans chiffres fictifs ; stockage en erreur signalé', () => {
+    const empty = trayView(snapshot({ sources: [], has_hub_key: false }), NOW);
+    assert.equal(empty.rows.length, 0);
+    assert.equal(empty.headline, 'Rien à suivre pour l’instant');
+    const broken = trayView(snapshot({ storage_error: 'Fichier illisible' }), NOW);
+    assert.equal(broken.notice?.kind, 'bad');
+  });
+});

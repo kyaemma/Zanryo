@@ -2,12 +2,41 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "allow-get-snapshot",
+    "allow-save-config",
+    "allow-refresh-source",
+    "allow-rename-source",
+    "allow-set-hub-alias",
+    "allow-set-hub-key",
+    "allow-test-hub",
+    "allow-clear-pending",
+    "allow-export-config",
+    "allow-preview-import",
+    "allow-import-config",
+    "allow-get-local-history",
+    "allow-get-hub-history",
+    "allow-quit-app",
+    "allow-show-main",
+    "allow-hide-tray",
+    "allow-tray-ready",
+    "allow-tray-resize",
+    "allow-set-close-to-tray",
+    "allow-confirm-close-to-tray",
+    "allow-create-hub-codex-source",
+    "allow-get-hub-codex-source",
+    "allow-start-hub-codex-login",
+    "allow-get-hub-codex-login",
+    "allow-cancel-hub-codex-login",
+    "allow-get-hub-alert-settings",
+    "allow-patch-hub-alert-settings"
   ]
 }

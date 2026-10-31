@@ -30,8 +30,11 @@ class App {
   flash = $state<Record<string, 'ok' | 'bad' | undefined>>({});
   #toastId = 0;
 
-  /** Démarre le rafraîchissement d’affichage. La collecte reste celle du planificateur Rust. */
-  start(): () => void {
+  /**
+   * Démarre le rafraîchissement d’affichage. La collecte reste celle du planificateur Rust.
+   * `poll: false` : la fenêtre gère elle-même ses minuteries (mini-fenêtre masquée la plupart du temps).
+   */
+  start({ poll = true }: { poll?: boolean } = {}): () => void {
     if (!this.native) {
       this.loadError = 'Le backend natif n’est pas disponible dans un navigateur.';
       return () => {};
@@ -43,8 +46,8 @@ class App {
       .onChange(() => void this.reload())
       .then((stop) => (disposed ? stop() : (unlisten = stop)))
       .catch((e) => !disposed && (this.loadError = message(e)));
-    const reloadTimer = setInterval(() => void this.reload(), 30_000);
-    const clockTimer = setInterval(() => (this.now = Date.now()), 10_000);
+    const reloadTimer = poll ? setInterval(() => void this.reload(), 30_000) : undefined;
+    const clockTimer = poll ? setInterval(() => (this.now = Date.now()), 10_000) : undefined;
     return () => {
       disposed = true;
       unlisten?.();

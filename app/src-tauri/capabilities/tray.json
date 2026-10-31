@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray",
+  "description": "Tray popover: reads the snapshot and can only open or quit the app",
+  "windows": [
+    "tray"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-snapshot",
+    "allow-tray-ready",
+    "allow-tray-resize",
+    "allow-hide-tray",
+    "allow-show-main",
+    "allow-quit-app"
+  ]
+}

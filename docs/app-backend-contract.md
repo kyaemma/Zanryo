@@ -31,6 +31,10 @@ dates RFC3339 UTC. Les rejets sont des chaînes françaises assainies.
 | `setHubAlias(sourceId, label \| null)` | `set_hub_alias` | Alias d’affichage local d’une source du Hub ; `null` rétablit le libellé du Hub |
 | `localHistory(sourceId)` | `get_local_history` | Lecture seule : mesures conservées de la source, rattachées par identité vérifiée (jamais par libellé), triées par date |
 | `hubHistory(sourceId)` | `get_hub_history` | Lecture seule : `GET /v1/history?limit=500&source=…` avec la clé native ; 500 fenêtres au plus, sans pagination |
+| `setCloseToTray(enabled)` | `set_close_to_tray` | Fermer la fenêtre masque l’application (`true`) ou la quitte (`false`) |
+| `confirmCloseToTray()` | `confirm_close_to_tray` | Après l’information unique : la mémorise puis masque la fenêtre |
+| `quitApp()` / `showMain()` | `quit_app` / `show_main` | Quitter pour de bon (collectes annulées) / ré-afficher la fenêtre principale |
+| `hideTray()` / `trayReady()` / `trayResize(h)` | `hide_tray` / `tray_ready` / `tray_resize` | Réservées à la mini-fenêtre |
 | `setHubKey(key, remember)` | `set_hub_key` | Remplace/retire la clé, jamais renvoyée |
 | `testHub()` | `test_hub` | GET sources/latest authentifiés, puis sync autorisée des observations dues |
 | `clearPending()` | `clear_pending` | Abandonne les envois, conserve l’historique |
@@ -87,8 +91,9 @@ absent. Chaque nouvelle observation remplace toutes les fenêtres courantes.
 Rust examine les échéances toutes les 5 s, collecte au démarrage si nécessaire,
 puis toutes les 15 min par défaut (5–1440). Timeout 20 s (1–60). Verrou par source,
 résultats tardifs ignorés après modification/import. Une seule instance Tauri écrit
-les données. Réduire/masquer conserve la collecte ; fermer quitte, annule les
-requêtes et termine les enfants app-server. Aucun tray.
+les données. Réduire ou masquer la fenêtre conserve la collecte ; quitter annule les
+requêtes et termine les enfants app-server. Fermer la fenêtre masque l’application dans la zone de
+notification quand l’icône existe réellement, sinon elle quitte (voir « Zone de notification »).
 
 RPC autorisés : `initialize` avec capacité expérimentale, `initialized`,
 `account/read` (`refreshToken: false`), `account/rateLimits/read`, `account/read`.
@@ -105,6 +110,31 @@ par génération locale des types.
 Windows : découverte `codex.exe` dans PATH puis `%LOCALAPPDATA%/OpenAI/Codex/bin/*`.
 Les shims `.cmd/.bat/.ps1` sont refusés avec instruction de choisir le vrai binaire.
 Chemins avec espaces passés sans shell. Linux : PATH ou binaire personnalisé.
+
+## Zone de notification et fermeture
+
+Windows : icône de zone de notification (`tray-icon`), clic gauche = mini-fenêtre, clic droit = menu
+« Ouvrir Zanryo » / « Quitter Zanryo ». Linux : seul le menu natif est créé (un clic ouvre le menu) ; les
+événements de clic sur l’icône ne sont pas livrés de façon équivalente et aucune mini-fenêtre n’y est
+promise. Aucun test Linux n’a été exécuté.
+
+La mini-fenêtre (`tray`, route `/tray`, créée à la première ouverture puis réutilisée) est une seconde
+WebView qui lit `get_snapshot` : pas de seconde boucle de collecte, pas de clé ni de secret. Sa capability
+(`capabilities/tray.json`) n’accorde que l’écoute d’événements et six commandes (`get_snapshot`,
+`tray_ready`, `tray_resize`, `hide_tray`, `show_main`, `quit_app`) ; `build.rs` déclare chaque commande,
+ce qui les transforme en permissions `allow-…` (un test garde `build.rs`, `lib.rs` et les capabilities
+alignés). Placement : rectangle de l’icône (pixels physiques) + zone de travail du moniteur sous l’icône ;
+la fenêtre s’ouvre à l’opposé de la barre des tâches, centrée sur l’icône et bornée à la zone de travail
+(DPI et multi-écrans gérés). Elle se masque à la perte du focus ou sur Échap ; le clic d’icône qui a
+provoqué la perte de focus ne la rouvre pas.
+
+Fermer la fenêtre principale : `HideWithNotice` la première fois (dialogue d’information, une seule
+fois), puis `HideSilently` ; **jamais** de masquage sans icône opérationnelle (`tray_available` n’est vrai
+qu’après création réussie de l’icône). Préférence `ui.close_to_tray` dans le JSON (défaut : Windows oui,
+autres non), champs `ui` et `hub_aliases` omis tant qu’ils sont vides pour qu’un fichier qui ne les a
+jamais utilisés reste lisible par une version antérieure. Quitter passe par la sortie gracieuse
+existante (annulation des requêtes, fin des enfants app-server, écriture atomique achevée). Instance
+unique : relancer l’application ré-affiche la fenêtre principale, même masquée.
 
 ## Persistance et secrets
 
@@ -165,8 +195,7 @@ erreur visible, anciens reçus incertains conservés.
 
 ## Validation et limites
 
-Pas d’autres fournisseurs, notifications natives, tray, historique graphique
-ni design définitif. Le backend expose les alertes Hub et le Device Code ci-dessous. UI : ajout, renommage et activation
+Pas d’autres fournisseurs, de notifications natives ni de design définitif. Le backend expose les alertes Hub et le Device Code ci-dessous. UI : ajout, renommage et activation
 des sources ; autres changements via `saveConfig` ou import confirmé. Aucun
 multi-compte promis sans identités réellement vérifiables.
 

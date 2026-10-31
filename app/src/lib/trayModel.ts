@@ -1,0 +1,85 @@
+import type { Snapshot } from './backend';
+import { ago, windowLength } from './format';
+import { describeGauge, type Level } from './gauge';
+import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type Origin, type QuotaSource } from './model';
+
+/**
+ * Vue compacte pour la mini-fenêtre de la zone de notification. Elle lit le même snapshot que
+ * l’application (rien n’est recalculé ailleurs) et reprend les mêmes libellés, alias et états.
+ */
+export interface TrayGauge {
+  key: string;
+  /** « 5 h », « 7 jours » : la durée vient du backend, jamais supposée. */
+  window: string;
+  left: number | null;
+  level: Level;
+  stale: boolean;
+  /** Info-bulle : réinitialisation prévue ou « inconnue ». */
+  title: string;
+}
+
+export interface TrayRow {
+  key: string;
+  label: string;
+  origin: Origin;
+  provider: string;
+  health: Health;
+  /** « mesure il y a 3 min », ou `null` quand rien n’a encore été mesuré. */
+  measured: string | null;
+  gauges: TrayGauge[];
+  /** Fenêtres non affichées faute de place. */
+  more: number;
+  error: string | null;
+}
+
+export const MAX_TRAY_GAUGES = 3;
+
+export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_GAUGES): TrayRow {
+  // Les fenêtres les plus courtes d’abord : ce sont elles qui s’épuisent en premier.
+  const sorted = [...source.gauges].sort((a, b) => a.minutes - b.minutes);
+  const gauges = sorted.slice(0, maxGauges).map((gauge) => {
+    const view = describeGauge(gauge, source.health, now);
+    return {
+      key: gauge.key,
+      window: windowLength(gauge.minutes),
+      left: view.left,
+      level: view.level,
+      stale: view.stale,
+      title: `${view.length} · ${view.reset?.text ?? 'Réinitialisation inconnue'}${view.staleNote ? ` · ${view.staleNote}` : ''}`,
+    };
+  });
+  return {
+    key: source.key,
+    label: source.label,
+    origin: source.origin,
+    provider: source.provider,
+    health: source.health,
+    measured: source.observedAt ? `mesure ${ago(source.observedAt, now)}` : null,
+    gauges,
+    more: Math.max(0, sorted.length - gauges.length),
+    error: source.error,
+  };
+}
+
+export interface TrayView {
+  headline: string;
+  /** Détail des états à traiter ; « à jour » seul n’est pas répété. */
+  attention: string[];
+  rows: TrayRow[];
+  /** Avertissement de connexion à afficher en tête, jamais un secret. */
+  notice: { kind: 'warn' | 'bad'; text: string } | null;
+}
+
+export function trayView(snapshot: Snapshot, now: number): TrayView {
+  const local = localSources(snapshot);
+  // Sans Hub activé et clé en mémoire, ses sources ne sont pas montrées : même règle que l’aperçu.
+  const remote = hubConfigured(snapshot) ? remoteSources(snapshot) : [];
+  const all = [...local, ...remote];
+  const line = summaryLine(tally(all));
+  const attention = line.parts.filter((p) => p.health !== 'fresh').map((p) => p.text);
+  let notice: TrayView['notice'] = null;
+  if (snapshot.storage_error) notice = { kind: 'bad', text: 'Stockage en erreur : les données existantes sont conservées.' };
+  else if (remote.length > 0 && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable : dernières valeurs connues.' };
+  else if (hubConfigured(snapshot) && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable.' };
+  return { headline: line.headline, attention, rows: all.map((s) => trayRow(s, now)), notice };
+}

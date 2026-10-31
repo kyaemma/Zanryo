@@ -5,6 +5,8 @@ mod codex;
 mod hub;
 #[path = "../src/model.rs"]
 mod model;
+#[path = "../src/placement.rs"]
+mod placement;
 #[path = "../src/runtime.rs"]
 #[allow(dead_code)]
 mod runtime;
@@ -1743,4 +1745,179 @@ async fn hub_history_is_authenticated_sorted_validated_and_flags_truncation() {
     // The wrong key is a sanitized 401, never an empty history.
     let wrong = hub.history("zry_wrong", "codex-vm", &cancel).await;
     assert!(wrong.is_err());
+}
+
+#[test]
+fn closing_never_hides_an_app_without_a_working_tray() {
+    use CloseAction::*;
+    // No tray icon: closing quits, whatever the preference says.
+    assert_eq!(close_action(false, true, false), Quit);
+    assert_eq!(close_action(false, true, true), Quit);
+    // Preference off: closing quits.
+    assert_eq!(close_action(true, false, true), Quit);
+    // Tray + preference: the person is told once, then closing hides silently.
+    assert_eq!(close_action(true, true, false), HideWithNotice);
+    assert_eq!(close_action(true, true, true), HideSilently);
+}
+
+#[test]
+fn window_preferences_persist_stay_optional_and_keep_old_files_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Storage {
+        path: dir.path().join("zanryo-v1.json"),
+    };
+    // A file that never used the new features carries neither field, so an older build still reads it.
+    store.save(&Data::default()).unwrap();
+    let text = std::fs::read_to_string(&store.path).unwrap();
+    assert!(!text.contains("hub_aliases") && !text.contains("\"ui\""));
+    // Platform default until the person chooses.
+    assert_eq!(UiPrefs::default().close_to_tray(), cfg!(windows));
+    let data = Data {
+        ui: UiPrefs {
+            close_to_tray: Some(false),
+            close_notice_seen: true,
+        },
+        ..Default::default()
+    };
+    store.save(&data).unwrap();
+    let loaded = store.load().unwrap();
+    assert!(!loaded.ui.close_to_tray());
+    assert!(loaded.ui.close_notice_seen);
+    // Unknown keys are still refused rather than silently dropped.
+    let mut value = serde_json::to_value(&data).unwrap();
+    value["ui"]["secret"] = json!("x");
+    std::fs::write(&store.path, serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(store.load().is_err());
+}
+
+#[tokio::test]
+async fn ui_preferences_are_exposed_and_the_tray_state_is_never_assumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    let ui = r.snapshot().await.ui;
+    assert!(
+        !ui.tray_available && !ui.tray_popover,
+        "no tray until the shell reports one"
+    );
+    assert!(!ui.close_notice_seen);
+    r.set_tray_status(true, true).await;
+    assert!(r.snapshot().await.ui.tray_popover);
+    let prefs = r.set_ui(Some(false), None).await.unwrap();
+    assert_eq!(prefs.close_to_tray, Some(false));
+    r.set_ui(None, Some(true)).await.unwrap();
+    let ui = r.snapshot().await.ui;
+    assert!(!ui.close_to_tray && ui.close_notice_seen);
+    // Persisted, and an import (which replaces configuration only) does not reset it.
+    r.import(&serde_json::to_string(&Config::default()).unwrap(), true)
+        .await
+        .unwrap();
+    let reopened = Runtime::test(Storage {
+        path: dir.path().join("zanryo-v1.json"),
+    });
+    assert!(reopened.snapshot().await.ui.close_notice_seen);
+}
+
+#[tokio::test]
+async fn tray_tooltip_counts_tracked_sources_and_those_needing_attention() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = runtime(&dir);
+    assert_eq!(r.snapshot().await.tooltip(), "Zanryo");
+    let (a, b) = (source(String::new(), None), source(String::new(), None));
+    let mut off = source(String::new(), None);
+    off.enabled = false;
+    r.save_config(Config {
+        sources: vec![a.clone(), b.clone(), off],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    // Two enabled sources without a measure are waiting: they need a look. Disabled ones are not counted.
+    assert_eq!(
+        r.snapshot().await.tooltip(),
+        "Zanryo · 2 sources suivies · 2 à vérifier"
+    );
+    {
+        let mut s = r.state.lock().await;
+        for (source, identity) in [(&a, "a".repeat(64)), (&b, "b".repeat(64))] {
+            let mut measured = observation();
+            measured.source_id = identity.clone();
+            s.data.records.push(Record {
+                source_id: source.id.clone(),
+                identity: Some(identity),
+                latest: Some(measured),
+                last_attempt: Some(Utc::now()),
+                error: None,
+            });
+        }
+    }
+    assert_eq!(r.snapshot().await.tooltip(), "Zanryo · 2 sources suivies");
+    // A Hub source joins the count only while the Hub is connected, and a stale window is flagged.
+    hub_ready(&r, KEY_A, &[("codex-vm", "Codex VM")]).await;
+    assert_eq!(
+        r.snapshot().await.tooltip(),
+        "Zanryo · 3 sources suivies · 1 à vérifier"
+    );
+    r.state.lock().await.data.config.hub.enabled = false;
+    assert_eq!(r.snapshot().await.tooltip(), "Zanryo · 2 sources suivies");
+}
+
+#[test]
+fn every_handler_is_declared_in_the_build_manifest_and_granted_to_main() {
+    // Commands without a permission cannot be invoked: keep build.rs, lib.rs and capabilities aligned.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    let handler = lib
+        .split("generate_handler![")
+        .nth(1)
+        .and_then(|rest| rest.split("])").next())
+        .unwrap();
+    let handlers: Vec<String> = handler
+        .split(',')
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let build = std::fs::read_to_string(root.join("build.rs")).unwrap();
+    let declared = build
+        .split("COMMANDS: &[&str] = &[")
+        .nth(1)
+        .and_then(|rest| rest.split("];").next())
+        .unwrap();
+    let declared: Vec<String> = declared
+        .split(',')
+        .map(|name| name.trim().trim_matches('"').to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    assert_eq!(handlers, declared);
+    let permission = |name: &str| format!("allow-{}", name.replace('_', "-"));
+    let capability = |file: &str| -> Vec<String> {
+        let value: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("capabilities").join(file)).unwrap(),
+        )
+        .unwrap();
+        value["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap().to_string())
+            .collect()
+    };
+    let main = capability("default.json");
+    for name in &handlers {
+        assert!(main.contains(&permission(name)), "main lacks {name}");
+    }
+    // The tray popover reads the snapshot and can only open or quit the app: no config, key or Hub command.
+    let tray = capability("tray.json");
+    let commands: Vec<&String> = tray.iter().filter(|p| p.starts_with("allow-")).collect();
+    assert_eq!(
+        commands.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+        [
+            "allow-get-snapshot",
+            "allow-tray-ready",
+            "allow-tray-resize",
+            "allow-hide-tray",
+            "allow-show-main",
+            "allow-quit-app"
+        ]
+    );
+    assert!(tray.iter().all(|p| !p.starts_with("core:default")));
 }

@@ -6,6 +6,7 @@
   import { intro } from '$lib/intro.svelte';
   import type { View } from '$lib/nav';
   import Backdrop from '$lib/ui/Backdrop.svelte';
+  import CloseNotice from '$lib/ui/CloseNotice.svelte';
   import RenameDialog from '$lib/ui/RenameDialog.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
   import TitleBar from '$lib/ui/TitleBar.svelte';
@@ -172,6 +173,7 @@
   </div>
 
   <RenameDialog />
+  <CloseNotice />
   <Toasts />
 </div>
 

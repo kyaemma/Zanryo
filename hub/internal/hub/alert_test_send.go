@@ -82,7 +82,7 @@ func (s *Service) testAlert(ctx context.Context, space, channel string) (time.Ti
 	if until, err := s.Store.reserveAlertTest(space, channel, now); err != nil {
 		return until, err
 	}
-	result, err := s.deliverAlert(ctx, space, *destination, alertTestMessage)
+	result, err := s.deliverAlertMessage(ctx, space, *destination, alertTestMessage, true)
 	if result.status == http.StatusTooManyRequests {
 		rate++
 		until := time.Now().Add(result.delay(s.C.Interval, rate))

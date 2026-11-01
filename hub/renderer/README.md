@@ -29,23 +29,23 @@ Sortie par défaut `./output`, relative au répertoire courant ; les fichiers ho
 
 `fixtures-providers.json` contient quatre cas fictifs : Claude et Codex, source « Atelier », fenêtre 5 h, 91 % utilisés / 100 %, seuil 80 %, reset prévu ISO UTC / inconnu. R2 produit **12 PNG 1200 × 640**, **12 aperçus 600 × 320**, `planche.png` 2520 × 1140 et un manifeste contenant les fixtures intégrales. `review:r2` ajoute deux planches providers 1272 × 1132, trois planches variantes 1272 × 760 et, si demandées, les comparaisons. Les suffixes `-50` identifient les aperçus.
 
-## Données et identité
+## Données et identité de la CLI de reproduction
 
-Schéma inchangé : id `[a-z0-9-]` jusqu'à 48 caractères ; fournisseur/source/fenêtre non vides jusqu'à 240 caractères ; utilisé/seuil entre 0 et 100 avec au plus une décimale ; reset ISO UTC strict `YYYY-MM-DDTHH:mm:ss.dddZ` ou `null`. La CLI accepte 1–30 fixtures avec identifiants uniques. Échéances datées en UTC, jamais calculées à partir de l'heure machine ; absence affichée « Inconnue ». Aucun reset effectif garanti.
+Schéma des fixtures : id `[a-z0-9-]` jusqu'à 48 caractères ; fournisseur/source/fenêtre non vides jusqu'à 240 caractères ; utilisé/seuil entre 0 et 100 avec au plus une décimale ; reset ISO UTC strict `YYYY-MM-DDTHH:mm:ss.dddZ` ou `null`. La CLI accepte 1–30 fixtures avec identifiants uniques. Échéances datées en UTC, jamais calculées à partir de l'heure machine ; absence affichée « Inconnue ». Aucun reset effectif garanti.
 
 Rouge critique à ≤10 % restants, ambre à ≤30 %, conformément à Desktop. À 91 % utilisés, la gravité est critique même pour l'événement « Seuil franchi ». L'égalité produit « Seuil atteint » et 100 % « Quota épuisé ». Ce sont des fixtures statiques, pas un moteur de détection temporelle.
 
-Les alias Claude/Claude Code/Anthropic sélectionnent l'astérisque Claude ; Codex/OpenAI sélectionnent le symbole Codex. Aucun nom ni logo ChatGPT n'est ajouté à une source Codex. Un provider inconnu conserve son libellé et une initiale neutre. `assets/providers/README.md` documente la provenance exacte et la propriété des marques. Les SVG ne sont pas redessinés et ne sont jamais chargés depuis le réseau au rendu. Les originaux Zanryo et les polices Inter OFL sont également embarqués.
+Les alias Claude/Claude Code/Anthropic sélectionnent l'astérisque Claude ; Codex/OpenAI sélectionnent le symbole Codex. Aucun nom ni logo ChatGPT n'est ajouté à une source Codex. Dans la CLI de reproduction, un provider inconnu conserve son libellé et une initiale neutre ; le runtime Hub utilise le repli texte. `assets/providers/README.md` documente la provenance exacte et la propriété des marques. Les SVG ne sont pas redessinés et ne sont jamais chargés depuis le réseau au rendu. Les originaux Zanryo et les polices Inter OFL sont également embarqués.
 
 Les libellés longs sont tronqués avec ellipse dans une largeur bornée ; les valeurs intégrales restent dans le manifeste. Inter embarquée couvre le latin, sans garantie emoji/CJK. Les boîtes Satori contrôlent débordements, collisions textuelles et superposition du provider avec le texte ; la revue des PNG reste nécessaire, notamment pour les glyphes et les effets de fond.
 
 ## Organisation et validation
 
-`incision.tsx` porte les trois variantes R2, `provider.tsx` leur identité visuelle. `concepts.tsx` conserve les trois compositions R1. `assets.ts`, `common.tsx`, `data.ts`, `engine.tsx`, `render.tsx` assurent préparation, primitives, validation, rendu et CLI. `review-r2.ts` produit les nouvelles planches ; `proof.ts` reste le script de comparaison R1.
+`incision.tsx` porte les trois variantes R2, `provider.tsx` leur identité visuelle. `concepts.tsx` conserve les trois compositions R1. `prepare-assets.ts` prépare les assets ; `assets.ts` les charge. `common.tsx`, `data.ts`, `engine.tsx`, `render.tsx` assurent primitives, validation, rendu et CLI. `review-r2.ts` produit les nouvelles planches ; `proof.ts` reste le script de comparaison R1.
 
-72 rendus testés : anciens concepts et nouvelles variantes, 0/80/91/100/99,9, valeurs et dates invalides, reset absent, longs libellés, caractères larges, providers connus/inconnus et les 12 finales R2. Le rendu final et sa reproduction sont comparés octet pour octet dans les preuves de la passe.
+72 rendus testés : anciens concepts et nouvelles variantes, 0/80/91/100/99,9, valeurs et dates invalides, reset absent, longs libellés, caractères larges, providers connus/inconnus et les 12 finales R2. Le déterminisme de deux appels identiques et l’égalité runtime/moteur Accord sont vérifiés octet pour octet. La fidélité aux PNG R2 approuvés est mesurée et revue visuellement ; les nouvelles métriques de Satori peuvent modifier quelques pixels de texte.
 
-Linux x64, Node 24.20.0 / npm 11.19.0. Lockfile et dépendances inchangés : Satori 0.18.4, Sharp 0.34.5, resvg 2.6.2. L'audit signale toujours deux modérées (Satori, fflate) et une élevée (Sharp) ; aucune migration dans cette passe artistique. Binaires natifs à vérifier pour une autre architecture/libc ou Docker. Aucun test dans un client Discord réel.
+PASS-HUB-004 vérifie Linux amd64 glibc (Node 24.20.0) et Docker Alpine amd64 musl (Node 24.16.0). Les dépendances R2 ont été corrigées comme décrit ci-dessous ; les audits npm complet/runtime ne signalent plus de vulnérabilité à la date de la passe. Arm64 et réception dans Discord réel restent non testés.
 
 ## Runtime Hub
 

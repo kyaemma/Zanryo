@@ -6,7 +6,8 @@
     "render": "tsx render.tsx",
     "check": "tsc --noEmit",
     "test": "tsx test.ts",
-    "proof": "tsx proof.ts"
+    "proof": "tsx proof.ts",
+    "review:r2": "tsx review-r2.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.8",

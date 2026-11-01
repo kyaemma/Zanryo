@@ -7,7 +7,8 @@ export async function loadAssets() {
   // Crop whitespace only; original pixels, orientation and proportions retained.
   const mark = await sharp(symbol).trim().png().toBuffer();
   const wordmark = await sharp(await sharp(banner).extract({left:824,top:271,width:934,height:191}).png().toBuffer()).trim().png().toBuffer();
+  const providerIcons = Object.fromEntries(await Promise.all(['claude','codex'].map(async name=>[name,uri(await sharp(await readFile(new URL(`./assets/providers/${name}.svg`,import.meta.url))).resize(240,240).png().toBuffer())])));
   const meta = await sharp(mark).metadata(), wm = await sharp(wordmark).metadata();
-  return {mark:uri(mark), markRatio:meta.width!/meta.height!, wordmark:uri(wordmark), wordRatio:wm.width!/wm.height!};
+  return {providerIcons,mark:uri(mark), markRatio:meta.width!/meta.height!, wordmark:uri(wordmark), wordRatio:wm.width!/wm.height!};
 }
 export type Assets = Awaited<ReturnType<typeof loadAssets>>;

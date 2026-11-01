@@ -45,7 +45,7 @@ func explicitAlert(svc *Service, key, channel string) *httptest.ResponseRecorder
 	return handlerCall(svc.Handler(), "POST", "/v1/alert-settings/test", key, map[string]string{"destination": channel})
 }
 
-// decodeDiscordTest checks the branded test embed: no forced color, the Zanryo
+// decodeDiscordTest checks the branded test embed: Zanryo pink accent, the Zanryo
 // banner uploaded as an attachment, a fixed webhook name and no mentions.
 func decodeDiscordTest(t *testing.T, r *http.Request) map[string]json.RawMessage {
 	t.Helper()
@@ -84,8 +84,10 @@ func decodeDiscordTest(t *testing.T, r *http.Request) map[string]json.RawMessage
 		t.Fatal("expected exactly one embed")
 	}
 	embed := embeds[0]
-	if _, forced := embed["color"]; forced {
-		t.Error("embed color must not be forced")
+	var color int
+	json.Unmarshal(embed["color"], &color)
+	if color != discordAccent || body["components"] != nil || body["flags"] != nil {
+		t.Error("expected the Zanryo pink accent on a classic embed (no Components V2)")
 	}
 	var img struct{ URL string }
 	json.Unmarshal(embed["image"], &img)

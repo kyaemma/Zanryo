@@ -56,7 +56,7 @@ ou :
 
 La valeur choisit une destination déjà configurée ; cet appel ne permet pas de fournir ou remplacer une URL, un token, un chat ID, un texte ou un autre paramètre. Les champs manquants, inconnus ou dupliqués, une valeur autre que `discord` ou `telegram`, un corps vide ou un JSON invalide répondent `400 Bad Request` (`invalid alert test`). La taille du corps est limitée à 1 Kio.
 
-Le texte de test est fixe. Telegram reçoit en texte brut `Zanryo: notification test requested explicitly from your private Hub space.` ; Discord reçoit un embed « Test de notification Zanryo Hub » sans couleur forcée, publié sous le nom `Zanryo - Hub`, avec la bannière Zanryo jointe au message (multipart) et sans mention. L'avatar n'est pas défini par le Hub : il reste celui du webhook. Les alertes automatiques restent en texte brut. Le message ne contient ni mesure, ni seuil, ni nom de source, ni secret. Une réponse `200 OK` signifie que le fournisseur a accepté la requête, pas que l'utilisateur final a vu le message :
+Le texte de test est fixe. Telegram reçoit en texte brut `Zanryo: notification test requested explicitly from your private Hub space.` ; Discord reçoit un embed « Test de notification Zanryo Hub » (barre latérale rose Zanryo, `#B06880` ; Discord impose cette barre sur tout embed), publié sous le nom `Zanryo - Hub`, avec la bannière Zanryo jointe au message (multipart) et sans mention. L'avatar n'est pas défini par le Hub : il reste celui du webhook. Les alertes automatiques restent en texte brut. Le message ne contient ni mesure, ni seuil, ni nom de source, ni secret. Une réponse `200 OK` signifie que le fournisseur a accepté la requête, pas que l'utilisateur final a vu le message :
 
 ```json
 {"destination":"discord","status":"sent"}

@@ -155,12 +155,18 @@ var discordBanner []byte
 
 const discordBannerName = "zanryo-banner.png"
 
-// The embed deliberately sets no color. The banner is uploaded with the message
-// because the repository is private and the Hub has no public asset URL.
+// Discord always draws a left bar on embeds; it uses the pink of the Zanryo logo
+// (sampled from branding/logo/Zanryo.png). Components V2 would avoid the bar, but
+// the Execute Webhook reference rejects files[n] on IS_COMPONENTS_V2 messages and the
+// banner must be uploaded with the message because the repository is private and
+// the Hub has no public asset URL. Keep the classic embed rather than risk a 400.
+const discordAccent = 0xB06880
+
 func discordTestPayload() map[string]any {
 	return map[string]any{
 		"username": "Zanryo - Hub",
 		"embeds": []any{map[string]any{
+			"color":       discordAccent,
 			"title":       "Test de notification Zanryo Hub",
 			"description": "Ce message confirme que ce salon Discord peut recevoir les notifications de votre Hub Zanryo.\n\nIl s'agit d'un test demandé manuellement : aucune alerte de quota n'est en cours.",
 			"image":       map[string]any{"url": "attachment://" + discordBannerName},

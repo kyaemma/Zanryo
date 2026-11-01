@@ -1,0 +1,13 @@
+import {readFile} from 'node:fs/promises';
+import sharp from 'sharp';
+const uri = (b:Buffer) => `data:image/png;base64,${b.toString('base64')}`;
+export async function loadAssets() {
+  const symbol = await readFile(new URL('./assets/symbol-original.png',import.meta.url));
+  const banner = await readFile(new URL('./assets/banner-original.png',import.meta.url));
+  // Crop whitespace only; original pixels, orientation and proportions retained.
+  const mark = await sharp(symbol).trim().png().toBuffer();
+  const wordmark = await sharp(await sharp(banner).extract({left:824,top:271,width:934,height:191}).png().toBuffer()).trim().png().toBuffer();
+  const meta = await sharp(mark).metadata(), wm = await sharp(wordmark).metadata();
+  return {mark:uri(mark), markRatio:meta.width!/meta.height!, wordmark:uri(wordmark), wordRatio:wm.width!/wm.height!};
+}
+export type Assets = Awaited<ReturnType<typeof loadAssets>>;

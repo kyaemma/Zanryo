@@ -1,0 +1,4 @@
+[
+  {"id":"seuil","provider":"Claude","source":"Claude Code","window":"5 h","used":91,"threshold":80,"reset":"2026-11-03T19:19:00.000Z"},
+  {"id":"epuise","provider":"Claude","source":"Claude Code","window":"5 h","used":100,"threshold":80,"reset":null}
+]

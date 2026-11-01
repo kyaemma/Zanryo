@@ -9,7 +9,7 @@ Les notifications automatiques déjà configurées continuent d'être gérées p
 `GET /v1/alert-settings` reste disponible et renvoie uniquement l'état non sensible, par exemple :
 
 ```json
-{"source":"space","threshold":80,"discord_configured":true,"telegram_configured":false}
+{"source":"space","threshold":80,"discord_configured":true,"telegram_configured":false,"discord_format":"text"}
 ```
 
 `source` vaut `none`, `environment` ou `space`. La réponse ne contient ni URL de webhook, ni token, ni identifiant de conversation.
@@ -56,7 +56,7 @@ ou :
 
 La valeur choisit une destination déjà configurée ; cet appel ne permet pas de fournir ou remplacer une URL, un token, un chat ID, un texte ou un autre paramètre. Les champs manquants, inconnus ou dupliqués, une valeur autre que `discord` ou `telegram`, un corps vide ou un JSON invalide répondent `400 Bad Request` (`invalid alert test`). La taille du corps est limitée à 1 Kio.
 
-Le texte de test est fixe. Telegram reçoit en texte brut `Zanryo: notification test requested explicitly from your private Hub space.` ; Discord reçoit un embed « Test de notification Zanryo Hub » (barre latérale rose Zanryo, `#B06880` ; Discord impose cette barre sur tout embed), publié sous le nom `Zanryo - Hub`, avec la bannière Zanryo jointe au message (multipart) et sans mention. L'avatar n'est pas défini par le Hub : il reste celui du webhook. Les alertes automatiques restent en texte brut. Le message ne contient ni mesure, ni seuil, ni nom de source, ni secret. Une réponse `200 OK` signifie que le fournisseur a accepté la requête, pas que l'utilisateur final a vu le message :
+Le texte de test est fixe. Telegram reçoit en texte brut `Zanryo: notification test requested explicitly from your private Hub space.` ; Discord reçoit un embed « Test de notification Zanryo Hub » (barre latérale rose Zanryo, `#B06880` ; Discord impose cette barre sur tout embed), publié sous le nom `Zanryo - Hub`, avec la bannière Zanryo jointe au message (multipart) et sans mention. L'avatar n'est pas défini par le Hub : il reste celui du webhook. Le format des alertes automatiques Discord peut être `text` ou `image` ; il ne modifie jamais ce test fixe. Le message ne contient ni mesure, ni seuil, ni nom de source, ni secret. Une réponse `200 OK` signifie que le fournisseur a accepté la requête, pas que l'utilisateur final a vu le message :
 
 ```json
 {"destination":"discord","status":"sent"}
@@ -90,8 +90,36 @@ Le Hub ne journalise ni les secrets ni les réponses brutes des fournisseurs. É
 
 ## Stockage et migration
 
-La limite des tests (60 secondes) est stockée de manière persistante par espace et canal (`discord` ou `telegram`). Le cooldown fournisseur après un `429` est partagé par les tests et les alertes automatiques, et stocké par espace et empreinte de destination. La migration vers le schéma V6 ajoute les données de limitation sans remplacer les réglages existants. Elle est additive et conserve les clés, l'historique, les états d'alerte et les réglages AES-GCM existants. Faire une sauvegarde cohérente de la base et sauvegarder séparément le fichier de clé d'alertes avant une mise à jour ; protéger les deux sauvegardes. Une ancienne version du Hub refuse d'ouvrir une base V6.
+La limite des tests (60 secondes) est stockée de manière persistante par espace et canal (`discord` ou `telegram`). Le cooldown fournisseur après un `429` est partagé par les tests et les alertes automatiques, et stocké par espace et empreinte de destination. La migration vers le schéma V6 ajoute les données de limitation sans remplacer les réglages existants. Elle est additive et conserve les clés, l'historique, les états d'alerte et les réglages AES-GCM existants. Faire une sauvegarde cohérente de la base et sauvegarder séparément le fichier de clé d'alertes avant une mise à jour ; protéger les deux sauvegardes. La migration V7 ajoute le verrou d’épuisement décrit ci-dessous. Une ancienne version du Hub refuse d’ouvrir une base V7.
 
-Les messages d'alertes automatiques distinguent l'origine (`hub` ou `client`) et incluent fournisseur, ID source, compartiment, fenêtre, pourcentage utilisé et seuil (pour l'alerte critique). Ils n'incluent pas le libellé de la source. Le message de test n'inclut aucune donnée d'observation.
+Les messages d'alertes automatiques distinguent l'origine (`hub` ou `client`) et incluent fournisseur, ID source, compartiment, fenêtre, pourcentage utilisé et seuil (pour l'alerte critique). Ils incluent aussi le libellé validé de la source s'il est disponible, le restant et le reset connu (sinon son absence). Le message de test n'inclut aucune donnée d'observation.
 
 Lorsqu'une intégration Desktop sera ajoutée, un Hub antérieur qui ne connaît pas cette route peut répondre `404` ou `405` ; afficher alors la fonctionnalité comme indisponible. Ne pas remplacer cet appel par `POST /v1/observations` ni par un déclenchement d'alerte réelle. Cette route de test n'ajoute pour l'instant aucune commande IPC.
+
+## Format automatique Discord et événements de quota
+
+`discord_format` est un champ GET/PATCH par espace : `text` (défaut rétrocompatible) ou `image` (Accord 1200 × 640). Il est stocké avec les autres réglages AES-GCM. Une absence de champ PATCH conserve le choix ; `null`, une chaîne vide ou une autre valeur sont refusés. Exemple d'activation sans modifier Desktop : `PATCH /v1/alert-settings`, authentification Bearer habituelle, corps `{"discord_format":"image"}`. Aucun envoi n'est déclenché par cette modification. Un ancien Hub peut répondre `400` à ce champ : ne pas réessayer en boucle.
+
+L'ancien Desktop lit `AlertSettings` via Serde sans `deny_unknown_fields` : il ignore `discord_format` dans le GET. Ses PATCH sont partiels et ne l'effacent pas. Cette passe ne lui ajoute ni contrôle image, ni nouvelle commande IPC.
+
+Le moteur décide l'événement avant sa présentation, pour **Discord et Telegram** :
+
+- Passage vers `used >= threshold` : seuil atteint/franchi.
+- `used == 100` à la précision réelle validée : événement distinct d'épuisement, même si le seuil a été envoyé auparavant. `99.99` n'est pas un épuisement. Premier relevé à 100 %, ou seuil réglé à 100 % : un seul événement d'épuisement.
+- Retour frais sous le seuil : message de récupération en texte, réarme seuil et épuisement. Une baisse de 100 à 91 avec seuil 80 ne réarme pas l'épuisement.
+- Une nouvelle période haute exige une mesure fraîche dont la date a dépassé l'ancien reset, un nouveau reset futur et un avancement d'au moins la moitié de la fenêtre connue, supérieur à la tolérance d'arrondi (2 minutes pour les fenêtres habituelles). L'ancre reste fixe entre seuil et épuisement. Sans durée/reset connus, seul un retour sous le seuil réarme. Cette règle conservatrice peut retarder la réannonce si le fournisseur modifie fortement la durée de sa fenêtre sans baisse observée ; un timestamp légèrement glissant ne suffit pas.
+- Une observation dépassée, périmée, en échec ou dont le reset est expiré n'annonce ni événement ni nouvelle période. Les identités métrique/espace/destination, cooldowns et verrou d'envoi existants restent en place ; un changement de format ne réarme rien.
+
+SQLite V7 ajoute uniquement `alerts.exhausted`. Pour un ancien état haut, la migration consulte la dernière mesure : à 100 % (ou sans historique disponible), elle considère l'épuisement déjà couvert pour éviter une annonce rétroactive. Un ancien état haut à 91 % pourra annoncer un futur 100 %. Les réservations, tentatives, tests de destination et réglages chiffrés sont conservés. Sauvegarder base **et** clé d'alertes avant migration ; pas de rétrogradation automatique.
+
+## Rendu, envoi et repli
+
+En mode image, le Hub prépare Accord avec le provider, le libellé fiable (sinon ID source), la durée de fenêtre, l'utilisé, le seuil, le reset connu et l'événement. Le grand chiffre est le **restant**, jamais l'utilisé. Reset transmis en UTC à la milliseconde (`.dddZ`), précision sous-milliseconde tronquée ; la carte affiche minute/UTC sans inventer une échéance. Le résumé texte joint contient également l'ID source complet, même si le libellé est raccourci dans la carte.
+
+Un processus Node à la demande lit un JSON stdin ≤ 8 Kio et écrit un PNG stdout ≤ 2 Mio, exactement 1200 × 640 pixels, entièrement décodé par Go. Pas de shell, de chemin ni d'option issu des observations. Délai de rendu 5 secondes, annulation avec le contexte, heap JS 96 Mio (+ jeune génération 8 Mio), assets/polices locaux fixes, environnement enfant sans secrets Hub ni `NODE_OPTIONS`, stderr fournisseur/runtime non journalisé. Le canvas et les entrées sont bornés ; le heap JS n'est pas une limite RSS du code natif resvg. Pour une limite mémoire dure, utiliser la limite du conteneur/service (smoke testé à 384 Mio).
+
+Le renderer runtime n'importe pas Sharp et n'effectue aucune requête réseau. Il accepte Claude/Codex, les libellés Latin étendus/ponctuation, une décimale au plus comme R2. Une précision supérieure, un provider inconnu, des glyphes hors du jeu pris en charge, une donnée invalide, Node/asset/police absent, une sortie invalide ou un timeout de rendu entraîne **le texte normal avant toute requête webhook**. L'événement métier conserve la précision de mesure et ne dépend pas de ces limites graphiques. Une annulation de la notification elle-même n'envoie rien.
+
+Discord reçoit **une seule requête** multipart : `payload_json`, `files[0]`, métadonnées `attachments`, résumé accessible et `allowed_mentions.parse=[]`, avec `wait=true`. L'acceptation exige toujours une réponse valide contenant un ID de message. Telegram reste en texte.
+
+Dès que l'envoi HTTP a commencé, il n'existe aucun second envoi texte de secours. Un résultat ambigu conserve la réservation persistante de six heures et la limite existante de trois tentatives ; un `429` utilise le cooldown persistant / `Retry-After` et ne consomme pas une tentative incertaine. Les resets arrondis ne remettent pas les compteurs à zéro. Cela réduit les doublons mais ne garantit pas un « exactement une fois » après une acceptation distante suivie d'une réponse perdue : un retry ultérieur peut répéter un message, comme auparavant.

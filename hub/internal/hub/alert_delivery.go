@@ -54,11 +54,19 @@ func (s *Service) deliverAlert(ctx context.Context, space string, d alertDestina
 	return s.deliverAlertMessage(ctx, space, d, text, false)
 }
 
-// Only the explicit Discord test gets the branded embed; automatic alerts stay plain text.
+func (s *Service) deliverAutomaticAlert(ctx context.Context, space string, d alertDestination, text string, png []byte) (alertDelivery, error) {
+	return s.deliverAlertPayload(ctx, space, d, text, false, png)
+}
+
+// The explicit test keeps its fixed message and banner, regardless of automatic format.
 func (s *Service) deliverAlertMessage(ctx context.Context, space string, d alertDestination, text string, test bool) (alertDelivery, error) {
+	return s.deliverAlertPayload(ctx, space, d, text, test, nil)
+}
+func (s *Service) deliverAlertPayload(ctx context.Context, space string, d alertDestination, text string, test bool, png []byte) (alertDelivery, error) {
 	var payload any
 	contentType := "application/json"
 	var attachment []byte
+	filename := discordBannerName
 	switch d.kind {
 	case "discord":
 		if !validDiscord(d.identity) || d.url != d.identity+"?wait=true" {
@@ -66,6 +74,14 @@ func (s *Service) deliverAlertMessage(ctx context.Context, space string, d alert
 		}
 		// An empty array explicitly suppresses everyone, role and user mentions.
 		payload = map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}}
+		if len(png) > 0 && !test {
+			if !validAlertPNG(png) {
+				return alertDelivery{}, errAlertDelivery
+			}
+			filename = "zanryo-accord.png"
+			attachment = png
+			payload = map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}, "attachments": []any{map[string]any{"id": 0, "filename": filename, "description": text}}}
+		}
 		if test {
 			payload = discordTestPayload()
 			attachment = discordBanner
@@ -85,7 +101,7 @@ func (s *Service) deliverAlertMessage(ctx context.Context, space string, d alert
 		return alertDelivery{}, errAlertDelivery
 	}
 	if attachment != nil {
-		if body, contentType, err = discordMultipart(body, attachment); err != nil {
+		if body, contentType, err = discordMultipartFile(body, attachment, filename); err != nil {
 			return alertDelivery{}, errAlertDelivery
 		}
 	}
@@ -178,6 +194,9 @@ func discordTestPayload() map[string]any {
 }
 
 func discordMultipart(payload, banner []byte) ([]byte, string, error) {
+	return discordMultipartFile(payload, banner, discordBannerName)
+}
+func discordMultipartFile(payload, banner []byte, filename string) ([]byte, string, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	part, err := w.CreateFormField("payload_json")
@@ -188,7 +207,7 @@ func discordMultipart(payload, banner []byte) ([]byte, string, error) {
 		return nil, "", err
 	}
 	h := textproto.MIMEHeader{}
-	h.Set("Content-Disposition", `form-data; name="files[0]"; filename="`+discordBannerName+`"`)
+	h.Set("Content-Disposition", `form-data; name="files[0]"; filename="`+filename+`"`)
 	h.Set("Content-Type", "image/png")
 	if part, err = w.CreatePart(h); err != nil {
 		return nil, "", err

@@ -2,10 +2,10 @@ export type Quota = {id:string; provider:string; source:string; window:string; u
 export function validate(input:unknown): Quota {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Fixture invalide');
   const q=input as Quota;
-  for (const x of [q.used,q.threshold]) if (typeof x !== 'number' || !Number.isFinite(x) || x<0 || x>100 || Math.abs(x*10-Math.round(x*10))>1e-8) throw new Error('Pourcentage invalide (0–100, une décimale maximum)');
+  for (const x of [q.used,q.threshold]) if (typeof x !== 'number' || !Number.isFinite(x) || x<0 || x>100 || Math.round(x*10)/10!==x) throw new Error('Pourcentage invalide (0–100, une décimale maximum)');
   if (typeof q.id!=='string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(q.id)) throw new Error('Identifiant invalide');
   for (const s of [q.provider,q.source,q.window]) if (typeof s!=='string' || !s.trim() || s.length>240 || /[\x00-\x1f\x7f]/.test(s)) throw new Error('Texte invalide');
-  if (q.reset!==null && (typeof q.reset!=='string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/.test(q.reset) || !Number.isFinite(Date.parse(q.reset)) || new Date(q.reset).toISOString()!==q.reset)) throw new Error('Reset invalide : ISO UTC attendu, ou null');
+  if (q.reset!==null && (typeof q.reset!=='string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(q.reset) || !Number.isFinite(Date.parse(q.reset)) || new Date(q.reset).toISOString()!==q.reset)) throw new Error('Reset invalide : ISO UTC attendu, ou null');
   return {...q,provider:q.provider.trim(),source:q.source.trim(),window:q.window.trim()};
 }
 export const pct=(n:number)=>String(Math.round(n*10)/10).replace('.',',');

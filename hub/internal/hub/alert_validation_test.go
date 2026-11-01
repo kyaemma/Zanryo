@@ -173,7 +173,7 @@ func TestAlertSettingsV5MigrationPreservesConfigurationAndState(t *testing.T) {
 	if err := svc.Store.SetAlert(space, "synthetic-metric", "synthetic-hmac", state); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Store.db.Exec("DROP TABLE alert_test_limits; PRAGMA user_version=5"); err != nil {
+	if _, err := svc.Store.db.Exec("ALTER TABLE alerts DROP COLUMN exhausted; DROP TABLE alert_test_limits; PRAGMA user_version=5"); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.Store.Close(); err != nil {
@@ -191,11 +191,12 @@ func TestAlertSettingsV5MigrationPreservesConfigurationAndState(t *testing.T) {
 		t.Fatal("V5 settings lost during additive migration")
 	}
 	got, err := s.AlertState(space, "synthetic-metric", "synthetic-hmac")
+	state.Exhausted = true
 	if err != nil || got != state {
 		t.Fatal("V5 automatic alert state changed during migration")
 	}
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatal("test limiter migration was not recorded")
 	}
 	if _, err := s.reserveAlertTest(space, "discord", time.Now()); err != nil {

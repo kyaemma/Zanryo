@@ -1,5 +1,5 @@
 {
-  "name": "zanryo-hub-renderer-exploration",
+  "name": "zanryo-hub-renderer",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,19 +7,27 @@
     "check": "tsc --noEmit",
     "test": "tsx test.ts",
     "proof": "tsx proof.ts",
-    "review:r2": "tsx review-r2.ts"
+    "review:r2": "tsx review-r2.ts",
+    "build": "tsc -p tsconfig.runtime.json && tsx build.ts",
+    "prepare:assets": "tsx prepare-assets.ts",
+    "test:runtime": "npm run build && tsx runtime-test.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.8",
     "@resvg/resvg-js": "^2.6.2",
     "react": "^19.2.0",
-    "satori": "^0.18.3",
-    "sharp": "^0.34.5"
+    "satori": "0.33.5"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
+    "sharp": "0.35.5",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "satori": {
+      "fflate": "0.7.5"
+    }
   }
 }

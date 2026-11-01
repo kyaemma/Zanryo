@@ -8,8 +8,10 @@ export type Variant=typeof variants[number];
 type Props={q:Quota;a:Assets};
 const line:React.CSSProperties={width:'100%',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'};
 function Remaining({q,size=244}:{q:Quota;size?:number}) {
+ // Satori 0.33 changes trailing negative letter spacing in layout.
+ // Zero gap preserves the approved R2 percentage position (formerly gap:12).
  const d=describe(q),n=pct(d.remaining);
- return <div style={box({flexDirection:'column'})}><div style={box({alignItems:'baseline',gap:12})}><Text style={{fontSize:n.length>3?140:n.length>2?180:size,fontWeight:600,lineHeight:1,letterSpacing:-12,color:d.color}}>{n}</Text><Text style={{fontSize:78,color:d.color}}>%</Text></div><Text style={{fontSize:34,marginLeft:8,marginTop:2}}>restant</Text></div>;
+ return <div style={box({flexDirection:'column'})}><div style={box({alignItems:'baseline',gap:0})}><Text style={{fontSize:n.length>3?140:n.length>2?180:size,fontWeight:600,lineHeight:1,letterSpacing:-12,color:d.color}}>{n}</Text><Text style={{fontSize:78,color:d.color}}>%</Text></div><Text style={{fontSize:34,marginLeft:8,marginTop:2}}>restant</Text></div>;
 }
 function SourceDetails({q}:{q:Quota}) {
  return <div style={box({width:'100%',flexDirection:'column'})}><Text style={{...line,fontSize:q.source.length>22?30:40,fontWeight:600,letterSpacing:-1}}>{shorten(q.source,36)}</Text><Text style={{...line,fontSize:28,color:C.muted,marginTop:9}}>Fenêtre · {shorten(q.window,24)}</Text></div>;

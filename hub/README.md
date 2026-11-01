@@ -39,7 +39,7 @@ docker compose exec hub zanryo-hub key list
 
 Le port publié est `127.0.0.1:7007` ; `HUB_HOST_PORT` et `HUB_CONTAINER_PORT` changent respectivement les ports hôte et conteneur. Le healthcheck suit le port interne effectif. Le service tourne sans privilèges root, et le volume `hub-data` contient la base. `docker compose down` conserve le volume ; `down -v` le supprime : ne l'utiliser qu'après avoir identifié le volume Zanryo et décidé de perdre ses données. Pour une sauvegarde cohérente, arrêter le service et sauvegarder le volume complet ; il contient les quotas et des empreintes sensibles. Une base nouvellement créée reçoit les permissions 0600 ; vérifier séparément les permissions des répertoires et des bases existantes.
 
-Les bases Hub V1/V2 sont incompatibles. Le Hub refuse de les ouvrir et ne les efface pas. Les bases V3, V4 et V5 sont migrées automatiquement vers V6 par migrations additives transactionnelles, sans supprimer clés, historique, alertes ni réglages chiffrés. Sauvegardez la base et le fichier de clé d'alertes avant toute mise à jour ; une ancienne version du Hub ne sait pas ouvrir une base V6.
+Les bases Hub V1/V2 sont incompatibles. Le Hub refuse de les ouvrir et ne les efface pas. Les bases V3, V4, V5 et V6 sont migrées automatiquement vers V7 par migrations additives transactionnelles, sans supprimer clés, historique, alertes ni réglages chiffrés. Sauvegardez la base et le fichier de clé d'alertes avant toute mise à jour ; une ancienne version du Hub ne sait pas ouvrir une base V7.
 
 ## Collecte Codex locale
 
@@ -103,7 +103,7 @@ Les sorties globales facultatives sont **obligatoirement rattachées à un seul 
 
 Chaque espace peut aussi configurer ses propres destinations par API, avec sa clé Bearer :
 
-- `GET /v1/alert-settings` renvoie par exemple `{"source":"space","threshold":80,"discord_configured":true,"telegram_configured":false}`. `source` vaut `none`, `environment` ou `space`. La réponse ne contient ni URL, ni token, ni identifiant de conversation.
+- `GET /v1/alert-settings` renvoie par exemple `{"source":"space","threshold":80,"discord_configured":true,"telegram_configured":false,"discord_format":"text"}`. `source` vaut `none`, `environment` ou `space`. La réponse ne contient ni URL, ni token, ni identifiant de conversation.
 - `PATCH /v1/alert-settings` modifie seulement les champs fournis. Exemple avec des valeurs **fictives** : `{"threshold":85,"discord_webhook":"https://discord.com/api/webhooks/123456789012345678/EXAMPLE_TOKEN","telegram":{"token":"123456:EXAMPLE_TOKEN","chat_id":"-100123456"}}`. Le seuil doit être strictement supérieur à 0 et au plus égal à 100. Le webhook doit être HTTPS sur `discord.com` sous `/api/webhooks/` ; Telegram exige un token de bot et un chat ID ou nom `@canal`. `{"discord_webhook":null}` ou `{"telegram":null}` désactive la destination correspondante. Pour remplacer Telegram, fournir à nouveau les deux champs. Une réponse réussie a le même format non sensible que le GET.
 
 Les routes limitent le corps à 8 Kio, répondent 400 aux champs invalides, 401 à une clé absente ou révoquée et 500 si le stockage chiffré est indisponible. Les réponses portent `Cache-Control: no-store`. Utiliser HTTPS pour le transport et ne pas journaliser les corps de requête au niveau du client ou du proxy.
@@ -114,7 +114,7 @@ Les destinations API sont chiffrées avec AES-GCM dans SQLite, liées à l'espac
 
 Le Hub propose aussi `POST /v1/alert-settings/test` pour envoyer un message fixe à une seule destination effectivement configurée. Ce test ne contient aucune mesure ni secret, ne change pas l'état des alertes automatiques et n'est pas réessayé automatiquement. Sa limite persistante de 60 secondes est par espace et canal (`discord` ou `telegram`) ; les échecs comptent aussi. Les cooldowns fournisseur après `429` sont partagés avec les envois automatiques, par espace et empreinte de destination. Les règles de requête, validations, statuts et messages d'erreur figurent dans la [référence HTTP des notifications](../docs/hub-notifications-api.md). Cette route n'est pas encore exposée par une commande IPC de Zanryo Desktop.
 
-Les alertes client indiquent leur origine rapportée ; le Hub ne vérifie pas qu'une source client et une source Hub représentent le même compte. Une nouvelle période critique n'est annoncée qu'après preuve d'un reset ; une récupération exige une mesure fraîche sous le seuil. L'identité de destination utilisée pour la déduplication est un HMAC.
+Les alertes client indiquent leur origine rapportée ; le Hub ne vérifie pas qu'une source client et une source Hub représentent le même compte. Les événements seuil et épuisement sont distincts, y compris en texte et sur Telegram. Une première mesure à 100 % produit seulement un épuisement. Une récupération exige une mesure fraîche sous le seuil ; le réarmement de période exige une échéance antérieure dépassée à la date de mesure et un avancement significatif du reset, pas son simple arrondi. Voir le contrat détaillé ci-dessous. L'identité de destination utilisée pour la déduplication est un HMAC.
 
 Les 429 utilisent `Retry-After` et un backoff exponentiel borné ; ils ne consomment pas les trois tentatives prévues pour les résultats incertains. Les cooldowns sont persistants. Le Hub réessaie périodiquement tant que l'observation est fraîche ; en cas de timeout après réception, il attend six heures et limite les tentatives incertaines à trois par transition. Les webhooks ne garantissent pas une livraison exactement une fois. Ne surveillez pas la même source avec des alertes actives sur plusieurs appareils si les doublons sont indésirables.
 
@@ -127,3 +127,19 @@ Le collecteur Claude expérimental utilise un profil Claude Code dédié et un p
 Chaque collecte Claude Linux s’exécute dans une réexécution privée du Hub, marquée `PR_SET_CHILD_SUBREAPER` avant de lancer la CLI ou tmux. Les descendants détachés restent ainsi récupérables après la sortie de leur parent. Le Hub principal garde son comportement de gestion des processus Codex. La collecte ne publie ses mesures qu’après la récolte de tous les enfants du superviseur ; une erreur, un arrêt ambigu ou un nettoyage non confirmé rend la collecte échouée.
 
 Cette supervision nécessite Linux et l’accès à `/proc/self/task/*/children`, sans root, systemd ou cgroup délégué. Le canal de contrôle ferme la collecte à l’annulation et à la disparition du Hub. Le nettoyage dispose de deux secondes supplémentaires ; le Hub attend au maximum environ 3,2 secondes après annulation avant de signaler un échec. Un processus bloqué de façon non interruptible dans le noyau ou un superviseur tué extérieurement ne permettent pas de garantir une récolte complète ; aucune mesure n’est alors validée. Aucun support Docker Claude n’est validé par cette expérience.
+
+## Alertes illustrées Accord (optionnelles)
+
+Le binaire Go et l'image Docker par défaut restent autonomes, sans Node. `discord_format` vaut `text` par défaut pour chaque espace. Pour activer Accord, déployer le renderer puis envoyer **à son propre Hub** `PATCH /v1/alert-settings` avec la clé Bearer de l'espace et le corps `{"discord_format":"image"}`. Revenir à `{"discord_format":"text"}` désactive les images. Le PATCH ne déclenche aucun message. Aucun réglage Desktop n'est nécessaire ; l'ancien Desktop ignore le champ supplémentaire du GET et ses PATCH partiels le préservent.
+
+Le [contrat notifications](../docs/hub-notifications-api.md) détaille transitions, anti-doublons, repli et limites. La [documentation renderer](renderer/README.md) fournit installation native, CLI et tests. En natif : Node 24, `npm ci && npm run build && npm prune --omit=dev` dans `hub/renderer/`, puis `HUB_ALERT_RENDERER=/chemin/absolu/renderer/dist/runtime.js` (et éventuellement `HUB_ALERT_NODE=/chemin/absolu/node`). Conserver `package.json`, `node_modules`, `dist`, les notices et licences ensemble. Ne pas copier les modules natifs d'une autre architecture/libc.
+
+```sh
+# Depuis la racine du dépôt ; aucun déploiement implicite
+# Texte autonome (également cible finale par défaut)
+docker build --target text -t zanryo-hub:text hub/
+# Node + renderer + assets + modules musl + licences
+docker build --target image -t zanryo-hub:accord hub/
+```
+
+La cible `image` configure déjà les chemins runtime, mais **ne force pas** le format image des espaces. Les modules natifs sont installés dans le build de la plateforme cible. Linux amd64 glibc et Docker amd64 musl sont testés par PASS-HUB-004 ; arm64 reste à qualifier sur une machine ou un runner compatible. En Docker, une limite mémoire de 384 Mio et 2 CPU a suffi au smoke de rendu complet ; adapter la mémoire à la charge Hub réelle. Ne monter que les données Hub nécessaires, avec les permissions de stockage habituelles.

@@ -9,7 +9,7 @@ import {variants} from './incision.js';
 import {providerIdentity} from './provider.js';
 const base:Quota={id:'test',provider:'Claude',source:'Claude Code',window:'5 h',used:0,threshold:80,reset:null};
 for(const used of [0,80,91,100,99.9])assert.equal(validate({...base,used}).used,used);
-for(const used of [-1,101,NaN,Infinity,null,'91',99.99])assert.throws(()=>validate({...base,used}));
+for(const used of [-1,101,NaN,Infinity,null,'91',99.99,99.99999999999999])assert.throws(()=>validate({...base,used}));
 for(const reset of ['2026-02-30T19:19:00.000Z','demain','2026-11-03T19:19:00',undefined])assert.throws(()=>validate({...base,reset}));
 for(const id of ['../../escape','a/b','', '<img>'])assert.throws(()=>validate({...base,id}));
 assert.throws(()=>validate({...base,source:'x'.repeat(241)}));

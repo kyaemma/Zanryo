@@ -64,7 +64,7 @@ func OpenStore(path string) (*Store, error) {
 		return fail(e)
 	}
 	const appID = 1514234447
-	if !((version == 0 && app == 0 && tables == 0) || ((version == 3 || version == 4 || version == 5 || version == 6) && app == appID)) {
+	if !((version == 0 && app == 0 && tables == 0) || ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) && app == appID)) {
 		return fail(errors.New("incompatible database schema; stop the hub and manually reset its database after backup if desired"))
 	}
 	if _, e = db.Exec("PRAGMA journal_mode=WAL"); e != nil {
@@ -146,13 +146,32 @@ PRAGMA application_id=1514234447; PRAGMA user_version=3;`)
 		if err = tx.Commit(); err != nil {
 			return fail(err)
 		}
+		version = 6
+	}
+	if version == 6 {
+		tx, err := db.Begin()
+		if err != nil {
+			return fail(err)
+		}
+		// Existing high=100 observations were already covered by the legacy high alert.
+		// If history is unavailable, conservatively suppress a retroactive exhaustion.
+		_, err = tx.Exec(`ALTER TABLE alerts ADD COLUMN exhausted INTEGER NOT NULL DEFAULT 0;
+UPDATE alerts SET exhausted=1 WHERE high=1 AND COALESCE((SELECT json_extract(m.data,'$.used') FROM measurements m WHERE m.space=alerts.space AND m.metric=alerts.metric ORDER BY m.observed_at DESC,m.id DESC LIMIT 1),100)>=100;
+PRAGMA user_version=7;`)
+		if err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+		if err = tx.Commit(); err != nil {
+			return fail(err)
+		}
 	}
 	// Fail closed on malformed or partially initialized databases as well as old versions.
 	for _, q := range []string{
 		"SELECT name,value FROM meta LIMIT 0", "SELECT id,digest,label,created_at,revoked FROM spaces LIMIT 0",
 		"SELECT space,id,label,provider,origin,last_observed,last_event,last_attempt,error FROM sources LIMIT 0",
 		"SELECT space,source,event,digest FROM events LIMIT 0", "SELECT id,space,source,event,metric,observed_at,data FROM measurements LIMIT 0",
-		"SELECT space,metric,destination,high,cycle,pending_until,event,attempts FROM alerts LIMIT 0", "SELECT space,destination,until_at,rate_count FROM cooldowns LIMIT 0",
+		"SELECT space,metric,destination,high,cycle,pending_until,event,attempts,exhausted FROM alerts LIMIT 0", "SELECT space,destination,until_at,rate_count FROM cooldowns LIMIT 0",
 		"SELECT space,source,home_id,identity_alias FROM managed_codex LIMIT 0",
 		"SELECT space,ciphertext FROM alert_settings LIMIT 0",
 		"SELECT space,channel,until_at FROM alert_test_limits LIMIT 0",
@@ -419,20 +438,21 @@ func (s *Store) History(space, source string, limit int) ([]json.RawMessage, err
 
 type alertState struct {
 	High                       bool
+	Exhausted                  bool
 	Cycle, PendingUntil, Event string
 	Attempts                   int
 }
 
 func (s *Store) AlertState(space, k, d string) (alertState, error) {
 	var a alertState
-	e := s.db.QueryRow("SELECT high,cycle,pending_until,event,attempts FROM alerts WHERE space=? AND metric=? AND destination=?", space, k, d).Scan(&a.High, &a.Cycle, &a.PendingUntil, &a.Event, &a.Attempts)
+	e := s.db.QueryRow("SELECT high,cycle,pending_until,event,attempts,exhausted FROM alerts WHERE space=? AND metric=? AND destination=?", space, k, d).Scan(&a.High, &a.Cycle, &a.PendingUntil, &a.Event, &a.Attempts, &a.Exhausted)
 	if errors.Is(e, sql.ErrNoRows) {
 		return a, nil
 	}
 	return a, e
 }
 func (s *Store) SetAlert(space, k, d string, a alertState) error {
-	_, e := s.db.Exec(`INSERT INTO alerts(space,metric,destination,high,cycle,pending_until,event,attempts) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(space,metric,destination) DO UPDATE SET high=excluded.high,cycle=excluded.cycle,pending_until=excluded.pending_until,event=excluded.event,attempts=excluded.attempts`, space, k, d, a.High, a.Cycle, a.PendingUntil, a.Event, a.Attempts)
+	_, e := s.db.Exec(`INSERT INTO alerts(space,metric,destination,high,cycle,pending_until,event,attempts,exhausted) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(space,metric,destination) DO UPDATE SET high=excluded.high,cycle=excluded.cycle,pending_until=excluded.pending_until,event=excluded.event,attempts=excluded.attempts,exhausted=excluded.exhausted`, space, k, d, a.High, a.Cycle, a.PendingUntil, a.Event, a.Attempts, a.Exhausted)
 	return e
 }
 func (s *Store) Cooldown(space, d string) (time.Time, int, error) {

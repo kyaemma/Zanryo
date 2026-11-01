@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -56,36 +55,29 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 			log.Print("alert state unavailable")
 			continue
 		}
-		high := m.Used >= c.Threshold
+		// A possibly accepted send must finish its wait even if the latest value changes.
+		if until, err := time.Parse(time.RFC3339Nano, a.PendingUntil); err == nil && now.Before(until) {
+			continue
+		}
+		kind, newCycle := quotaTransition(a, m, c.Threshold)
 		cycle := ""
 		if m.ResetsAt != nil {
 			cycle = stamp(*m.ResetsAt)
 		}
-		newCycle := false
-		if high && a.High && a.Cycle != "" && cycle != "" {
-			previous, e1 := time.Parse(time.RFC3339Nano, a.Cycle)
-			next, e2 := time.Parse(time.RFC3339Nano, cycle)
-			newCycle = e1 == nil && e2 == nil && next.After(previous) && !m.CollectedAt.Before(previous)
-		}
-		if a.High == high && !newCycle {
-			if high && a.Cycle == "" && cycle != "" {
+		if kind == "" {
+			if a.High && a.Cycle == "" {
 				a.Cycle = cycle
 			}
-			if a.Event != "" {
-				a.Event = ""
-				a.PendingUntil = ""
-				a.Attempts = 0
-			}
+			a.Event, a.PendingUntil, a.Attempts = "", "", 0
 			_ = s.Store.SetAlert(space, k, dest, a)
 			continue
 		}
-		event := fmt.Sprintf("%t/%s", high, cycle)
-		prefix := fmt.Sprintf("%t/", high)
-		if a.Event != "" && strings.HasPrefix(a.Event, prefix) && a.Event != event {
-			old := strings.TrimPrefix(a.Event, prefix)
-			previous, e1 := time.Parse(time.RFC3339Nano, old)
-			next, e2 := time.Parse(time.RFC3339Nano, cycle)
-			if e1 != nil || e2 != nil || m.CollectedAt.Before(previous) || !next.After(previous) {
+		event := string(kind) + "/" + cycle
+		// Keep retries stable across rounded resets, including legacy pending records.
+		if a.Event != "" {
+			oldKind, oldCycle, _ := strings.Cut(a.Event, "/")
+			sameKind := oldKind == string(kind) || (oldKind == "true" && kind != alertRecovery) || (oldKind == "false" && kind == alertRecovery)
+			if sameKind && !confirmedQuotaCycle(oldCycle, m) {
 				event = a.Event
 			}
 		}
@@ -97,20 +89,25 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 		if a.Attempts >= 3 {
 			continue
 		}
-		if until, e := time.Parse(time.RFC3339Nano, a.PendingUntil); e == nil && now.Before(until) {
-			continue
+		text := s.quotaAlertText(space, m, c.Threshold, kind)
+		var attachment []byte
+		if d.kind == "discord" && c.DiscordFormat == "image" && kind != alertRecovery {
+			attachment, e = s.renderQuotaAlert(ctx, space, m, c.Threshold, kind)
+			if e != nil {
+				log.Print("alert image unavailable; using text")
+			}
 		}
-		text := fmt.Sprintf("Zanryo (%s): %s source %s / %s %s %.1f%% used (threshold %.1f%%)", m.Origin, m.Provider, m.Source, m.Bucket, m.Window, m.Used, c.Threshold)
-		if !high {
-			text = fmt.Sprintf("Zanryo (%s): %s source %s / %s %s below threshold: %.1f%% used", m.Origin, m.Provider, m.Source, m.Bucket, m.Window, m.Used)
+		if ctx.Err() != nil {
+			return
 		}
+
 		a.Attempts++
 		a.PendingUntil = stamp(now.Add(6 * time.Hour))
 		if e = s.Store.SetAlert(space, k, dest, a); e != nil {
 			log.Print("alert state write failed")
 			continue
 		}
-		result, e := s.deliverAlert(ctx, space, d, text)
+		result, e := s.deliverAutomaticAlert(ctx, space, d, text, attachment)
 		if !result.accepted {
 			if result.status == http.StatusTooManyRequests {
 				rate++
@@ -132,8 +129,18 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 			}
 			continue
 		}
-		a.High = high
-		a.Cycle = cycle
+		wasHigh := a.High
+		a.High = kind != alertRecovery
+		if kind == alertRecovery || newCycle {
+			a.Exhausted = false
+		}
+		if kind == alertExhausted {
+			a.Exhausted = true
+		}
+		// Do not slide the reference reset forward on an exhaustion or a rounded poll.
+		if !wasHigh || !a.High || newCycle || a.Cycle == "" {
+			a.Cycle = cycle
+		}
 		a.Event = ""
 		a.PendingUntil = ""
 		a.Attempts = 0

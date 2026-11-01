@@ -1,6 +1,6 @@
-# Zanryo — alertes de quotas / PASS-HUB-003-R2
+# Zanryo — Accord runtime / PASS-HUB-004
 
-Prototype local Node/npm : TypeScript → Satori → resvg → PNG, sans envoi ni intégration Hub. **Incision R1 est la base validée V0.1.** R2 ajoute trois variantes dans cette famille, avec les vrais symboles providers déjà utilisés par Desktop :
+TypeScript → Satori → resvg → PNG. Accord est retenu pour les alertes automatiques Discord du Hub. La CLI de reproduction R2 reste disponible ; elle est distincte du runtime. **Incision R1 est la base validée V0.1.** R2 ajoute trois variantes dans cette famille, avec les vrais symboles providers déjà utilisés par Desktop :
 
 - **Accord** : identité provider horizontale en tête de la colonne droite.
 - **Relais** : identité associée directement au restant, à gauche ; contexte à droite.
@@ -31,7 +31,7 @@ Sortie par défaut `./output`, relative au répertoire courant ; les fichiers ho
 
 ## Données et identité
 
-Schéma inchangé : id `[a-z0-9-]` jusqu'à 48 caractères ; fournisseur/source/fenêtre non vides jusqu'à 240 caractères ; utilisé/seuil entre 0 et 100 avec au plus une décimale ; reset ISO UTC strict `YYYY-MM-DDTHH:mm:ss.000Z` ou `null`. La CLI accepte 1–30 fixtures avec identifiants uniques. Échéances datées en UTC, jamais calculées à partir de l'heure machine ; absence affichée « Inconnue ». Aucun reset effectif garanti.
+Schéma inchangé : id `[a-z0-9-]` jusqu'à 48 caractères ; fournisseur/source/fenêtre non vides jusqu'à 240 caractères ; utilisé/seuil entre 0 et 100 avec au plus une décimale ; reset ISO UTC strict `YYYY-MM-DDTHH:mm:ss.dddZ` ou `null`. La CLI accepte 1–30 fixtures avec identifiants uniques. Échéances datées en UTC, jamais calculées à partir de l'heure machine ; absence affichée « Inconnue ». Aucun reset effectif garanti.
 
 Rouge critique à ≤10 % restants, ambre à ≤30 %, conformément à Desktop. À 91 % utilisés, la gravité est critique même pour l'événement « Seuil franchi ». L'égalité produit « Seuil atteint » et 100 % « Quota épuisé ». Ce sont des fixtures statiques, pas un moteur de détection temporelle.
 
@@ -46,3 +46,45 @@ Les libellés longs sont tronqués avec ellipse dans une largeur bornée ; les v
 72 rendus testés : anciens concepts et nouvelles variantes, 0/80/91/100/99,9, valeurs et dates invalides, reset absent, longs libellés, caractères larges, providers connus/inconnus et les 12 finales R2. Le rendu final et sa reproduction sont comparés octet pour octet dans les preuves de la passe.
 
 Linux x64, Node 24.20.0 / npm 11.19.0. Lockfile et dépendances inchangés : Satori 0.18.4, Sharp 0.34.5, resvg 2.6.2. L'audit signale toujours deux modérées (Satori, fflate) et une élevée (Sharp) ; aucune migration dans cette passe artistique. Binaires natifs à vérifier pour une autre architecture/libc ou Docker. Aucun test dans un client Discord réel.
+
+## Runtime Hub
+
+Node 24 sur Linux. Installation reproductible :
+
+```sh
+npm ci
+npm run check
+npm test
+npm run test:runtime  # construit dist puis teste stdin/stdout, sans HTTP
+# Après les vérifications, déploiement minimal
+npm run build
+npm prune --omit=dev
+```
+
+`node /chemin/renderer/dist/runtime.js` lit un unique JSON sur stdin et produit seulement le PNG sur stdout. Exemple synthétique :
+
+```json
+{"id":"alert","provider":"claude","source":"Équipe Atelier","window":"5 h","used":91,"threshold":80,"reset":null,"event":"threshold"}
+```
+
+`event` vaut `threshold` ou `exhausted` et doit correspondre au pourcentage ; le runtime ne décide jamais une transition Hub. La validation et les limites/replis sont décrits dans [Notifications Hub](../../docs/hub-notifications-api.md). Lancer via Go ajoute délai, limites stdout, validation PNG et environnement minimal. Les CLI de preuve restent des outils locaux, pas des interfaces de service.
+
+`assets/prepared/accord.json` contient les PNG déjà préparés selon les crops R2, avec leurs proportions. `prepare-assets.ts` permet de les reproduire en développement (`npm run prepare:assets`) ; ne pas le lancer à chaque notification. Le build copie ces données et les polices/licence dans `dist/assets`. Garder `dist`, `node_modules`, `package.json`, les notices `assets/README.md` et `assets/providers/README.md` ensemble. Sharp est uniquement une devDependency ; un `npm ci --omit=dev` avec un `dist` préconstruit ne l'installe pas. Réinstaller les dépendances sur la plateforme cible, notamment glibc contre musl.
+
+Validation complète depuis `hub/` après build du renderer :
+
+```sh
+ZANRYO_TEST_RENDERER="$(pwd)/renderer/dist/runtime.js" go test ./...
+# Optionnel : PNG de la requête réellement interceptée par httptest
+ZANRYO_TEST_RENDERER="$(pwd)/renderer/dist/runtime.js" ZANRYO_TEST_EVIDENCE=/chemin/preuves go test ./internal/hub -run TestAccordHTTPPipeline -v
+```
+
+Preuves synthétiques reproductibles depuis ce dossier (devDependencies nécessaires) :
+
+```sh
+npx tsx proof-runtime.ts /chemin/preuves
+# Comparaison pixel avec R2, après npm run render vers un dossier neuf
+npx tsx proof-runtime.ts /chemin/preuves /chemin/evidence-r2 /chemin/reproduction-r2
+```
+
+Le template, les marques et la composition restent Accord R2. Satori 0.33.5 corrige l'échappement SVG ; un ajustement de gap compense son traitement du letter-spacing négatif pour préserver la position R2 du signe %. `fflate` est surchargé à 0.7.5 (correctif ZIP64 compatible) ; Sharp est corrigé à 0.35.5 et exclu du runtime. Aucun `audit fix --force`. Les avis et résultats détaillés sont archivés dans PASS-HUB-004.

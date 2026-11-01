@@ -37,7 +37,7 @@ Rouge critique à ≤10 % restants, ambre à ≤30 %, conformément à Desktop. 
 
 Les alias Claude/Claude Code/Anthropic sélectionnent l'astérisque Claude ; Codex/OpenAI sélectionnent le symbole Codex. Aucun nom ni logo ChatGPT n'est ajouté à une source Codex. Dans la CLI de reproduction, un provider inconnu conserve son libellé et une initiale neutre ; le runtime Hub utilise le repli texte. `assets/providers/README.md` documente la provenance exacte et la propriété des marques. Les SVG ne sont pas redessinés et ne sont jamais chargés depuis le réseau au rendu. Les originaux Zanryo et les polices Inter OFL sont également embarqués.
 
-Les libellés longs sont tronqués avec ellipse dans une largeur bornée ; les valeurs intégrales restent dans le manifeste. Inter embarquée couvre le latin, sans garantie emoji/CJK. Les boîtes Satori contrôlent débordements, collisions textuelles et superposition du provider avec le texte ; la revue des PNG reste nécessaire, notamment pour les glyphes et les effets de fond.
+Les libellés longs sont tronqués avec ellipse dans une largeur bornée ; les valeurs intégrales restent dans le manifeste. Inter embarquée couvre le latin courant ; le runtime refuse aussi les glyphes manquants (par exemple Ł ou Ÿ) et utilise alors le texte, comme pour emoji/CJK. Les boîtes Satori contrôlent débordements, collisions textuelles et superposition du provider avec le texte ; la revue des PNG reste nécessaire, notamment pour les glyphes et les effets de fond.
 
 ## Organisation et validation
 

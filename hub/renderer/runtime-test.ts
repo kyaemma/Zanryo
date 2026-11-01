@@ -15,7 +15,7 @@ for(const fixture of fixtures){
 }
 const base={id:'alert',provider:'claude',source:'Équipe <test> & "A"',window:'5 h',used:91,threshold:80,reset:'2026-11-03T19:19:00.123Z',event:'threshold'};
 for(const change of [{},{source:'W'.repeat(120)},{used:80},{used:100,event:'exhausted',reset:null}])assert.equal(run(JSON.stringify({...base,...change})).status,0);
-for(const change of [{used:0},{used:101},{used:99.99},{used:99.99999999999999},{used:null},{event:'exhausted'},{provider:'unknown'},{source:'源'},{source:'x'.repeat(241)},{reset:'2026-02-30T00:00:00.000Z'},{reset:'2026-11-03T19:19:00+01:00'}]){
+for(const change of [{used:0},{used:101},{used:99.99},{used:99.99999999999999},{used:null},{event:'exhausted'},{provider:'unknown'},{source:'源'},{source:'Łódź'},{source:'Ÿvette'},{source:'x'.repeat(241)},{reset:'2026-02-30T00:00:00.000Z'},{reset:'2026-11-03T19:19:00+01:00'}]){
  const result=run(JSON.stringify({...base,...change}));assert.notEqual(result.status,0);assert.equal(result.stdout.length,0);assert.equal(result.stderr.toString(),'Accord render failed\n');
 }
 for(const input of ['{','{}{}',' '.repeat(8193),JSON.stringify({...base,source:'<img src="https://invalid.example/x">'})+'\n{}']){

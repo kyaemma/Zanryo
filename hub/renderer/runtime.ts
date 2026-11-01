@@ -11,7 +11,7 @@ async function main() {
  // Unknown providers and scripts outside the bundled Latin font use the accessible text path.
  if(!['claude','codex'].includes(q.provider.toLowerCase()))throw Error();
  if([q.source,q.window].some(s=>/[^\u0020-\u024f\u2000-\u206f]/u.test(s)))throw Error();
- const render=await createRenderer();const {png}=await render('accord',q);
+ const render=await createRenderer({strictGlyphs:true});const {png}=await render('accord',q);
  if(png.length>MAX_PNG)throw Error();
  process.stdout.write(png);
 }

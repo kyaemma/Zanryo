@@ -547,7 +547,7 @@ func TestRealRuntimeTextFallbackHTTP(t *testing.T) {
 	for i, v := range []struct {
 		provider, label string
 		used            float64
-	}{{"unknown", "Équipe", 91}, {"claude", "Équipe", 99.99}, {"codex", "源", 91}} {
+	}{{"unknown", "Équipe", 91}, {"claude", "Équipe", 99.99}, {"codex", "源", 91}, {"claude", "Łódź", 91}} {
 		o := input(fmt.Sprintf("fallback-%d", i), fmt.Sprintf("source-%d", i), v.provider, time.Now().UTC(), v.used)
 		o.Label = v.label
 		if w := handlerCall(s.Handler(), "POST", "/v1/observations", key, o); w.Code != 200 {
@@ -555,7 +555,7 @@ func TestRealRuntimeTextFallbackHTTP(t *testing.T) {
 		}
 	}
 	calls := c.snapshot()
-	if len(calls) != 3 {
+	if len(calls) != 4 {
 		t.Fatal("missing text fallback")
 	}
 	for _, v := range calls {

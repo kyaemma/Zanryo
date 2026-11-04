@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -16,6 +17,24 @@ import (
 )
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "codex-helper" {
+		flags := flag.NewFlagSet("codex-helper", flag.ExitOnError)
+		socket := flags.String("socket", "", "private Unix socket path")
+		binary := flags.String("codex", "", "absolute Codex executable")
+		home := flags.String("home", "", "private Codex profile")
+		hubUID := flags.Int("hub-uid", -1, "authorized Hub UID")
+		hubGID := flags.Int("hub-gid", -1, "authorized Hub group")
+		_ = flags.Parse(os.Args[2:])
+		if flags.NArg() != 0 {
+			log.Fatal("unexpected helper argument")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := hub.ServeIsolatedCodex(ctx, *socket, *binary, *home, *hubUID, *hubGID, time.Minute); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
 		c := http.Client{Timeout: 3 * time.Second}
 		listen := os.Getenv("HUB_LISTEN")
@@ -69,6 +88,11 @@ func main() {
 		log.Fatal("HUB_ALERT_SPACE is not an active key ID")
 	}
 	service := &hub.Service{C: c, Store: store, Client: &http.Client{Timeout: c.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Collect: hub.CollectCodex}
+	if c.CodexSocket != "" {
+		service.Collect = func(ctx context.Context, _ string) (hub.Observation, error) {
+			return hub.CollectIsolatedCodex(ctx, c.CodexSocket, c.CodexHelperUID)
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan struct{})

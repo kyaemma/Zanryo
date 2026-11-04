@@ -163,3 +163,37 @@ printf '%s\n' '{"id":4,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 		t.Fatal("timeout accepted")
 	}
 }
+
+func TestCollectorDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, want string
+		timeout            time.Duration
+	}{
+		{"permission", "printf 'proc_permission\\n' >&3; exit 1", "phase=initialize adapter=proc_permission", time.Second},
+		{"lock", "printf 'lock_busy\\n' >&3; exit 1", "adapter=lock_busy", time.Second},
+		{"busy", "printf 'profile_busy\\n' >&3; exit 1", "adapter=profile_busy", time.Second},
+		{"exec", "printf 'exec_attempt\\nexec\\n' >&3; exit 1", "adapter=exec", time.Second},
+		{"exec_attempt", "printf 'exec_attempt\\n' >&3; read line; exit 1", "error=eof adapter=exec_attempt", time.Second},
+		{"profile", "printf 'profile_check\\n' >&3; exit 1", "adapter=profile_check", time.Second},
+		{"eof", "read line; echo 'secret-token' >&2; exit 1", "phase=initialize error=eof", time.Second},
+		{"bad_response", "read line; echo 'secret-token'", "phase=initialize error=invalid_response", time.Second},
+		{"flood", "read line; head -c 131072 /dev/zero >&3; exit 1", "phase=initialize error=eof", time.Second},
+		{"invalid_code", "read line; printf 'proc_permission secret-token\\n' >&3; exit 1", "phase=initialize error=eof", time.Second},
+		{"timeout", "read line; exec sleep 5", "phase=initialize error=context_deadline", 100 * time.Millisecond},
+		{"scanner", "read line; head -c 1048577 /dev/zero | tr '\\000' x", "phase=initialize error=scanner_error", time.Second},
+		{"phase", "read line; echo '{\"id\":1,\"result\":{}}'; read line; read line; exit 0", "phase=account_before error=eof", time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "fake")
+			if err := os.WriteFile(path, []byte("#!/bin/sh\n"+tc.script+"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), tc.timeout)
+			defer cancel()
+			_, err := CollectCodex(ctx, path)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret-token") {
+				t.Fatalf("expected %s, got %v", tc.want, err)
+			}
+		})
+	}
+}

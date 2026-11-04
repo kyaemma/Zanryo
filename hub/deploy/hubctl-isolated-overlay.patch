@@ -1,0 +1,21 @@
+--- a/audits/experiments/hub-live-test/hubctl.py
++++ b/audits/experiments/hub-live-test/hubctl.py
+@@ -18 +18 @@
+-BIN = ROOT / 'bin/zanryo-hub'
++BIN = Path('/usr/local/libexec/zanryo-hub')
+@@ -33 +33 @@
+-    return {
++    values = {
+@@ -49,0 +50,12 @@
++
++    overlay = ROOT / 'codex-helper.json'
++    if overlay.exists():
++        item = load('codex-helper.json')
++        socket_path, helper_uid = item.get('socket'), item.get('uid')
++        if (not isinstance(socket_path, str) or not os.path.isabs(socket_path)
++                or type(helper_uid) is not int or helper_uid < 1 or helper_uid == os.geteuid()):
++            raise SystemExit('Invalid Codex helper overlay; refusing Hub start.')
++        values['HUB_CODEX_HELPER_SOCKET'] = socket_path
++        values['HUB_CODEX_HELPER_UID'] = str(helper_uid)
++        values.pop('CODEX_HOME', None)
++    return values

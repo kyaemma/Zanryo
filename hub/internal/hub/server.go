@@ -23,6 +23,8 @@ import (
 
 type Config struct {
 	Listen, DB, CodexBinary, CodexSpace, CodexSource, CodexLabel, AlertSpace, Discord, TelegramToken, TelegramChat string
+	CodexSocket                                                                                                    string
+	CodexHelperUID                                                                                                 int
 	CodexDataDir                                                                                                   string
 	AlertNode, AlertRenderer                                                                                       string
 	AlertKeyFile                                                                                                   string
@@ -75,6 +77,17 @@ func validLabel(s string) bool {
 func ConfigFromEnv() (Config, error) {
 	c := Config{Listen: env("HUB_LISTEN", "127.0.0.1:7007"), DB: env("HUB_DB", "./zanryo.db"), CodexBinary: env("HUB_CODEX_BINARY", "codex"), CodexSpace: os.Getenv("HUB_CODEX_SPACE"), CodexSource: env("HUB_CODEX_SOURCE", "local-codex"), CodexLabel: env("HUB_CODEX_LABEL", "Codex local"), AlertSpace: os.Getenv("HUB_ALERT_SPACE"), Discord: os.Getenv("HUB_DISCORD_WEBHOOK"), TelegramToken: os.Getenv("HUB_TELEGRAM_TOKEN"), TelegramChat: os.Getenv("HUB_TELEGRAM_CHAT"), Interval: 15 * time.Minute, Timeout: 20 * time.Second, Retention: 90 * 24 * time.Hour, Threshold: 80}
 	c.CodexDataDir = env("HUB_CODEX_DATA_DIR", c.DB+".codex")
+	c.CodexSocket = os.Getenv("HUB_CODEX_HELPER_SOCKET")
+	if c.CodexSocket != "" {
+		uid, err := strconv.Atoi(os.Getenv("HUB_CODEX_HELPER_UID"))
+		if err != nil || uid < 1 || uid == os.Geteuid() || !strings.HasPrefix(c.CodexSocket, "/") {
+			return c, errors.New("invalid Codex helper socket or UID")
+		}
+		c.CodexHelperUID = uid
+		if !c.Enabled && os.Getenv("HUB_CODEX_ENABLED") != "true" {
+			return c, errors.New("Codex helper requires HUB_CODEX_ENABLED=true")
+		}
+	}
 	c.AlertNode = env("HUB_ALERT_NODE", "node")
 	c.AlertRenderer = os.Getenv("HUB_ALERT_RENDERER")
 	c.AlertKeyFile = env("HUB_ALERT_KEY_FILE", c.DB+".alerts.key")

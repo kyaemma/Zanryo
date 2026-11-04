@@ -187,7 +187,7 @@ func TestSourceRuleChangesOnlyItsAutomaticDeliveries(t *testing.T) {
 	put(true, 95)
 	ingestAlert(t, svc, key, "unmuted-full", 100)
 	ingestAlert(t, svc, key, "same-full", 100)
-	if alertCount(counts, path) != 3 {
-		t.Fatal("exhaustion delivery or deduplication")
+	if alertCount(counts, path) != 2 {
+		t.Fatal("unmuting replayed known exhaustion")
 	}
 }

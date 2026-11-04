@@ -68,6 +68,8 @@ L'épuisement local exact à 100 % est maintenant distinct du seuil : un seul me
 
 Les règles Hub exigent `source_rules_supported: true`. Une absence de capacité n'entraîne aucun PUT/DELETE. Un changement d'URL ou de clé invalide le contexte du formulaire.
 
+Le Hub recale désormais sa base connue lors d'un changement de règle ou de seuil global par l'API : une consommation stable ne produit ni faux franchissement ni fausse récupération. Les réservations et cooldowns restent persistants. Le contrat IPC et les capacités V8 sont inchangés ; les deux moteurs restent indépendants. Détails dans le [contrat Hub](hub-notifications-api.md#règles-par-source-et-chronologie-schéma-v8).
+
 ## Validation sous Windows
 
 ```powershell

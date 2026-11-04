@@ -278,6 +278,7 @@ func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessa
 	if err != nil {
 		return alertView{}, err
 	}
+	previous := c
 	for field, raw := range patch {
 		switch field {
 		case "discord_format":
@@ -325,7 +326,20 @@ func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessa
 	if err != nil {
 		return alertView{}, err
 	}
-	res, err := s.Store.db.Exec(`INSERT INTO alert_settings(space,ciphertext) SELECT id,? FROM spaces WHERE id=? AND revoked=0 ON CONFLICT(space) DO UPDATE SET ciphertext=excluded.ciphertext`, data, space)
+	var destinations []string
+	if c.Threshold != previous.Threshold {
+		// Newly configured destinations keep their normal first-observation behavior.
+		destinations, err = s.Store.alertDestinationHashes(space, previous)
+		if err != nil {
+			return alertView{}, err
+		}
+	}
+	tx, err := s.Store.db.Begin()
+	if err != nil {
+		return alertView{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO alert_settings(space,ciphertext) SELECT id,? FROM spaces WHERE id=? AND revoked=0 ON CONFLICT(space) DO UPDATE SET ciphertext=excluded.ciphertext`, data, space)
 	if err != nil {
 		return alertView{}, err
 	}
@@ -335,6 +349,14 @@ func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessa
 	}
 	if n != 1 {
 		return alertView{}, ErrUnauthorized
+	}
+	if c.Threshold != previous.Threshold {
+		if err := rebaseAlerts(tx, space, "", previous.Threshold, c.Threshold, false, destinations); err != nil {
+			return alertView{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return alertView{}, err
 	}
 	return c.view("space"), nil
 }

@@ -66,6 +66,29 @@ func (s *Service) sourceRuleRoutes(mux *http.ServeMux, space func(*http.Request)
 		}
 		s.notifyMu.Lock()
 		defer s.notifyMu.Unlock()
+		config, _, err := s.readAlertConfig(space(r))
+		if err != nil {
+			http.Error(w, "alert settings unavailable", 500)
+			return
+		}
+		wasEnabled, oldThreshold, err := s.Store.sourceAlertPolicy(space(r), source, config.Threshold)
+		if err != nil {
+			http.Error(w, "rules unavailable", 500)
+			return
+		}
+		enabled, threshold := rule.Enabled, rule.Threshold
+		if r.Method == http.MethodDelete {
+			enabled, threshold = true, config.Threshold
+		}
+		changed := wasEnabled != enabled || oldThreshold != threshold
+		var destinations []string
+		if changed {
+			destinations, err = s.Store.alertDestinationHashes(space(r), config)
+			if err != nil {
+				http.Error(w, "alert settings unavailable", 500)
+				return
+			}
+		}
 		tx, err := s.Store.db.Begin()
 		if err != nil {
 			http.Error(w, "storage error", 500)
@@ -91,11 +114,17 @@ func (s *Service) sourceRuleRoutes(mux *http.ServeMux, space func(*http.Request)
 			http.Error(w, "storage error", 500)
 			return
 		}
+		if changed {
+			if err := rebaseAlerts(tx, space(r), source, oldThreshold, threshold, wasEnabled != enabled, destinations); err != nil {
+				http.Error(w, "storage error", 500)
+				return
+			}
+		}
 		if tx.Commit() != nil {
 			http.Error(w, "storage error", 500)
 			return
 		}
-		// No deliveries, no alert-state clearing, no cooldown changes. The next fresh poll evaluates the rule.
+		// Configuration and its baseline commit together, without any delivery.
 		rules, err := s.Store.SourceAlertRules(space(r))
 		if err != nil {
 			http.Error(w, "rules unavailable", 500)

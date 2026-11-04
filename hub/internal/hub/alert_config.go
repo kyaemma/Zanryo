@@ -18,12 +18,14 @@ import (
 )
 
 type alertConfig struct {
+	DiscordFormat string  `json:"discord_format,omitempty"`
 	Threshold     float64 `json:"threshold"`
 	Discord       string  `json:"discord"`
 	TelegramToken string  `json:"telegram_token"`
 	TelegramChat  string  `json:"telegram_chat"`
 }
 type alertView struct {
+	DiscordFormat      string  `json:"discord_format"`
 	Source             string  `json:"source"`
 	Threshold          float64 `json:"threshold"`
 	DiscordConfigured  bool    `json:"discord_configured"`
@@ -31,7 +33,11 @@ type alertView struct {
 }
 
 func (c alertConfig) view(source string) alertView {
-	return alertView{source, c.Threshold, c.Discord != "", c.TelegramToken != "" && c.TelegramChat != ""}
+	format := c.DiscordFormat
+	if format == "" {
+		format = "text"
+	}
+	return alertView{DiscordFormat: format, Source: source, Threshold: c.Threshold, DiscordConfigured: c.Discord != "", TelegramConfigured: c.TelegramToken != "" && c.TelegramChat != ""}
 }
 func (s *Service) defaultAlertConfig(space string) (alertConfig, string) {
 	threshold := s.C.Threshold
@@ -255,7 +261,7 @@ func alertToken(v string) bool {
 	return true
 }
 func validAlertConfig(c alertConfig) bool {
-	return c.Threshold > 0 && c.Threshold <= 100 && !math.IsNaN(c.Threshold) && !math.IsInf(c.Threshold, 0) && (c.Discord == "" || validDiscord(c.Discord)) && ((c.TelegramToken == "" && c.TelegramChat == "") || validTelegram(c.TelegramToken, c.TelegramChat))
+	return (c.DiscordFormat == "" || c.DiscordFormat == "text" || c.DiscordFormat == "image") && c.Threshold > 0 && c.Threshold <= 100 && !math.IsNaN(c.Threshold) && !math.IsInf(c.Threshold, 0) && (c.Discord == "" || validDiscord(c.Discord)) && ((c.TelegramToken == "" && c.TelegramChat == "") || validTelegram(c.TelegramToken, c.TelegramChat))
 }
 func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessage) (alertView, error) {
 	// Serializes configuration changes with notification delivery in this Hub process.
@@ -272,6 +278,13 @@ func (s *Service) updateAlertConfig(space string, patch map[string]json.RawMessa
 	}
 	for field, raw := range patch {
 		switch field {
+		case "discord_format":
+			if string(raw) == "null" {
+				return alertView{}, errInvalidAlert
+			}
+			if json.Unmarshal(raw, &c.DiscordFormat) != nil || (c.DiscordFormat != "text" && c.DiscordFormat != "image") {
+				return alertView{}, errInvalidAlert
+			}
 		case "threshold":
 			if string(raw) == "null" || json.Unmarshal(raw, &c.Threshold) != nil || math.IsNaN(c.Threshold) || math.IsInf(c.Threshold, 0) || c.Threshold <= 0 || c.Threshold > 100 {
 				return alertView{}, errInvalidAlert

@@ -1,0 +1,28 @@
+# Review template. Replace UID/GID placeholders with numeric IDs before installation.
+# The service account and quota group must be created by an administrator.
+[Unit]
+Description=Zanryo Codex quota-only helper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zanryo-codex
+Group=zanryo-quota
+RuntimeDirectory=zanryo-codex
+RuntimeDirectoryMode=0750
+StateDirectory=zanryo-codex
+StateDirectoryMode=0700
+ExecStart=/usr/local/libexec/zanryo-hub codex-helper --socket /run/zanryo-codex/quota.sock --codex /usr/local/libexec/zanryo-codex-cli --home /var/lib/zanryo-codex --hub-uid @HUB_UID@ --hub-gid @QUOTA_GID@
+Restart=on-failure
+RestartSec=5s
+KillMode=control-group
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/zanryo-codex /run/zanryo-codex
+
+[Install]
+WantedBy=multi-user.target

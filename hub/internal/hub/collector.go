@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"os/exec"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -122,10 +124,39 @@ func CollectCodex(ctx context.Context, binary string) (Observation, error) {
 	return collectCodex(ctx, binary, "")
 }
 
-func collectCodex(ctx context.Context, binary, home string) (Observation, error) {
+func collectCodex(ctx context.Context, binary, home string) (observation Observation, resultErr error) {
+	// The adapter writes one fixed code to fd 3 and marks it close-on-exec.
+	diagRead, diagWrite, err := os.Pipe()
+	if err != nil {
+		return Observation{}, errors.New("cannot open codex diagnostic pipe")
+	}
+	defer diagRead.Close()
+	defer diagWrite.Close()
+	diagnostic := make(chan string, 1)
+	go func() {
+		var buf [64]byte
+		n, readErr := io.ReadFull(diagRead, buf[:])
+		if readErr == nil {
+			_, _ = io.Copy(io.Discard, diagRead)
+			diagnostic <- ""
+			return
+		}
+		switch string(buf[:n]) {
+		case "proc_permission\n", "lock_busy\n", "profile_busy\n", "profile_check\n", "exec\n", "exec_attempt\n":
+			diagnostic <- strings.TrimSuffix(string(buf[:n]), "\n")
+		case "exec_attempt\nexec\n":
+			diagnostic <- "exec"
+		default:
+			diagnostic <- ""
+		}
+	}()
+	phase := "initialize"
 	cmd := exec.CommandContext(ctx, binary, "app-server", "--listen", "stdio://")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	cmd.ExtraFiles = []*os.File{diagWrite}
+	cmd.Env = append(os.Environ(), "ZANRYO_CODEX_DIAG_FD=3")
 	if home != "" {
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CODEX_HOME=" + home, "LANG=C.UTF-8"}
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CODEX_HOME=" + home, "LANG=C.UTF-8", "ZANRYO_CODEX_DIAG_FD=3"}
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -139,12 +170,34 @@ func collectCodex(ctx context.Context, binary, home string) (Observation, error)
 	if err = cmd.Start(); err != nil {
 		return Observation{}, errors.New("cannot start codex app-server")
 	}
+	processDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = out.Close()
+		case <-processDone:
+		}
+	}()
+	diagWrite.Close()
 	defer func() {
+		close(processDone)
 		in.Close()
 		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		_ = cmd.Wait()
+		// Do not wait indefinitely if an unrelated descendant inherited the fd.
+		select {
+		case code := <-diagnostic:
+			if resultErr != nil && code == "exec_attempt" {
+				resultErr = fmt.Errorf("%v adapter=exec_attempt", resultErr)
+			} else if resultErr != nil && code != "" {
+				resultErr = fmt.Errorf("codex phase=%s adapter=%s", phase, code)
+			}
+		case <-time.After(100 * time.Millisecond):
+			diagRead.Close()
+		}
 	}()
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
@@ -157,32 +210,41 @@ func collectCodex(ctx context.Context, binary, home string) (Observation, error)
 				Error  json.RawMessage `json:"error"`
 			}
 			if json.Unmarshal(scanner.Bytes(), &msg) != nil {
-				return nil, errors.New("invalid codex protocol response")
+				return nil, fmt.Errorf("codex phase=%s error=invalid_response", phase)
 			}
 			if msg.ID == nil || *msg.ID != id {
 				continue
 			}
 			if len(msg.Error) > 0 && string(msg.Error) != "null" {
-				return nil, errors.New("codex RPC failed (authentication, rate limit or protocol)")
+				return nil, fmt.Errorf("codex phase=%s error=rpc_error", phase)
 			}
 			if len(msg.Result) == 0 || string(msg.Result) == "null" {
-				return nil, errors.New("empty codex RPC response")
+				return nil, fmt.Errorf("codex phase=%s error=empty_response", phase)
 			}
 			return msg.Result, nil
 		}
-		return nil, errors.New("codex process ended or timed out")
+		category := "eof"
+		if ctx.Err() == context.DeadlineExceeded {
+			category = "context_deadline"
+		} else if ctx.Err() != nil {
+			category = "context_canceled"
+		} else if scanner.Err() != nil {
+			category = "scanner_error"
+		}
+		return nil, fmt.Errorf("codex phase=%s error=%s", phase, category)
 	}
 	if err = request(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"zanryo_hub","title":"Zanryo Hub","version":"1.0"},"capabilities":{"experimentalApi":true}}}`); err != nil {
-		return Observation{}, errors.New("codex write failed")
+		return Observation{}, fmt.Errorf("codex phase=%s error=write_error", phase)
 	}
 	if _, err = read(1); err != nil {
 		return Observation{}, err
 	}
 	if err = request(`{"method":"initialized"}`); err != nil {
-		return Observation{}, errors.New("codex write failed")
+		return Observation{}, fmt.Errorf("codex phase=%s error=write_error", phase)
 	}
+	phase = "account_before"
 	if err = request(`{"id":2,"method":"account/read","params":{"refreshToken":false}}`); err != nil {
-		return Observation{}, errors.New("codex write failed")
+		return Observation{}, fmt.Errorf("codex phase=%s error=write_error", phase)
 	}
 	before, err := read(2)
 	if err != nil {
@@ -192,8 +254,9 @@ func collectCodex(ctx context.Context, binary, home string) (Observation, error)
 	if err != nil {
 		return Observation{}, err
 	}
+	phase = "rate_limits"
 	if err = request(`{"id":3,"method":"account/rateLimits/read"}`); err != nil {
-		return Observation{}, errors.New("codex write failed")
+		return Observation{}, fmt.Errorf("codex phase=%s error=write_error", phase)
 	}
 	result, err := read(3)
 	if err != nil {
@@ -203,8 +266,9 @@ func collectCodex(ctx context.Context, binary, home string) (Observation, error)
 	if err != nil {
 		return Observation{}, err
 	}
+	phase = "account_after"
 	if err = request(`{"id":4,"method":"account/read","params":{"refreshToken":false}}`); err != nil {
-		return Observation{}, errors.New("codex write failed")
+		return Observation{}, fmt.Errorf("codex phase=%s error=write_error", phase)
 	}
 	after, err := read(4)
 	if err != nil {
@@ -223,8 +287,9 @@ func collectCodex(ctx context.Context, binary, home string) (Observation, error)
 	// Like the desktop collector, bind explicitly attributed quotas to a fresh
 	// account read. Older CLIs may omit this optional workspace identifier.
 	if quotaIdentity.AccountID != nil {
+		phase = "account_verify"
 		if err = request(`{"id":5,"method":"account/read","params":{"refreshToken":false}}`); err != nil {
-			return Observation{}, errors.New("codex write failed")
+			return Observation{}, fmt.Errorf("codex phase=%s error=write_error", phase)
 		}
 		current, err := read(5)
 		if err != nil {

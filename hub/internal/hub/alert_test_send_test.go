@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,6 +45,64 @@ func explicitAlert(svc *Service, key, channel string) *httptest.ResponseRecorder
 	return handlerCall(svc.Handler(), "POST", "/v1/alert-settings/test", key, map[string]string{"destination": channel})
 }
 
+// decodeDiscordTest checks the branded test embed: Zanryo pink accent, the Zanryo
+// banner uploaded as an attachment, a fixed webhook name and no mentions.
+func decodeDiscordTest(t *testing.T, r *http.Request) map[string]json.RawMessage {
+	t.Helper()
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" {
+		t.Fatalf("Discord test is not multipart: %q", r.Header.Get("Content-Type"))
+	}
+	form, err := multipart.NewReader(r.Body, params["boundary"]).ReadForm(1 << 20)
+	if err != nil {
+		t.Fatal("invalid multipart")
+	}
+	defer form.RemoveAll()
+	if len(form.Value) != 1 || len(form.File) != 1 || len(form.Value["payload_json"]) != 1 || len(form.File["files[0]"]) != 1 {
+		t.Fatal("unexpected multipart fields")
+	}
+	f, err := form.File["files[0]"][0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	image, _ := io.ReadAll(f)
+	if form.File["files[0]"][0].Filename != discordBannerName || !bytes.Equal(image, discordBanner) || !bytes.HasPrefix(image, []byte("\x89PNG")) {
+		t.Error("banner attachment missing or altered")
+	}
+	var body map[string]json.RawMessage
+	if json.Unmarshal([]byte(form.Value["payload_json"][0]), &body) != nil {
+		t.Fatal("invalid payload_json")
+	}
+	var username string
+	json.Unmarshal(body["username"], &username)
+	if username != "Zanryo - Hub" || body["content"] != nil || body["avatar_url"] != nil {
+		t.Error("unexpected Discord identity or content")
+	}
+	var embeds []map[string]json.RawMessage
+	if json.Unmarshal(body["embeds"], &embeds) != nil || len(embeds) != 1 {
+		t.Fatal("expected exactly one embed")
+	}
+	embed := embeds[0]
+	var color int
+	json.Unmarshal(embed["color"], &color)
+	if color != discordAccent || body["components"] != nil || body["flags"] != nil {
+		t.Error("expected the Zanryo pink accent on a classic embed (no Components V2)")
+	}
+	var img struct{ URL string }
+	json.Unmarshal(embed["image"], &img)
+	if img.URL != "attachment://"+discordBannerName {
+		t.Error("embed does not display the banner")
+	}
+	var title, description string
+	json.Unmarshal(embed["title"], &title)
+	json.Unmarshal(embed["description"], &description)
+	if !strings.Contains(title, "Zanryo Hub") || !strings.Contains(description, "test") || !strings.Contains(description, "aucune alerte de quota") || strings.ContainsAny(description, "%0123456789") {
+		t.Errorf("test embed text unclear or looks like a quota alert: %q / %q", title, description)
+	}
+	return body
+}
+
 func assertNoAlertState(t *testing.T, s *Store) {
 	t.Helper()
 	for _, table := range []string{"alerts", "cooldowns", "measurements", "events"} {
@@ -58,15 +118,17 @@ func TestExplicitAlertContractAndIsolation(t *testing.T) {
 	var texts []string
 	client := transportFunc(func(r *http.Request) (*http.Response, error) {
 		requests = append(requests, r)
-		if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" || r.URL.Scheme != "https" {
+		if r.Method != "POST" || r.URL.Scheme != "https" {
 			t.Error("invalid notification request")
 		}
 		var body map[string]json.RawMessage
-		if json.NewDecoder(r.Body).Decode(&body) != nil {
-			t.Fatal("invalid payload")
-		}
 		var text string
 		if r.URL.Host == "discord.com" {
+			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+				body = decodeDiscordTest(t, r)
+			} else if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&body) != nil || body["embeds"] != nil || body["username"] != nil {
+				t.Fatal("automatic Discord alert must stay plain JSON text")
+			}
 			if r.URL.RawQuery != "wait=true" {
 				t.Error("Discord delivery was not confirmed")
 			}
@@ -76,8 +138,15 @@ func TestExplicitAlertContractAndIsolation(t *testing.T) {
 			if json.Unmarshal(body["allowed_mentions"], &mentions) != nil || mentions.Parse == nil || len(mentions.Parse) != 0 {
 				t.Error("Discord mentions not suppressed")
 			}
-			json.Unmarshal(body["content"], &text)
+			if body["content"] != nil {
+				json.Unmarshal(body["content"], &text)
+			} else {
+				text = alertTestMessage // the embed text is checked by decodeDiscordTest
+			}
 		} else if r.URL.Host == "api.telegram.org" {
+			if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&body) != nil {
+				t.Fatal("invalid payload")
+			}
 			var chat string
 			json.Unmarshal(body["chat_id"], &chat)
 			if chat != "-100123456" || len(body) != 2 {

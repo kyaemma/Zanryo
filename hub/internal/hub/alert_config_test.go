@@ -438,7 +438,7 @@ func TestAlertSettingsV4MigrationAndEncryptionBinding(t *testing.T) {
 	if err = s.SetAlert(a, "metric", "destination", alertState{High: true, Cycle: "cycle"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("DROP TABLE alert_test_limits; DROP TABLE alert_settings; PRAGMA user_version=4"); err != nil {
+	if _, err = s.db.Exec("ALTER TABLE alerts DROP COLUMN exhausted; DROP TABLE alert_test_limits; DROP TABLE alert_settings; PRAGMA user_version=4"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

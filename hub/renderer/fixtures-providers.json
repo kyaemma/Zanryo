@@ -1,0 +1,38 @@
+[
+  {
+    "id": "claude-seuil",
+    "provider": "Claude",
+    "source": "Atelier",
+    "window": "5 h",
+    "used": 91,
+    "threshold": 80,
+    "reset": "2026-11-03T19:19:00.000Z"
+  },
+  {
+    "id": "claude-epuise",
+    "provider": "Claude",
+    "source": "Atelier",
+    "window": "5 h",
+    "used": 100,
+    "threshold": 80,
+    "reset": null
+  },
+  {
+    "id": "codex-seuil",
+    "provider": "Codex",
+    "source": "Atelier",
+    "window": "5 h",
+    "used": 91,
+    "threshold": 80,
+    "reset": "2026-11-03T19:19:00.000Z"
+  },
+  {
+    "id": "codex-epuise",
+    "provider": "Codex",
+    "source": "Atelier",
+    "window": "5 h",
+    "used": 100,
+    "threshold": 80,
+    "reset": null
+  }
+]

@@ -3,10 +3,13 @@ package hub
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -48,7 +51,22 @@ var errAlertDelivery = errors.New("alert delivery not confirmed")
 // Automatic alerts and explicit tests share one bounded, non-redirecting sender.
 // Provider payloads and transport errors can contain credentials: never return them.
 func (s *Service) deliverAlert(ctx context.Context, space string, d alertDestination, text string) (alertDelivery, error) {
+	return s.deliverAlertMessage(ctx, space, d, text, false)
+}
+
+func (s *Service) deliverAutomaticAlert(ctx context.Context, space string, d alertDestination, text string, png []byte) (alertDelivery, error) {
+	return s.deliverAlertPayload(ctx, space, d, text, false, png)
+}
+
+// The explicit test keeps its fixed message and banner, regardless of automatic format.
+func (s *Service) deliverAlertMessage(ctx context.Context, space string, d alertDestination, text string, test bool) (alertDelivery, error) {
+	return s.deliverAlertPayload(ctx, space, d, text, test, nil)
+}
+func (s *Service) deliverAlertPayload(ctx context.Context, space string, d alertDestination, text string, test bool, png []byte) (alertDelivery, error) {
 	var payload any
+	contentType := "application/json"
+	var attachment []byte
+	filename := discordBannerName
 	switch d.kind {
 	case "discord":
 		if !validDiscord(d.identity) || d.url != d.identity+"?wait=true" {
@@ -56,6 +74,18 @@ func (s *Service) deliverAlert(ctx context.Context, space string, d alertDestina
 		}
 		// An empty array explicitly suppresses everyone, role and user mentions.
 		payload = map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}}
+		if len(png) > 0 && !test {
+			if !validAlertPNG(png) {
+				return alertDelivery{}, errAlertDelivery
+			}
+			filename = "zanryo-accord.png"
+			attachment = png
+			payload = map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}, "attachments": []any{map[string]any{"id": 0, "filename": filename, "description": text}}}
+		}
+		if test {
+			payload = discordTestPayload()
+			attachment = discordBanner
+		}
 	case "telegram":
 		const prefix = "https://api.telegram.org/bot"
 		token := strings.TrimSuffix(strings.TrimPrefix(d.url, prefix), "/sendMessage")
@@ -70,6 +100,11 @@ func (s *Service) deliverAlert(ctx context.Context, space string, d alertDestina
 	if err != nil {
 		return alertDelivery{}, errAlertDelivery
 	}
+	if attachment != nil {
+		if body, contentType, err = discordMultipartFile(body, attachment, filename); err != nil {
+			return alertDelivery{}, errAlertDelivery
+		}
+	}
 	timeout := s.C.Timeout
 	if timeout <= 0 || timeout > time.Minute {
 		timeout = 20 * time.Second
@@ -80,7 +115,7 @@ func (s *Service) deliverAlert(ctx context.Context, space string, d alertDestina
 	if err != nil {
 		return alertDelivery{}, errInvalidAlert
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	client := http.Client{}
 	if s.Client != nil {
 		client = *s.Client
@@ -129,4 +164,59 @@ func (s *Service) deliverAlert(ctx context.Context, space string, d alertDestina
 		result.accepted = resp.StatusCode >= 200 && resp.StatusCode < 300 && json.Unmarshal(data, &message) == nil && alertDigits(message.ID)
 	}
 	return result, nil
+}
+
+//go:embed assets/zanryo-banner.png
+var discordBanner []byte
+
+const discordBannerName = "zanryo-banner.png"
+
+// Discord always draws a left bar on embeds; it uses the pink of the Zanryo logo
+// (sampled from branding/logo/Zanryo.png). Components V2 would avoid the bar, but
+// the Execute Webhook reference rejects files[n] on IS_COMPONENTS_V2 messages and the
+// banner must be uploaded with the message because the repository is private and
+// the Hub has no public asset URL. Keep the classic embed rather than risk a 400.
+const discordAccent = 0xB06880
+
+func discordTestPayload() map[string]any {
+	return map[string]any{
+		"username": "Zanryo - Hub",
+		"embeds": []any{map[string]any{
+			"color":       discordAccent,
+			"title":       "Test de notification Zanryo Hub",
+			"description": "Ce message confirme que ce salon Discord peut recevoir les notifications de votre Hub Zanryo.\n\nIl s'agit d'un test demandé manuellement : aucune alerte de quota n'est en cours.",
+			"image":       map[string]any{"url": "attachment://" + discordBannerName},
+			"footer":      map[string]any{"text": "Zanryo Hub · test manuel"},
+		}},
+		"attachments":      []any{map[string]any{"id": 0, "filename": discordBannerName}},
+		"allowed_mentions": map[string]any{"parse": []string{}},
+	}
+}
+
+func discordMultipart(payload, banner []byte) ([]byte, string, error) {
+	return discordMultipartFile(payload, banner, discordBannerName)
+}
+func discordMultipartFile(payload, banner []byte, filename string) ([]byte, string, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, err := w.CreateFormField("payload_json")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err = part.Write(payload); err != nil {
+		return nil, "", err
+	}
+	h := textproto.MIMEHeader{}
+	h.Set("Content-Disposition", `form-data; name="files[0]"; filename="`+filename+`"`)
+	h.Set("Content-Type", "image/png")
+	if part, err = w.CreatePart(h); err != nil {
+		return nil, "", err
+	}
+	if _, err = part.Write(banner); err != nil {
+		return nil, "", err
+	}
+	if err = w.Close(); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), w.FormDataContentType(), nil
 }

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
 import sharp from 'sharp';
 import {createRenderer} from './engine.js';
 import {validate} from './data.js';
-const run=(s:string)=>spawnSync(process.execPath,['--max-old-space-size=96',new URL('./dist/runtime.js',import.meta.url).pathname],{input:s,timeout:5000,maxBuffer:2*1024*1024+1024,env:{LANG:'C.UTF-8',TZ:'UTC'}});
+const run=(s:string)=>spawnSync(process.execPath,['--max-old-space-size=96',fileURLToPath(new URL('./dist/runtime.js',import.meta.url))],{input:s,timeout:5000,maxBuffer:2*1024*1024+1024,env:{LANG:'C.UTF-8',TZ:'UTC'}});
 const fixtures=JSON.parse(await readFile(new URL('./fixtures-providers.json',import.meta.url),'utf8'));
 const render=await createRenderer();
 for(const fixture of fixtures){

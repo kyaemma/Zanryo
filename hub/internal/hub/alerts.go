@@ -20,6 +20,15 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 		log.Print("alert settings unavailable")
 		return
 	}
+	enabled, threshold, e := s.Store.sourceAlertPolicy(space, m.Source, c.Threshold)
+	if e != nil {
+		log.Print("source alert rule unavailable")
+		return
+	}
+	if !enabled {
+		return
+	}
+	c.Threshold = threshold
 	if c.Discord == "" && c.TelegramToken == "" {
 		return
 	}

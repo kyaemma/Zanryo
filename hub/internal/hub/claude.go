@@ -378,7 +378,7 @@ func (s *Service) pollClaude(ctx context.Context) {
 	}
 	data, _ := json.Marshal(obs.Measurements)
 	sum := sha256.Sum256(data)
-	_, latest, err := s.Store.SaveObservation(c.ClaudeSpace, c.ClaudeSource, c.ClaudeLabel, "claude", "hub", event, at, obs.Measurements, sum[:], c.Retention)
+	_, latest, err := s.Store.SaveObservation(c.ClaudeSpace, c.ClaudeSource, c.ClaudeLabel, "claude", "hub", event, at, obs.Measurements, sum[:], c.Retention, s.activityPolicy(c.ClaudeSpace))
 	if err != nil {
 		fail()
 		return

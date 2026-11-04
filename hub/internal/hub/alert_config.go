@@ -25,11 +25,13 @@ type alertConfig struct {
 	TelegramChat  string  `json:"telegram_chat"`
 }
 type alertView struct {
-	DiscordFormat      string  `json:"discord_format"`
-	Source             string  `json:"source"`
-	Threshold          float64 `json:"threshold"`
-	DiscordConfigured  bool    `json:"discord_configured"`
-	TelegramConfigured bool    `json:"telegram_configured"`
+	SourceRulesSupported bool    `json:"source_rules_supported"`
+	ActivitySupported    bool    `json:"activity_supported"`
+	DiscordFormat        string  `json:"discord_format"`
+	Source               string  `json:"source"`
+	Threshold            float64 `json:"threshold"`
+	DiscordConfigured    bool    `json:"discord_configured"`
+	TelegramConfigured   bool    `json:"telegram_configured"`
 }
 
 func (c alertConfig) view(source string) alertView {
@@ -37,7 +39,7 @@ func (c alertConfig) view(source string) alertView {
 	if format == "" {
 		format = "text"
 	}
-	return alertView{DiscordFormat: format, Source: source, Threshold: c.Threshold, DiscordConfigured: c.Discord != "", TelegramConfigured: c.TelegramToken != "" && c.TelegramChat != ""}
+	return alertView{SourceRulesSupported: true, ActivitySupported: true, DiscordFormat: format, Source: source, Threshold: c.Threshold, DiscordConfigured: c.Discord != "", TelegramConfigured: c.TelegramToken != "" && c.TelegramChat != ""}
 }
 func (s *Service) defaultAlertConfig(space string) (alertConfig, string) {
 	threshold := s.C.Threshold

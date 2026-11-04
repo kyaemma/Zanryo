@@ -64,7 +64,7 @@ func OpenStore(path string) (*Store, error) {
 		return fail(e)
 	}
 	const appID = 1514234447
-	if !((version == 0 && app == 0 && tables == 0) || ((version == 3 || version == 4 || version == 5 || version == 6 || version == 7) && app == appID)) {
+	if !((version == 0 && app == 0 && tables == 0) || ((version >= 3 && version <= 8) && app == appID)) {
 		return fail(errors.New("incompatible database schema; stop the hub and manually reset its database after backup if desired"))
 	}
 	if _, e = db.Exec("PRAGMA journal_mode=WAL"); e != nil {
@@ -165,6 +165,26 @@ PRAGMA user_version=7;`)
 		if err = tx.Commit(); err != nil {
 			return fail(err)
 		}
+		version = 7
+	}
+	if version == 7 {
+		tx, err := db.Begin()
+		if err != nil {
+			return fail(err)
+		}
+		_, err = tx.Exec(`CREATE TABLE source_alert_rules (space TEXT NOT NULL, source TEXT NOT NULL, enabled INTEGER NOT NULL, threshold REAL NOT NULL CHECK(threshold>0 AND threshold<=100), PRIMARY KEY(space,source), FOREIGN KEY(space,source) REFERENCES sources(space,id) ON DELETE CASCADE);
+CREATE TABLE activity_spaces (space TEXT PRIMARY KEY, started_at TEXT NOT NULL, FOREIGN KEY(space) REFERENCES spaces(id));
+CREATE TABLE activity_events (id INTEGER PRIMARY KEY, space TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL, FOREIGN KEY(space) REFERENCES spaces(id));
+CREATE INDEX activity_recent ON activity_events(space,at DESC,id DESC);
+CREATE TABLE activity_failures (space TEXT NOT NULL, source TEXT NOT NULL, failed_at TEXT NOT NULL, PRIMARY KEY(space,source), FOREIGN KEY(space,source) REFERENCES sources(space,id) ON DELETE CASCADE);
+PRAGMA user_version=8;`)
+		if err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+		if err = tx.Commit(); err != nil {
+			return fail(err)
+		}
 	}
 	// Fail closed on malformed or partially initialized databases as well as old versions.
 	for _, q := range []string{
@@ -175,6 +195,10 @@ PRAGMA user_version=7;`)
 		"SELECT space,source,home_id,identity_alias FROM managed_codex LIMIT 0",
 		"SELECT space,ciphertext FROM alert_settings LIMIT 0",
 		"SELECT space,channel,until_at FROM alert_test_limits LIMIT 0",
+		"SELECT space,source,enabled,threshold FROM source_alert_rules LIMIT 0",
+		"SELECT space,started_at FROM activity_spaces LIMIT 0",
+		"SELECT id,space,at,data FROM activity_events LIMIT 0",
+		"SELECT space,source,failed_at FROM activity_failures LIMIT 0",
 	} {
 		rows, err := db.Query(q)
 		if err != nil {
@@ -313,7 +337,7 @@ func metricKey(m Measurement) string {
 }
 
 // SaveObservation performs isolation, immutable event deduplication, and source admission in one transaction.
-func (s *Store) SaveObservation(space, source, label, provider, origin, event string, at time.Time, ms []Measurement, digest []byte, retention time.Duration) (bool, bool, error) {
+func (s *Store) SaveObservation(space, source, label, provider, origin, event string, at time.Time, ms []Measurement, digest []byte, retention time.Duration, policies ...activityPolicy) (bool, bool, error) {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return false, false, e
@@ -367,6 +391,13 @@ func (s *Store) SaveObservation(space, source, label, provider, origin, event st
 	}
 	latest := last == "" || !at.Before(mustTime(last))
 	if latest {
+		policy := activityPolicy{80, 30 * time.Minute}
+		if len(policies) > 0 {
+			policy = policies[0]
+		}
+		if e = recordActivity(tx, space, source, at, ms, policy); e != nil {
+			return false, false, e
+		}
 		_, e = tx.Exec("UPDATE sources SET label=?,last_observed=?,last_event=?,last_attempt=?,error='' WHERE space=? AND id=?", label, stamp(at), event, stamp(time.Now()), space, source)
 		if e != nil {
 			return false, false, e
@@ -384,8 +415,43 @@ func (s *Store) Failure(space, source, label, provider, origin, problem string) 
 	if !s.Active(space) {
 		return ErrUnauthorized
 	}
-	_, e := s.db.Exec(`INSERT INTO sources(space,id,label,provider,origin,last_attempt,error) VALUES(?,?,?,?,?,?,?) ON CONFLICT(space,id) DO UPDATE SET last_attempt=excluded.last_attempt,error=excluded.error WHERE sources.provider=excluded.provider AND sources.origin=excluded.origin`, space, source, label, provider, origin, stamp(time.Now()), problem)
-	return e
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	now := time.Now()
+	res, e := tx.Exec(`INSERT INTO sources(space,id,label,provider,origin,last_attempt,error) VALUES(?,?,?,?,?,?,?) ON CONFLICT(space,id) DO UPDATE SET last_attempt=excluded.last_attempt,error=excluded.error WHERE sources.provider=excluded.provider AND sources.origin=excluded.origin`, space, source, label, provider, origin, stamp(now), problem)
+	if e != nil {
+		return e
+	}
+	n, e := res.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	if e = activityStart(tx, space); e != nil {
+		return e
+	}
+	res, e = tx.Exec("INSERT INTO activity_failures(space,source,failed_at) VALUES(?,?,?) ON CONFLICT(space,source) DO NOTHING", space, source, stamp(now))
+	if e != nil {
+		return e
+	}
+	n, e = res.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n == 1 {
+		if e = appendActivity(tx, space, activityEvent{SourceID: source, At: now, Kind: "collection_failed"}); e != nil {
+			return e
+		}
+	}
+	if e = pruneActivity(tx, space); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 
 type Status struct {

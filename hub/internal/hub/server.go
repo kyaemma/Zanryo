@@ -225,6 +225,8 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/providers", sources)
 	s.deviceRoutes(mux, space, write)
 	s.alertRoutes(mux, space, write)
+	s.sourceRuleRoutes(mux, space, write)
+	s.activityRoutes(mux, space, write)
 	mux.HandleFunc("GET /v1/latest", func(w http.ResponseWriter, r *http.Request) {
 		filter := r.URL.Query().Get("source")
 		if filter != "" && !validID(filter) {
@@ -286,7 +288,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		data, _ := json.Marshal(input)
 		hash := sha256.Sum256(data)
-		created, latest, e := s.Store.SaveObservation(space(r), input.SourceID, input.Label, input.Provider, "client", input.ID, input.ObservedAt, ms, hash[:], s.C.Retention)
+		created, latest, e := s.Store.SaveObservation(space(r), input.SourceID, input.Label, input.Provider, "client", input.ID, input.ObservedAt, ms, hash[:], s.C.Retention, s.activityPolicy(space(r)))
 		if errors.Is(e, ErrConflict) {
 			http.Error(w, "source or observation conflict", 409)
 			return
@@ -471,7 +473,7 @@ func (s *Service) saveCollected(ctx context.Context, space, source, label, alias
 	}
 	b, _ := json.Marshal(obs.Measurements)
 	hash := sha256.Sum256(b)
-	_, latest, e := s.Store.SaveObservation(space, source, label, "codex", "hub", event, at, obs.Measurements, hash[:], s.C.Retention)
+	_, latest, e := s.Store.SaveObservation(space, source, label, "codex", "hub", event, at, obs.Measurements, hash[:], s.C.Retention, s.activityPolicy(space))
 	if e != nil {
 		return e
 	}

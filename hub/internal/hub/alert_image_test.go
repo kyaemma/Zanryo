@@ -464,12 +464,12 @@ func TestV6ExhaustionMigrationNoReplay(t *testing.T) {
 		t.Fatal("initial delivery")
 	}
 	// Construct the exact prior schema, keeping encrypted settings, identities and high latches.
-	if _, err := s.Store.db.Exec("ALTER TABLE alerts DROP COLUMN exhausted; PRAGMA user_version=6"); err != nil {
+	if _, err := s.Store.db.Exec("DROP TABLE activity_failures; DROP TABLE activity_events; DROP TABLE activity_spaces; DROP TABLE source_alert_rules; ALTER TABLE alerts DROP COLUMN exhausted; PRAGMA user_version=6"); err != nil {
 		t.Fatal(err)
 	}
 	reopenImageService(t, s)
 	var version int
-	if err := s.Store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
+	if err := s.Store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
 		t.Fatal("migration", version, err)
 	}
 	imageObservation(t, s, key, "full-fresh", "full", "claude", 100, nil, 300, time.Now().UTC())
@@ -579,7 +579,7 @@ func TestLegacyPendingResetJitterPreservesAttempts(t *testing.T) {
 	if _, err := s.Store.db.Exec("UPDATE alerts SET high=0, event=?, cycle='', attempts=3, pending_until=?", "true/"+stamp(old), stamp(time.Now().Add(time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Store.db.Exec("ALTER TABLE alerts DROP COLUMN exhausted; PRAGMA user_version=6"); err != nil {
+	if _, err := s.Store.db.Exec("DROP TABLE activity_failures; DROP TABLE activity_events; DROP TABLE activity_spaces; DROP TABLE source_alert_rules; ALTER TABLE alerts DROP COLUMN exhausted; PRAGMA user_version=6"); err != nil {
 		t.Fatal(err)
 	}
 	reopenImageService(t, s)

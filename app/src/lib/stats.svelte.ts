@@ -21,6 +21,14 @@ class Stats {
   loadedKey = $state<string | null>(null);
   loading = $state(false);
   #token = 0;
+  invalidate(): void {
+    this.#token++;
+    this.history = null;
+    this.loadedKey = null;
+    this.phase = 'idle';
+    this.error = '';
+    this.loading = false;
+  }
 
   select(key: string): void {
     if (this.sourceKey === key) return;

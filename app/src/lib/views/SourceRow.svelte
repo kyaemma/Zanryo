@@ -8,6 +8,7 @@
   import ProviderMark from '$lib/ui/ProviderMark.svelte';
   import StatusChip from '$lib/ui/StatusChip.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
+  import SourceIssue from '$lib/ui/SourceIssue.svelte';
 
   let { view }: { view: SourceView } = $props();
 
@@ -98,7 +99,7 @@
   </div>
 
   {#if view.error}
-    <p class="callout bad selectable" role="alert"><Icon name="warn" size={16} /><span>{view.error}</span></p>
+    <SourceIssue error={view.error} />
   {/if}
 
   <div class="row spread wrap">

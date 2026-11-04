@@ -18,6 +18,7 @@
   import Sources from '$lib/views/Sources.svelte';
   import Stats from '$lib/views/Stats.svelte';
   import Notifications from '$lib/views/Notifications.svelte';
+  import Activity from '$lib/views/Activity.svelte';
 
   let view = $state<View>('overview');
 
@@ -25,12 +26,14 @@
   const items: { id: View; label: string; icon: IconName; group?: string }[] = [
     { id: 'overview', label: 'Aperçu', icon: 'overview', group: 'Quotas' },
     { id: 'stats', label: 'Statistiques', icon: 'chart' },
+    { id: 'activity', label: 'Activité', icon: 'activity' },
     { id: 'sources', label: 'Sources locales', icon: 'sources' },
     { id: 'hub', label: 'Hub', icon: 'hub', group: 'Connexion' },
     { id: 'notifications', label: 'Notifications', icon: 'bell' },
     { id: 'settings', label: 'Réglages', icon: 'settings' },
   ];
   const main = items.slice(0, -1);
+  const shortcuts: View[] = ['overview', 'stats', 'sources', 'hub', 'notifications', 'settings', 'activity'];
   const settings = items[items.length - 1];
 
   const snapshot = $derived(app.snapshot);
@@ -61,10 +64,10 @@
     }
     if (onboarding.active) return;
     if (!event.ctrlKey || event.altKey || event.shiftKey) return;
-    const index = Number(event.key) - 1;
+    const index = Number(event.code.match(/^(?:Digit|Numpad)([1-7])$/)?.[1] ?? event.key) - 1;
     if (index >= 0 && index < items.length) {
       event.preventDefault();
-      go(items[index].id);
+      go(shortcuts[index]);
     }
   }
 
@@ -97,7 +100,7 @@
           type="button"
           class:current={view === item.id}
           aria-current={view === item.id ? 'page' : undefined}
-          title={`${item.label} (Ctrl+${items.indexOf(item) + 1})`}
+          title={`${item.label} (Ctrl+${shortcuts.indexOf(item.id) + 1})`}
           onclick={() => go(item.id)}
         >
           <Icon name={item.icon} size={18} />
@@ -149,6 +152,8 @@
                 <Hub />
               {:else if view === 'notifications'}
                 <Notifications {go} />
+              {:else if view === 'activity'}
+                <Activity {go} />
               {:else}
                 <Settings />
               {/if}

@@ -9,6 +9,7 @@
   import Icon from './Icon.svelte';
   import ProviderMark from './ProviderMark.svelte';
   import StatusChip from './StatusChip.svelte';
+  import SourceIssue from './SourceIssue.svelte';
 
   let {
     source,
@@ -68,10 +69,7 @@
   </header>
 
   {#if source.error}
-    <p class="callout {source.health === 'error' ? 'bad' : 'warn'} selectable" role="alert">
-      <Icon name="warn" size={16} />
-      <span>{source.error}</span>
-    </p>
+    <SourceIssue error={source.error} />
   {/if}
 
   {#if source.gauges.length > 0}

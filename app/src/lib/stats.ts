@@ -36,7 +36,7 @@ export function buildSeries(raw: HistoryPoint[]): Series[] {
   const map = new Map<string, Series>();
   for (const p of raw) {
     const t = Date.parse(p.collected_at);
-    if (!Number.isFinite(t) || !Number.isFinite(p.used)) continue;
+    if (!Number.isFinite(t) || !Number.isFinite(p.used) || p.used < 0 || p.used > 100 || p.window_minutes <= 0) continue;
     const key = seriesKey(p);
     let series = map.get(key);
     if (!series) {
@@ -222,5 +222,17 @@ export function summarize(all: SeriesPoint[], inRangePoints: SeriesPoint[], now:
     peakAt: peak?.t ?? null,
     nextReset: last?.resetsAt != null && last.resetsAt > now ? last.resetsAt : null,
     lastReset: resets[resets.length - 1] ?? null,
+  };
+}
+
+/** Comparison of two actual readings in a single series. This is never accumulated consumption. */
+export function compareReadings(points: SeriesPoint[], reference: number | null, gaps: Gap[], resets: ResetMark[]) {
+  const last = points.at(-1);
+  const first = (reference === null ? points.at(-2) : points.find(p => p.t === reference));
+  if (!first || !last || first.t >= last.t) return null;
+  return {
+    first, last, delta: Math.round((last.used - first.used) * 10) / 10,
+    gap: gaps.some(g => g.from < last.t && g.to > first.t),
+    reset: resets.some(r => r.at > first.t && r.at <= last.t),
   };
 }

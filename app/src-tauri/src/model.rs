@@ -236,6 +236,8 @@ pub struct Data {
         skip_serializing_if = "crate::notifications::Settings::is_default"
     )]
     pub notifications: crate::notifications::Settings,
+    #[serde(default, skip_serializing_if = "crate::activity::Journal::is_empty")]
+    pub activity: crate::activity::Journal,
 }
 impl Default for Data {
     fn default() -> Self {
@@ -250,6 +252,7 @@ impl Default for Data {
             hub_aliases: vec![],
             ui: UiPrefs::default(),
             notifications: Default::default(),
+            activity: Default::default(),
         }
     }
 }
@@ -257,6 +260,7 @@ impl Data {
     pub fn validate(&self) -> Result<()> {
         self.config.validate()?;
         self.notifications.validate()?;
+        self.activity.validate()?;
         if self.version != 1
             || self.identity_salt.len() != 32
             || !valid_id(&self.identity_salt)
@@ -267,6 +271,11 @@ impl Data {
             || self.history.len() > 1000
             || self.pending.len() > 100
             || self.records.len() > 32
+            || self
+                .notifications
+                .source_rules
+                .iter()
+                .any(|r| !self.config.sources.iter().any(|s| s.id == r.source_id))
             || self.hub_aliases.len() > MAX_HUB_ALIASES
             || !self.hub_aliases.iter().all(|a| {
                 a.scope.len() == 64
@@ -308,6 +317,7 @@ impl Data {
         Ok(())
     }
     pub fn prune(&mut self) {
+        self.activity.prune(Utc::now());
         let cutoff = Utc::now() - chrono::Duration::days(30);
         self.history.retain(|o| o.observed_at > cutoff);
         let excess = self.history.len().saturating_sub(1000);

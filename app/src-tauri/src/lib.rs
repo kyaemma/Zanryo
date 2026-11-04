@@ -1,3 +1,4 @@
+mod activity;
 mod codex;
 mod hub;
 mod model;
@@ -28,6 +29,51 @@ async fn save_notifications(
         .save_notifications(enabled, threshold, recovery)
         .await?;
     Ok(runtime.snapshot().await)
+}
+#[tauri::command]
+async fn set_source_alert_rule(
+    source_id: String,
+    rule: Option<notifications::SourceRule>,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime.set_source_alert_rule(&source_id, rule).await?;
+    Ok(runtime.snapshot().await)
+}
+#[tauri::command]
+async fn get_local_activity(runtime: State<'_, Arc<Runtime>>) -> Result<activity::Journal> {
+    let mut journal = runtime.state.lock().await.data.activity.clone();
+    journal.prune(chrono::Utc::now());
+    journal.failed.clear();
+    Ok(journal)
+}
+#[tauri::command]
+async fn get_hub_activity(runtime: State<'_, Arc<Runtime>>) -> Result<activity::Journal> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.activity(&key, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn get_hub_source_alert_rules(
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Vec<notifications::SourceRule>> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.source_alert_rules(&key, None, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn set_hub_source_alert_rule(
+    source_id: String,
+    rule: Option<notifications::SourceRule>,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Vec<notifications::SourceRule>> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub
+        .source_alert_rules(&key, Some((&source_id, rule.as_ref())), &runtime.cancel)
+        .await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
 }
 #[tauri::command]
 async fn set_notification_destination(
@@ -302,6 +348,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             save_notifications,
+            set_source_alert_rule,
+            get_local_activity,
+            get_hub_activity,
+            get_hub_source_alert_rules,
+            set_hub_source_alert_rule,
             set_notification_destination,
             remove_notification_destination,
             test_notification,

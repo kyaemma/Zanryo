@@ -1,4 +1,5 @@
 import type { Snapshot } from './backend';
+import { collectionIssue } from './diagnostics';
 
 /**
  * Les cinq états visibles d’une source, qui qualifient la fraîcheur des chiffres et rien d’autre :
@@ -41,7 +42,7 @@ export const healthLabel: Record<Health, string> = {
   fresh: 'À jour',
   stale: 'Données anciennes',
   missing: 'En attente',
-  error: 'Erreur',
+  error: 'Collecte échouée',
   disabled: 'Désactivée',
 };
 
@@ -71,7 +72,7 @@ export function localSources(snapshot: Snapshot): QuotaSource[] {
     }));
     let health: Health;
     if (!view.source.enabled) health = 'disabled';
-    else if (view.error && !latest) health = 'error';
+    else if (view.error) health = 'error';
     else if (view.freshness === 'missing') health = 'missing';
     else health = view.freshness;
     return {
@@ -99,6 +100,7 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
   return remote.sources.map((source) => {
     const alias = aliases.get(source.id);
     const windows = remote.latest.filter((w) => w.source === source.id);
+    const notes = new Set(source.error ? [source.error] : []);
     const gauges: QuotaGauge[] = windows.map((w) => ({
       key: JSON.stringify([w.source, w.account ?? '', w.kind, w.bucket, w.window]),
       minutes: w.window_minutes,
@@ -106,14 +108,15 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
       window: w.window,
       used: w.used,
       resetsAt: w.resets_at,
-      stale: w.status === 'stale',
+      stale: w.status === 'stale' || !!source.error || !!remote.error,
       collectedAt: w.collected_at,
-      note: w.error,
+      note: !w.error || notes.has(w.error) ? null : (notes.add(w.error), collectionIssue(w.error).title),
     }));
     const observedAt = gauges.reduce<string | null>((max, g) => (max && Date.parse(max) >= Date.parse(g.collectedAt) ? max : g.collectedAt), source.last_observed);
     let health: Health;
-    if (gauges.length === 0) health = source.error ? 'error' : 'missing';
-    else if (source.error || gauges.some((g) => g.stale)) health = 'stale';
+    if (source.error) health = 'error';
+    else if (gauges.length === 0) health = 'missing';
+    else if (gauges.some((g) => g.stale)) health = 'stale';
     else health = 'fresh';
     return {
       key: `${source.origin}:${source.id}`,

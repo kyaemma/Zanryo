@@ -73,13 +73,13 @@ describe('mini-fenêtre de la zone de notification', () => {
     assert.deepEqual(view.rows.map((r) => r.label), ['Codex Windows', 'Claude serveur', 'Codex VM']);
   });
 
-  test('fenêtres essentielles : les plus courtes d’abord, plafonnées, le reste annoncé', () => {
+  test('fenêtres essentielles : la plus contrainte d’abord, même si elle est hebdomadaire', () => {
     const claude = trayView(snapshot(), NOW).rows[1];
     assert.equal(MAX_TRAY_GAUGES, 3);
-    assert.deepEqual(claude.gauges.map((g) => [g.window, g.left]), [['5 h', 88], ['7 jours', 55], ['7 jours', 95]]);
+    assert.deepEqual(claude.gauges.map((g) => [g.window, g.left]), [['7 jours', 55], ['5 h', 88], ['7 jours', 91]]);
     assert.equal(claude.more, 1);
     const codex = trayView(snapshot(), NOW).rows[0];
-    assert.deepEqual(codex.gauges.map((g) => [g.window, g.left]), [['5 h', 62], ['7 jours', 39]]);
+    assert.deepEqual(codex.gauges.map((g) => [g.window, g.left]), [['7 jours', 39], ['5 h', 62]]);
     assert.equal(codex.more, 0);
   });
 
@@ -97,7 +97,8 @@ describe('mini-fenêtre de la zone de notification', () => {
     assert.equal(view.notice?.kind, 'warn');
     assert.match(view.notice!.text, /injoignable/);
     assert.equal(view.rows.length, 3);
-    assert.equal(view.rows[1].gauges[0].left, 88);
+    assert.equal(view.rows[1].gauges[0].left, 55);
+    assert.ok(view.rows[1].gauges.every(g => g.stale));
   });
 
   test('Hub désactivé ou sans clé : ses sources ne sont pas montrées, la collecte locale reste', () => {

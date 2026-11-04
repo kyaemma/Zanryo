@@ -19,6 +19,7 @@
     | 'trash'
     | 'edit'
     | 'chart'
+    | 'activity'
     | 'desktop'
     | 'discord'
     | 'telegram'
@@ -41,7 +42,9 @@
   aria-hidden="true"
   focusable="false"
 >
-  {#if name === 'overview'}
+  {#if name === 'activity'}
+    <path d="M4 4v16M8 6h12M8 12h8M8 18h10" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" />
+  {:else if name === 'overview'}
     <circle cx="12" cy="12" r="8.5" />
     <path d="M12 3.5a8.5 8.5 0 0 1 8.2 6.3" stroke-width="2.6" />
     <circle cx="12" cy="12" r="3" />

@@ -290,6 +290,12 @@ impl Runtime {
         let mut next = s.data.clone();
         next.records
             .retain(|r| config.sources.iter().any(|source| source.id == r.source_id));
+        next.notifications
+            .source_rules
+            .retain(|r| config.sources.iter().any(|s| s.id == r.source_id));
+        next.activity
+            .failed
+            .retain(|id| config.sources.iter().any(|s| &s.id == id));
         for r in &mut next.records {
             let old = s
                 .data
@@ -425,6 +431,7 @@ impl Runtime {
         next.hub_aliases.clear();
         next.credential_ref = None;
         next.notifications = Default::default();
+        next.activity = Default::default();
         self.commit(&mut s, next)?;
         s.key = None;
         s.key_persisted = false;
@@ -693,6 +700,15 @@ impl Runtime {
             .latest
             .clone()
             .filter(|_| next.records[index].error.is_none());
+        let old = s
+            .data
+            .records
+            .iter()
+            .find(|r| r.source_id == source_id)
+            .and_then(|r| r.latest.as_ref());
+        let (_, threshold) = next.notifications.rule(source_id);
+        next.activity
+            .record(source_id, old, observation.as_ref(), Utc::now(), threshold);
         self.commit(&mut s, next)?;
         self.emit();
         drop(s);
@@ -714,8 +730,54 @@ impl Runtime {
         next.notifications.threshold = threshold;
         next.notifications.recovery = recovery;
         next.notifications.validate()?;
+        if s.data.notifications.threshold != threshold {
+            let records: Vec<_> = next
+                .records
+                .iter()
+                .filter(|r| {
+                    !next
+                        .notifications
+                        .source_rules
+                        .iter()
+                        .any(|rule| rule.source_id == r.source_id)
+                })
+                .cloned()
+                .collect();
+            next.notifications.rebase(&records);
+        }
         self.commit(&mut s, next)?;
         s.notification_revision += 1;
+        Ok(())
+    }
+    pub async fn set_source_alert_rule(
+        &self,
+        source_id: &str,
+        rule: Option<notifications::SourceRule>,
+    ) -> Result<()> {
+        let mut s = self.state.lock().await;
+        if !s.data.config.sources.iter().any(|v| v.id == source_id)
+            || rule.as_ref().is_some_and(|r| r.source_id != source_id)
+        {
+            return Err("Source inconnue ou règle incompatible.".into());
+        }
+        let mut next = s.data.clone();
+        next.notifications
+            .source_rules
+            .retain(|r| r.source_id != source_id);
+        if let Some(rule) = rule {
+            next.notifications.source_rules.push(rule);
+        }
+        next.notifications.validate()?;
+        let records: Vec<_> = next
+            .records
+            .iter()
+            .filter(|r| r.source_id == source_id)
+            .cloned()
+            .collect();
+        next.notifications.rebase(&records);
+        self.commit(&mut s, next)?;
+        s.notification_revision += 1;
+        self.emit();
         Ok(())
     }
     /// A new random vault slot prevents a crash from reviving a previous destination.
@@ -905,7 +967,9 @@ impl Runtime {
                     continue;
                 }
                 let mut next = s.data.clone();
-                let text = next.notifications.plan(channel, observation);
+                let text = next
+                    .notifications
+                    .plan_for_source(channel, source_id, observation);
                 if text.is_some() {
                     let state = next.notifications.channel_mut(channel);
                     state.last_attempt = Some(now);

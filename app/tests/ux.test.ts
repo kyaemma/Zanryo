@@ -48,7 +48,7 @@ describe('vocabulaire d’état', () => {
     assert.equal(healthLabel.fresh, 'À jour');
     assert.equal(healthLabel.stale, 'Données anciennes');
     assert.equal(healthLabel.missing, 'En attente');
-    assert.equal(healthLabel.error, 'Erreur');
+    assert.equal(healthLabel.error, 'Collecte échouée');
     assert.equal(healthLabel.disabled, 'Désactivée');
     for (const text of Object.values(healthLabel)) assert.doesNotMatch(text, /fra[iî]che|p[ée]rim|actif/i);
   });

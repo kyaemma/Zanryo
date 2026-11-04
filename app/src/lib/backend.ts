@@ -141,9 +141,13 @@ export type HubLoginPhase = 'idle' | 'starting' | 'pending' | 'cancelling' | 'ca
 /** Device instructions are transient: do not persist or log them. idle does not imply disconnection. */
 export interface HubLoginState { state: HubLoginPhase; verification_url?: string; user_code?: string; expires_at?: string; error?: string }
 export interface HubCodexSourceDetail extends HubCodexSource { login: HubLoginState }
-export interface HubAlertSettings { source: 'none' | 'environment' | 'space'; threshold: number; discord_configured: boolean; telegram_configured: boolean }
+export interface HubAlertSettings { source: 'none' | 'environment' | 'space'; threshold: number; discord_configured: boolean; telegram_configured: boolean; discord_format?: 'text' | 'image'; source_rules_supported?: boolean; activity_supported?: boolean }
 /** Omit to leave unchanged; null disables. Existing destination secrets are never returned. */
-export interface HubAlertPatch { threshold?: number; discord_webhook?: string | null; telegram?: { token: string; chat_id: string } | null }
+export interface HubAlertPatch { threshold?: number; discord_format?: 'text' | 'image'; discord_webhook?: string | null; telegram?: { token: string; chat_id: string } | null }
+export interface SourceAlertRule { source_id: string; enabled: boolean; threshold: number }
+export type ActivityKind = 'threshold' | 'exhausted' | 'recovery' | 'collection_failed' | 'collection_restored';
+export interface ActivityEvent { id: string; source_id: string; account: string | null; at: string; kind: ActivityKind; bucket: string | null; window: string | null; minutes: number | null; used: number | null; threshold: number | null }
+export interface Activity { started_at: string | null; events: ActivityEvent[] }
 
 export type NotificationChannel = 'discord' | 'telegram';
 export interface Delivery { status: 'sent' | 'failed' | 'rate_limited' | 'unavailable' | 'not_configured'; message: string; retry_after: number | null }
@@ -157,6 +161,7 @@ export interface NotificationDestination {
   last_result: Delivery | null;
 }
 export interface NotificationSettings {
+  source_rules?: SourceAlertRule[];
   enabled: boolean;
   threshold: number;
   recovery: boolean;
@@ -195,6 +200,11 @@ export const backend = {
   /** Explicit test only. No automatic retry, even after a timeout. */
   testHubAlert: (channel: NotificationChannel) => invoke<Delivery>('test_hub_alert', { channel }),
   saveNotifications: (enabled: boolean, threshold: number, recovery: boolean) => invoke<Snapshot>('save_notifications', { enabled, threshold, recovery }),
+  setSourceAlertRule: (sourceId: string, rule: SourceAlertRule | null) => invoke<Snapshot>('set_source_alert_rule', { sourceId, rule }),
+  localActivity: () => invoke<Activity>('get_local_activity'),
+  hubActivity: () => invoke<Activity>('get_hub_activity'),
+  hubSourceAlertRules: () => invoke<SourceAlertRule[]>('get_hub_source_alert_rules'),
+  setHubSourceAlertRule: (sourceId: string, rule: SourceAlertRule | null) => invoke<SourceAlertRule[]>('set_hub_source_alert_rule', { sourceId, rule }),
   setNotificationDestination: (input: NotificationInput) => invoke<Snapshot>('set_notification_destination', { input }),
   removeNotificationDestination: (channel: NotificationChannel) => invoke<Snapshot>('remove_notification_destination', { channel }),
   testNotification: (channel: NotificationChannel) => invoke<Delivery>('test_notification', { channel }),

@@ -1,6 +1,10 @@
 // Exercise the native backend without starting a GUI or accessing the OS credential store.
+#[path = "../src/activity.rs"]
+mod activity;
 #[path = "../src/codex.rs"]
 mod codex;
+#[path = "experience.rs"]
+mod experience;
 #[path = "../src/hub.rs"]
 mod hub;
 #[path = "../src/model.rs"]
@@ -471,7 +475,7 @@ async fn mock(mode: &str) -> Mock {
                         "{}".to_string(),
                         "Location: http://127.0.0.1:1/steal\r\n",
                     )
-                } else if mode == "managed" {
+                } else if mode == "managed" || mode == "experience" {
                     if route.starts_with("POST /v1/codex-sources ") {
                         (201, r#"{"id":"fixture","label":"Fixture","provider":"codex","origin":"hub"}"#.into(), "")
                     } else if route.starts_with("GET /v1/codex-sources/fixture ") {
@@ -493,10 +497,18 @@ async fn mock(mode: &str) -> Mock {
                         (200, r#"{"state":"cancelled"}"#.into(), "")
                     } else if route.contains("/v1/alert-settings ") {
                         let mut settings = state.alerts.clone().unwrap_or(json!({"source":"space","threshold":80,"discord_configured":true,"telegram_configured":true}));
+                        if mode == "experience" && state.alerts.is_none() {
+                            settings["discord_format"] = json!("text");
+                            settings["source_rules_supported"] = json!(true);
+                            settings["activity_supported"] = json!(true);
+                        }
                         if route.starts_with("PATCH ") {
                             let patch: Value = serde_json::from_slice(&body).unwrap();
                             if let Some(v) = patch.get("threshold") {
                                 settings["threshold"] = v.clone();
+                            }
+                            if let Some(v) = patch.get("discord_format") {
+                                settings["discord_format"] = v.clone();
                             }
                             if let Some(v) = patch.get("discord_webhook") {
                                 settings["discord_configured"] = json!(!v.is_null());
@@ -507,6 +519,19 @@ async fn mock(mode: &str) -> Mock {
                             state.alerts = Some(settings.clone());
                         }
                         (200, settings.to_string(), "")
+                    } else if mode == "experience" && route.contains("/v1/source-alert-rules") {
+                        let rules = if route.starts_with("PUT ") {
+                            format!("[{}]", String::from_utf8(body).unwrap())
+                        } else {
+                            "[]".into()
+                        };
+                        (200, rules, "")
+                    } else if mode == "experience" && route.starts_with("GET /v1/activity ") {
+                        (
+                            200,
+                            json!({"started_at":Utc::now(),"events":[]}).to_string(),
+                            "",
+                        )
                     } else {
                         (404, "{}".into(), "")
                     }
@@ -1729,6 +1754,8 @@ async fn hub_history_is_authenticated_sorted_validated_and_flags_truncation() {
     assert_eq!(history.points[1].account.as_deref(), Some("alias-b"));
     assert_eq!((history.limit, history.truncated), (500, false));
     assert!(hub.history(KEY_A, "../x", &cancel).await.is_err());
+    // A misbehaving Hub must not mix another source into the selected chart.
+    assert!(hub.history(KEY_A, "another-source", &cancel).await.is_err());
     // 500 windows is the API ceiling: the UI must not claim a complete period.
     let full = mock("history-full").await;
     let truncated = Hub::new(&full.config, 5)

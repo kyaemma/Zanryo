@@ -17,6 +17,7 @@
     inDomain,
     summarize,
     valueOf,
+    compareReadings,
     type RangeId,
   } from '$lib/stats';
   import type { View } from '$lib/nav';
@@ -35,12 +36,16 @@
   const selectedKey = $derived(selected?.key ?? null);
   // Une nouvelle mesure de la source déclenche une relecture ; le simple passage du temps, non.
   const stamp = $derived(selected?.observedAt ?? null);
+  let reference = $state<number | null>(null);
+  let revisionSeen = -1;
 
   $effect(() => {
     const key = selectedKey;
     void stamp;
+    const revision = snapshot.hub_revision;
     if (!key) return;
     untrack(() => {
+      if (revisionSeen !== revision) { stats.invalidate(); revisionSeen = revision; }
       const source = sources.find((s) => s.key === key);
       if (source) void stats.load(source);
     });
@@ -59,6 +64,8 @@
   const gaps = $derived(active ? findGaps(active.points, app.now, intervalMs) : []);
   const resets = $derived(active ? findResets(active.points) : []);
   const summary = $derived(active ? summarize(active.points, shown, app.now) : null);
+  const comparison = $derived(compareReadings(shown, reference, gaps, resets));
+  $effect(() => { void active?.key; void range; reference = null; });
   const tone = $derived(providerOf(selected?.provider ?? '').tone);
   const trailing = $derived(gaps.find((g) => g.trailing) ?? null);
 
@@ -79,8 +86,9 @@
     if (next === null || count < 2) return;
     event.preventDefault();
     const index = (next + count) % count;
+    const group = (event.currentTarget as HTMLElement).parentElement;
     pick(index);
-    queueMicrotask(() => (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('[role=radio]')[index]?.focus());
+    queueMicrotask(() => group?.querySelectorAll<HTMLElement>('[role=radio]')[index]?.focus());
   }
 
   const reload = () => (selected ? stats.load(selected) : Promise.resolve());
@@ -204,12 +212,12 @@
           <div class="stack tight">
             <h2 id="chart-title">{selected?.label} · {windowLength(active.minutes)}</h2>
             <p class="faint small">
-              {origin(selected!)} · {providerOf(selected!.provider).name}
+              {origin(selected!)} · {providerOf(selected!.provider).name} · {active.kind === 'subscription' ? 'Abonnement' : active.kind === 'api' ? 'API' : `Type : ${active.kind}`}
               {#if accountOf(active)}· compte {accountOf(active)}{/if}
             </p>
           </div>
           <div class="controls">
-            {#if selected}<StatusChip health={selected.health} />{/if}
+            {#if selected}<StatusChip health={trailing && selected.health === 'fresh' ? 'stale' : selected.health} />{/if}
             <div class="seg" role="radiogroup" aria-label="Plage de temps">
               {#each available as id, i (id)}
                 <button
@@ -254,6 +262,8 @@
         {/if}
 
         <TrendChart
+          onpick={(point) => reference = point.t}
+          pinned={reference}
           points={shown}
           {domain}
           metric={stats.metric}
@@ -263,6 +273,18 @@
           now={app.now}
           label={`${selected?.label}, fenêtre de ${windowLength(active.minutes)} : ${stats.metric === 'used' ? 'quota utilisé' : 'quota restant'} en pourcentage`}
         />
+
+        <div class="comparison">
+          <div><span class="eyebrow">D’un relevé à l’autre</span>
+            {#if comparison}
+              <p class="difference">{comparison.delta > 0 ? '+' : ''}{percent(comparison.delta)} <small>points de quota utilisé</small></p>
+              <p class="faint small">{percent(comparison.first.used)} % le {clock(iso(comparison.first.t))} → {percent(comparison.last.used)} % le {clock(iso(comparison.last.t))}</p>
+              <p class="faint small">{comparison.reset ? 'Une baisse ou une échéance sépare ces relevés. ' : ''}{comparison.gap ? 'Des mesures manquent entre ces relevés. ' : ''}Écart observé, pas une consommation cumulée.</p>
+            {:else}<p class="muted small">Choisissez un relevé antérieur au dernier pour les comparer.</p>{/if}
+          </div>
+          {#if reference !== null}<button class="btn quiet small" type="button" onclick={() => reference = null}>Deux derniers relevés</button>{/if}
+        </div>
+        <p class="faint small">Clic ou Entrée sur le graphique : choisir le relevé de départ. Les flèches parcourent les mesures, Début et Fin vont aux extrémités.</p>
 
         {#if summary}
           <dl class="tiles">
@@ -346,6 +368,9 @@
 </div>
 
 <style>
+  .comparison { display: flex; justify-content: space-between; gap: 18px; align-items: center; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--field); }
+  .difference { font: 600 24px var(--font-display); margin: 6px 0; }
+  .difference small { font: 400 12px var(--font-ui); color: var(--text-2); }
   .page {
     gap: 20px;
   }

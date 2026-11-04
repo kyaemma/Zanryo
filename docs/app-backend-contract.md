@@ -193,7 +193,30 @@ sans boucle infinie ; abandon manuel de la file
 possible. File pleine : nouvelle mesure conservée uniquement localement avec
 erreur visible, anciens reçus incertains conservés.
 
-## Validation et limites
+## Expérience Desktop : historique, diagnostics et activité
+
+La page Statistiques reste l'unique historique. Chaque série sépare source, compte pseudonyme, type, compartiment, fenêtre et durée. Le backend refuse un historique Hub qui renvoie une autre source que celle demandée. Clic ou Entrée/Espace sur un point choisit un relevé de départ ; la comparaison avec le dernier relevé visible donne un écart en **points de quota utilisé**, jamais une consommation cumulée. Les trous et les baisses/échéances sont signalés ; aucune aire ni connexion continue ne traverse ces ruptures. Les flèches, Début/Fin, filtres de période et tableau accessible restent disponibles. Une série historique ancienne ne reçoit pas le statut frais d'un autre compte actuel.
+
+Les erreurs de collecte sont regroupées par source. Les codes connus deviennent des explications ciblées ; une erreur inconnue reste « collecte non aboutie », sans diagnostic inventé. Le détail propose un code sûr sélectionnable, jamais un texte distant arbitraire susceptible de contenir un secret. Un échec conserve la dernière mesure datée et marque les jauges anciennes. Le quota réellement épuisé exige une valeur fraîche exactement égale à 100 %. Hub inaccessible et collecte échouée restent deux états distincts.
+
+Le tray réutilise les snapshots : fenêtres fraîches d'abord, puis pourcentage utilisé décroissant, puis durée. La fenêtre la plus contrainte peut être hebdomadaire ; son échéance est visible, ou explicitement inconnue. Les données anciennes ne deviennent pas des quotas actuels. Aucun nouveau collecteur, timer critique ou droit IPC dans la fenêtre tray ; comportement natif Windows et menu Linux conservés.
+
+**Activité** (`Ctrl+7`, raccourcis précédents conservés) sépare Cet ordinateur et Votre Hub. Filtrage par source et catégorie ; une entrée montre date réelle, source, compte pseudonyme et fenêtre si pertinents. La vue expose suivi partiel, vide, ancien Hub ou erreur de lecture ; elle ne fabrique pas d'événements à partir du polling ni de l'historique.
+
+| Méthode TypeScript | Commande Tauri | Résultat |
+| --- | --- | --- |
+| `localActivity()` | `get_local_activity` | Journal local borné |
+| `hubActivity()` | `get_hub_activity` | Journal de l'espace Hub courant, capacité `activity_supported` requise |
+
+`Activity` contient `started_at` (UTC ou null), `events` et côté Rust un verrou interne `failed`. `ActivityEvent` contient `id`, `source_id`, `account`, `at`, `kind`, `bucket`, `window`, `minutes`, `used`, `threshold`. Types d'événements : `threshold`, `exhausted`, `recovery`, `collection_failed`, `collection_restored`. Les champs de quota sont null pour la collecte. Voir le [contrat Hub](hub-notifications-api.md#règles-par-source-et-chronologie-schéma-v8).
+
+Localement, `Data.activity` est un champ V1 optionnel omis avant le début du suivi. Le moteur Rust l'écrit dans le même JSON atomique que la collecte, indépendamment de la WebView et des destinations. Rétention 30 jours / 500 événements. Les échecs répétitifs sont regroupés jusqu'à la réussite suivante ; les comptes et durées ne sont pas comparés entre eux. Une source muette continue son journal. Les événements ne prouvent aucun envoi ; une première observation déjà haute peut annoncer un seuil/épuisement, sans prétendre dater un franchissement non observé. Pas de reconstitution des heures où le PC était arrêté.
+
+L'import de configuration vide le journal et les préférences de notifications ; ces données ne sont pas exportées. Les anciens fichiers V1 restent lisibles, sans migration destructive. Un ancien binaire avec `deny_unknown_fields` ne peut pas relire les nouveaux champs une fois persistés : sauvegarde requise avant retour de version. Le changement d'URL/clé invalide les lectures Hub en cours, l'historique et la chronologie du contexte précédent.
+
+Les nouveaux champs optionnels d'`HubAlertSettings` sont `discord_format: "text" | "image"`, `source_rules_supported` et `activity_supported`. `HubAlertPatch` accepte désormais `discord_format` lorsqu'il est supporté ; un PATCH sans ce champ conserve le format. Les règles par source et leur IPC sont détaillés dans [Notifications Desktop](desktop-notifications.md#format-discord-et-règles-par-source).
+
+## Validation et limites d'environnement
 
 Collecteur Codex uniquement ; notifications Discord/Telegram depuis le moteur Rust local ou le Hub, sans toasts système. Voir le [contrat Notifications Desktop](desktop-notifications.md). Le backend expose aussi les alertes Hub et le Device Code ci-dessous. UI : ajout, renommage et activation
 des sources ; autres changements via `saveConfig` ou import confirmé. Aucun

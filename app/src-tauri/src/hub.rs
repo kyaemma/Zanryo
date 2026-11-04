@@ -208,6 +208,19 @@ pub struct AlertSettings {
     pub threshold: f64,
     pub discord_configured: bool,
     pub telegram_configured: bool,
+    /// Missing on older Hubs: absence is not evidence of write support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_format: Option<DiscordFormat>,
+    #[serde(default)]
+    pub source_rules_supported: bool,
+    #[serde(default)]
+    pub activity_supported: bool,
+}
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscordFormat {
+    Text,
+    Image,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -231,6 +244,8 @@ where
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AlertPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_format: Option<DiscordFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
     #[serde(
@@ -419,6 +434,14 @@ impl Hub {
         patch: Option<&AlertPatch>,
         cancel: &CancellationToken,
     ) -> Result<AlertSettings> {
+        if patch.is_some_and(|p| p.discord_format.is_some()) {
+            let current: AlertSettings = self
+                .request(key, Method::GET, "/v1/alert-settings", None, 200, cancel)
+                .await?;
+            if current.discord_format.is_none() {
+                return Err("Ce Hub ne prend pas en charge le choix du format Discord. Aucun réglage modifié.".into());
+            }
+        }
         let body = patch
             .map(serde_json::to_value)
             .transpose()
@@ -440,7 +463,87 @@ impl Hub {
         if !result.threshold.is_finite() || result.threshold <= 0.0 || result.threshold > 100.0 {
             return Err("Réponse Hub incompatible avec le contrat attendu.".into());
         }
+        if let Some(wanted) = patch.and_then(|p| p.discord_format) {
+            if result.discord_format != Some(wanted) {
+                return Err(
+                    "Le Hub n’a pas confirmé le format Discord demandé. Relisez ses réglages."
+                        .into(),
+                );
+            }
+        }
         Ok(result)
+    }
+    pub async fn source_alert_rules(
+        &self,
+        key: &str,
+        source: Option<(&str, Option<&crate::notifications::SourceRule>)>,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<crate::notifications::SourceRule>> {
+        let settings = self.alerts(key, None, cancel).await?;
+        if !settings.source_rules_supported {
+            return Err("Ce Hub ne prend pas en charge les règles par source.".into());
+        }
+        let (method, path, body) = match source {
+            None => (Method::GET, "/v1/source-alert-rules".into(), None),
+            Some((id, rule)) => {
+                if !valid_id(id)
+                    || id == "."
+                    || id == ".."
+                    || rule.is_some_and(|r| {
+                        r.source_id != id
+                            || !r.threshold.is_finite()
+                            || r.threshold <= 0.0
+                            || r.threshold > 100.0
+                    })
+                {
+                    return Err("Règle de source invalide.".into());
+                }
+                (
+                    if rule.is_some() {
+                        Method::PUT
+                    } else {
+                        Method::DELETE
+                    },
+                    format!("/v1/source-alert-rules/{id}"),
+                    rule.map(|r| serde_json::to_value(r).unwrap()),
+                )
+            }
+        };
+        let rules: Vec<crate::notifications::SourceRule> = self
+            .request(key, method, &path, body.as_ref(), 200, cancel)
+            .await?;
+        let mut ids = std::collections::HashSet::new();
+        if rules.len() > 1000
+            || rules.iter().any(|r| {
+                !valid_id(&r.source_id)
+                    || !ids.insert(&r.source_id)
+                    || !r.threshold.is_finite()
+                    || r.threshold <= 0.0
+                    || r.threshold > 100.0
+            })
+        {
+            return Err("Règles Hub invalides.".into());
+        }
+        Ok(rules)
+    }
+    pub async fn activity(
+        &self,
+        key: &str,
+        cancel: &CancellationToken,
+    ) -> Result<crate::activity::Journal> {
+        let settings = self.alerts(key, None, cancel).await?;
+        if !settings.activity_supported {
+            return Err("Ce Hub ne propose pas de chronologie persistante.".into());
+        }
+        let mut journal: crate::activity::Journal = self
+            .request(key, Method::GET, "/v1/activity", None, 200, cancel)
+            .await?;
+        journal
+            .validate()
+            .map_err(|_| "Chronologie Hub invalide.".to_string())?;
+        journal.prune(Utc::now());
+        journal.failed.clear();
+        Ok(journal)
     }
     /// One explicit action, one POST. Never retry: a timeout can follow a successful delivery.
     pub async fn test_alert(
@@ -561,7 +664,8 @@ impl Hub {
             .await?;
         let now = Utc::now();
         if points.iter().any(|p| {
-            !p.used.is_finite()
+            p.source != source_id
+                || !p.used.is_finite()
                 || !(0.0..=100.0).contains(&p.used)
                 || p.window_minutes == 0
                 || p.collected_at > now + chrono::Duration::minutes(10)

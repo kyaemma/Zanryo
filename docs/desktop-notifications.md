@@ -30,7 +30,7 @@ La validation des destinations suit exactement les formats du [contrat Hub](hub-
 
 Les destinations de l’espace restent gérées et chiffrées par le Hub Go existant. Le Desktop utilise GET/PATCH `/v1/alert-settings` et le POST explicite `/v1/alert-settings/test`. Les paramètres d’environnement hérités sont signalés. Aucun secret enregistré sur le Hub n’est lu ou copié vers le moteur local.
 
-Un clic **Envoyer un test** émet exactement un POST avec `{"destination":"discord"}` ou `{"destination":"telegram"}`. Le test n’a aucun fallback vers des observations réelles. `404`/`405` rend le test indisponible, `409` signale l’absence de destination, `429` respecte `Retry-After`, `401` signale la clé invalide et les erreurs restent assainies. L’acceptation fournisseur ne garantit pas la lecture par le destinataire. Le Hub conserve lui-même ses limites entre redémarrages ; le bouton affiche également une attente locale après chaque tentative.
+Un clic **Tester la destination** émet exactement un POST avec `{"destination":"discord"}` ou `{"destination":"telegram"}`. Le test n’a aucun fallback vers des observations réelles. `404`/`405` rend le test indisponible, `409` signale l’absence de destination, `429` respecte `Retry-After`, `401` signale la clé invalide et les erreurs restent assainies. L’acceptation fournisseur ne garantit pas la lecture par le destinataire. Le Hub conserve lui-même ses limites entre redémarrages ; le bouton affiche également une attente locale après chaque tentative.
 
 Si les mesures locales sont synchronisées au Hub, ce dernier peut aussi alerter sur ces mesures. Le panneau Desktop affiche cette situation : choisir un seul émetteur pour une même destination évite deux messages. Le Desktop ne modifie jamais automatiquement les destinations du Hub.
 
@@ -47,6 +47,26 @@ Types publics dans `app/src/lib/backend.ts` ; arguments IPC camelCase, objets sn
 | `testHubAlert(channel)` | `test_hub_alert` | `Delivery`, un seul test Hub explicite |
 
 `Snapshot.notifications` expose `enabled`, `threshold`, `recovery`, `busy` et, par canal, `configured`, `persisted`, `warning`, `next_test_at`, `cooldown_until`, `last_attempt`, `last_result`. `persisted` indique une référence de coffre ; si le secret est inaccessible, `configured` est faux et `warning` l’explique. `Delivery` contient `status` (`sent`, `failed`, `rate_limited`, `unavailable`, `not_configured`), un message français assaini et `retry_after` en secondes ou `null`. Les autres erreurs IPC rejettent avec une chaîne française. `hub_revision` invalide les formulaires et résultats d’un ancien contexte Hub. La capability du tray conserve uniquement ses commandes de lecture et de fenêtre.
+
+## Format Discord et règles par source
+
+Dans **Votre Hub → Discord**, le choix Texte classique / Carte illustrée Accord écrit seulement `discord_format`. Le Desktop relit d'abord la capacité, puis vérifie le format renvoyé par le PATCH. Si le GET omet ce champ, le contrôle est indisponible ; les autres réglages restent utilisables. Une erreur de sauvegarde ne laisse pas afficher un choix non confirmé.
+
+**Voir Accord** ouvre deux exports statiques du vrai renderer, explicitement synthétiques (seuil et épuisement). Pour les régénérer : `cd hub/renderer`, `npm ci`, `npx tsx desktop-preview.ts`. Aucun runtime Node/resvg n'est ajouté à Desktop. **Tester la destination** conserve le message fixe : il ne prouve pas la livraison d'une carte automatique. Le rendu indisponible peut entraîner le repli texte du Hub, et la récupération reste en texte.
+
+Chaque périmètre propose un seuil global, un seuil propre à une source, ou une source muette. `SourceAlertRule` vaut `{source_id, enabled, threshold}` ; seuil fini > 0 et ≤ 100. La règle locale utilise l'ID de configuration, la règle Hub utilise l'ID distant dans son espace. Les libellés ne participent jamais à l'identité. Sans règle, le seuil global s'applique. Muet arrête les alertes automatiques de cette source, pas sa collecte, sa chronologie ni les tests explicites de destination. Les émetteurs ne s'activent jamais l'un l'autre.
+
+Les règles locales sont dans `notifications.source_rules` (optionnel, 32 maximum), exclues de l'export V1. Renommer conserve la règle ; supprimer la source la retire ; l'import remet les notifications à leurs valeurs par défaut. Les règles ne créent ni file ni retry. Une modification locale recale uniquement les états déjà connus de la source concernée sur sa dernière mesure, sans envoi ; un changement de seuil global recale seulement les sources sans règle. La déduplication existante par identité vérifiée/canal/fenêtre reste partagée si deux sources lisent exactement le même compte. Pour des politiques indépendantes, utiliser des comptes effectivement distincts.
+
+L'épuisement local exact à 100 % est maintenant distinct du seuil : un seul message si le premier relevé est déjà épuisé, sans répétition tant que le cycle reste haut. Les anciens états JSON sans verrou `exhausted` sont considérés déjà couverts, pour éviter une annonce rétroactive. Les réservations avant réseau et cooldowns sont conservés.
+
+| Méthode TypeScript | Commande Tauri | Résultat |
+| --- | --- | --- |
+| `setSourceAlertRule(sourceId, rule)` | `set_source_alert_rule` | Snapshot ; `null` retire la règle locale |
+| `hubSourceAlertRules()` | `get_hub_source_alert_rules` | Règles de l'espace courant |
+| `setHubSourceAlertRule(sourceId, rule)` | `set_hub_source_alert_rule` | Règles confirmées ; `null` supprime |
+
+Les règles Hub exigent `source_rules_supported: true`. Une absence de capacité n'entraîne aucun PUT/DELETE. Un changement d'URL ou de clé invalide le contexte du formulaire.
 
 ## Validation sous Windows
 

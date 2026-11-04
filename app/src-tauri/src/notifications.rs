@@ -75,8 +75,22 @@ pub struct Transition {
     pub window: String,
     pub minutes: u32,
     pub above: bool,
+    #[serde(default = "legacy_exhausted")]
+    pub exhausted: bool,
     pub observed_at: DateTime<Utc>,
     pub resets_at: Option<DateTime<Utc>>,
+}
+/// Stable local source ID. Applies to every verified window of that source.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRule {
+    pub source_id: String,
+    pub enabled: bool,
+    pub threshold: f64,
+}
+// Legacy files only knew the high state. Do not send a retroactive exhaustion on upgrade.
+fn legacy_exhausted() -> bool {
+    true
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +101,8 @@ pub struct Settings {
     pub discord: DestinationState,
     pub telegram: DestinationState,
     pub transitions: Vec<Transition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_rules: Vec<SourceRule>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -97,6 +113,7 @@ impl Default for Settings {
             discord: Default::default(),
             telegram: Default::default(),
             transitions: vec![],
+            source_rules: vec![],
         }
     }
 }
@@ -117,10 +134,19 @@ impl Settings {
         }
     }
     pub fn validate(&self) -> Result<()> {
+        let mut ids = std::collections::HashSet::new();
         if !self.threshold.is_finite()
             || self.threshold <= 0.0
             || self.threshold > 100.0
             || self.transitions.len() > 2048
+            || self.source_rules.len() > 32
+            || self.source_rules.iter().any(|r| {
+                !valid_id(&r.source_id)
+                    || !ids.insert(&r.source_id)
+                    || !r.threshold.is_finite()
+                    || r.threshold <= 0.0
+                    || r.threshold > 100.0
+            })
             || Channel::ALL.iter().any(|c| {
                 self.channel(*c)
                     .credential_ref
@@ -139,7 +165,49 @@ impl Settings {
         Ok(())
     }
     /// Reserve transitions durably before any network I/O. Uncertain sends are never replayed.
+    #[cfg(test)]
     pub fn plan(&mut self, channel: Channel, observation: &Observation) -> Option<String> {
+        self.plan_for_source(channel, &observation.source_id, observation)
+    }
+    pub fn rule(&self, source_id: &str) -> (bool, f64) {
+        self.source_rules
+            .iter()
+            .find(|r| r.source_id == source_id)
+            .map(|r| (r.enabled, r.threshold))
+            .unwrap_or((true, self.threshold))
+    }
+    /// Editing a policy establishes a baseline at the last known value, without replaying it.
+    pub fn rebase(&mut self, records: &[crate::model::Record]) {
+        for record in records {
+            let (_, threshold) = self.rule(&record.source_id);
+            if let Some(o) = &record.latest {
+                for state in &mut self.transitions {
+                    if state.source != o.source_id {
+                        continue;
+                    }
+                    if let Some(w) = o.windows.iter().find(|w| {
+                        w.bucket == state.bucket
+                            && w.window == state.window
+                            && w.window_minutes == state.minutes
+                    }) {
+                        state.above = w.used_percent >= threshold;
+                        state.exhausted =
+                            w.used_percent == 100.0 || (state.above && state.exhausted);
+                    }
+                }
+            }
+        }
+    }
+    pub fn plan_for_source(
+        &mut self,
+        channel: Channel,
+        source_id: &str,
+        observation: &Observation,
+    ) -> Option<String> {
+        let (enabled, threshold) = self.rule(source_id);
+        if !enabled {
+            return None;
+        }
         let mut messages = vec![];
         for w in &observation.windows {
             let previous = self.transitions.iter().position(|t| {
@@ -153,12 +221,19 @@ impl Settings {
             if old.is_some_and(|t| t.observed_at >= observation.observed_at) {
                 continue;
             }
-            let above = w.used_percent >= self.threshold;
+            let above = w.used_percent >= threshold;
             let new_period = old.is_some_and(|t| matches!((t.resets_at, w.resets_at), (Some(previous), Some(next)) if next > previous && observation.observed_at >= previous));
-            if above && (old.is_none_or(|t| !t.above) || new_period) {
+            if w.used_percent == 100.0
+                && (old.is_none_or(|t| !t.above || !t.exhausted) || new_period)
+            {
+                messages.push(format!(
+                    "{} / {} ({} min) : quota épuisé · 100% utilisé",
+                    w.bucket, w.window, w.window_minutes
+                ));
+            } else if above && (old.is_none_or(|t| !t.above) || new_period) {
                 messages.push(format!(
                     "{} / {} ({} min) : {:.1}% utilisé · seuil {:.1}%",
-                    w.bucket, w.window, w.window_minutes, w.used_percent, self.threshold
+                    w.bucket, w.window, w.window_minutes, w.used_percent, threshold
                 ));
             } else if !above && old.is_some_and(|t| t.above) && self.recovery {
                 messages.push(format!(
@@ -173,6 +248,8 @@ impl Settings {
                 window: w.window.clone(),
                 minutes: w.window_minutes,
                 above,
+                exhausted: w.used_percent == 100.0
+                    || (above && !new_period && old.is_some_and(|t| t.exhausted)),
                 observed_at: observation.observed_at,
                 resets_at: w.resets_at,
             };
@@ -438,6 +515,7 @@ pub struct View {
     pub threshold: f64,
     pub recovery: bool,
     pub busy: bool,
+    pub source_rules: Vec<SourceRule>,
     pub discord: ChannelView,
     pub telegram: ChannelView,
 }
@@ -505,6 +583,7 @@ impl Secrets {
             }
         };
         View {
+            source_rules: settings.source_rules.clone(),
             enabled: settings.enabled,
             threshold: settings.threshold,
             recovery: settings.recovery,

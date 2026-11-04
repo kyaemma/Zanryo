@@ -100,7 +100,7 @@ Un Hub antérieur qui ne connaît pas cette route peut répondre `404` ou `405` 
 
 `discord_format` est un champ GET/PATCH par espace : `text` (défaut rétrocompatible) ou `image` (Accord 1200 × 640). Il est stocké avec les autres réglages AES-GCM. Une absence de champ PATCH conserve le choix ; `null`, une chaîne vide ou une autre valeur sont refusés. Exemple d'activation sans modifier Desktop : `PATCH /v1/alert-settings`, authentification Bearer habituelle, corps `{"discord_format":"image"}`. Aucun envoi n'est déclenché par cette modification. Un ancien Hub peut répondre `400` à ce champ : ne pas réessayer en boucle.
 
-L'ancien Desktop lit `AlertSettings` via Serde sans `deny_unknown_fields` : il ignore `discord_format` dans le GET. Ses PATCH sont partiels et ne l'effacent pas. Cette passe ne lui ajoute ni contrôle image, ni nouvelle commande IPC.
+L'ancien Desktop lit `AlertSettings` via Serde sans `deny_unknown_fields` : il ignore `discord_format` dans le GET. Ses PATCH sont partiels et ne l'effacent pas. Le Desktop actuel propose ce choix après détection du champ dans le GET ; les PATCH des autres réglages restent partiels.
 
 Le moteur décide l'événement avant sa présentation, pour **Discord et Telegram** :
 
@@ -111,6 +111,27 @@ Le moteur décide l'événement avant sa présentation, pour **Discord et Telegr
 - Une observation dépassée, périmée, en échec ou dont le reset est expiré n'annonce ni événement ni nouvelle période. Les identités métrique/espace/destination, cooldowns et verrou d'envoi existants restent en place ; un changement de format ne réarme rien.
 
 SQLite V7 ajoute uniquement `alerts.exhausted`. Pour un ancien état haut, la migration consulte la dernière mesure : à 100 % (ou sans historique disponible), elle considère l'épuisement déjà couvert pour éviter une annonce rétroactive. Un ancien état haut à 91 % pourra annoncer un futur 100 %. Les réservations, tentatives, tests de destination et réglages chiffrés sont conservés. Sauvegarder base **et** clé d'alertes avant migration ; pas de rétrogradation automatique.
+
+## Règles par source et chronologie (schéma V8)
+
+Le GET `/v1/alert-settings` ajoute deux booléens de capacité : `source_rules_supported: true` et `activity_supported: true`. Les anciens clients ignorent ces champs ; un nouveau Desktop n'utilise pas ces fonctions en leur absence. Ces capacités ne sont pas des champs PATCH.
+
+Toutes les routes suivantes utilisent l'authentification Bearer de l'espace existante et les réponses `no-store` :
+
+| Route | Corps / résultat |
+| --- | --- |
+| `GET /v1/source-alert-rules` | Tableau de `{source_id, enabled, threshold}` |
+| `PUT /v1/source-alert-rules/{source}` | Objet exact avec ces trois champs ; renvoie le tableau confirmé |
+| `DELETE /v1/source-alert-rules/{source}` | Supprime la surcharge, rétablit le seuil global ; renvoie le tableau |
+| `GET /v1/activity` | `{started_at: timestamp UTC ou null, events: [...]}` |
+
+Les règles exigent une source existante dans l'espace actif (`404` sinon, y compris source d'un autre espace). Le seuil doit être > 0 et ≤ 100 ; `enabled` est un booléen non nul ; l'ID du corps doit correspondre au chemin. PUT est borné à 1 Kio, rejette JSON invalide, doublons et champs inconnus (`400`). Une erreur de stockage répond `500` sans détail sensible. Sans règle : comportement global identique. `enabled: false` coupe les envois automatiques de cette source. Tous ses comptes/compartiments/fenêtres gardent leurs états distincts existants. Ni les règles ni le format ne réinitialisent les réservations, tentatives ou cooldowns. La prochaine mesure fraîche est évaluée avec la nouvelle politique, sans rejouer l'historique lors du PUT. Une remise en service peut donc produire la transition devenue applicable à cette prochaine mesure.
+
+V8 ajoute `source_alert_rules` (clé espace/source, suppression en cascade avec la source), `activity_spaces`, `activity_events` (index espace/date/id), `activity_failures` (verrou espace/source). Migration transactionnelle depuis V3–V7, sans toucher aux réglages chiffrés ni aux mesures/alertes. Une ancienne version refuse une base V8 : sauvegarder base et clé avant mise à jour, aucun downgrade automatique. Un renommage conserve la règle. Une source supprimée puis recréée n'hérite pas de la surcharge supprimée.
+
+Chaque événement contient `id`, `source_id`, `account` pseudonyme ou null, `at`, `kind`, `bucket`, `window`, `minutes`, `used`, `threshold` (champs de quota null pour la collecte). `kind` vaut `threshold`, `exhausted`, `recovery`, `collection_failed` ou `collection_restored`. Aucun diagnostic brut, libellé personnel, jeton ou destination n'est stocké dans ces événements. Ils décrivent des observations, jamais une preuve d'envoi.
+
+La collecte/ingestion enregistre la chronologie dans la transaction qui conserve la mesure ; l'échec de collecte est également transactionnel. Les observations dupliquées, historiques ou non fraîches n'ajoutent pas d'événement. L'état précédent correspond au dernier événement de la source et à la même métrique/identité/durée. Les échecs successifs sont regroupés jusqu'à une réussite fraîche. Les sources muettes restent observées. Rétention : 30 jours et 500 événements maximum par espace, purgés lors des écritures ; la lecture masque aussi les éléments expirés. `started_at` indique le début du suivi, pas une promesse d'exhaustivité. Aucun rattrapage de l'historique antérieur à la migration. Seul le Hub peut enregistrer des événements quand Desktop est arrêté.
 
 ## Rendu, envoi et repli
 

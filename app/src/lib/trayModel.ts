@@ -1,4 +1,5 @@
 import type { Snapshot } from './backend';
+import { collectionIssue } from './diagnostics';
 import { ago, windowLength } from './format';
 import { describeGauge, type Level } from './gauge';
 import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
@@ -16,6 +17,7 @@ export interface TrayGauge {
   stale: boolean;
   /** Info-bulle : réinitialisation prévue ou « inconnue ». */
   title: string;
+  reset: string;
 }
 
 export interface TrayRow {
@@ -35,8 +37,8 @@ export interface TrayRow {
 export const MAX_TRAY_GAUGES = 3;
 
 export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_GAUGES): TrayRow {
-  // Les fenêtres les plus courtes d’abord : ce sont elles qui s’épuisent en premier.
-  const sorted = [...source.gauges].sort((a, b) => a.minutes - b.minutes);
+  // Fresh critical quotas first. Duration alone never tells which quota is most depleted.
+  const sorted = [...source.gauges].sort((a, b) => Number(a.stale) - Number(b.stale) || b.used - a.used || a.minutes - b.minutes);
   const gauges = sorted.slice(0, maxGauges).map((gauge) => {
     const view = describeGauge(gauge, source.health, now);
     return {
@@ -46,6 +48,7 @@ export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_G
       level: view.level,
       stale: view.stale,
       title: `${view.length} · ${view.reset?.text ?? 'Réinitialisation inconnue'}${view.staleNote ? ` · ${view.staleNote}` : ''}`,
+      reset: view.reset?.text ?? 'Réinitialisation inconnue',
     };
   });
   return {
@@ -57,7 +60,7 @@ export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_G
     measured: source.observedAt ? `mesure ${ago(source.observedAt, now)}` : null,
     gauges,
     more: Math.max(0, sorted.length - gauges.length),
-    error: source.error,
+    error: source.error ? collectionIssue(source.error).title : null,
   };
 }
 

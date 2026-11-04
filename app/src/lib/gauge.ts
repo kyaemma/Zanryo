@@ -26,7 +26,7 @@ export interface GaugeView {
 
 export function describeGauge(gauge: QuotaGauge | null, health: Health, now: number): GaugeView {
   const left = remaining(gauge?.used);
-  const stale = gauge !== null && left !== null && (gauge.stale || health === 'stale' || health === 'disabled');
+  const stale = gauge !== null && left !== null && (gauge.stale || health === 'stale' || health === 'error' || health === 'disabled');
   const level: Level = left === null ? 'none' : left <= 10 ? 'critical' : left <= 30 ? 'low' : 'plenty';
 
   let reset: GaugeView['reset'] = null;

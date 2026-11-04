@@ -4,6 +4,11 @@
 const COMMANDS: &[&str] = &[
     "get_snapshot",
     "save_notifications",
+    "set_source_alert_rule",
+    "get_local_activity",
+    "get_hub_activity",
+    "get_hub_source_alert_rules",
+    "set_hub_source_alert_rule",
     "set_notification_destination",
     "remove_notification_destination",
     "test_notification",

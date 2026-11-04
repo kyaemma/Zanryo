@@ -16,6 +16,8 @@
     tone,
     label,
     now,
+    onpick,
+    pinned = null,
   }: {
     points: SeriesPoint[];
     domain: [number, number];
@@ -25,6 +27,8 @@
     tone: string;
     label: string;
     now: number;
+    onpick?: (point: SeriesPoint) => void;
+    pinned?: number | null;
   } = $props();
 
   const H = 264;
@@ -51,13 +55,12 @@
     for (const p of points) {
       const last = out[out.length - 1];
       const prev = last?.[last.length - 1];
-      if (last && prev && !cut.has(`${prev.t}:${p.t}`)) last.push(p);
+      if (last && prev && !cut.has(`${prev.t}:${p.t}`) && !resets.some(r => r.at > prev.t && r.at <= p.t)) last.push(p);
       else out.push([p]);
     }
     return out;
   });
   const line = (seg: SeriesPoint[]) => seg.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(value(p)).toFixed(1)}`).join(' ');
-  const area = (seg: SeriesPoint[]) => `${line(seg)} L${x(seg[seg.length - 1].t).toFixed(1)} ${y(0)} L${x(seg[0].t).toFixed(1)} ${y(0)} Z`;
   /** Un repère par mesure tant que le graphique reste lisible ; des points trop serrés se confondraient en un trait épais. */
   const dots = $derived.by(() => {
     const out: SeriesPoint[] = [];
@@ -93,6 +96,7 @@
     if (points.length === 0) return;
     const last = points.length - 1;
     const at = active ?? last;
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onpick?.(points[at]); return; }
     const next =
       event.key === 'ArrowLeft' ? Math.max(0, at - 1)
       : event.key === 'ArrowRight' ? Math.min(last, at + 1)
@@ -163,7 +167,6 @@
 
       {#each segments as seg, i (i)}
         {#if seg.length > 1}
-          <path class="fill" d={area(seg)} />
           <path class="line" d={line(seg)} />
         {/if}
       {/each}
@@ -176,7 +179,9 @@
         <circle class="pick" cx={x(current.t)} cy={y(value(current))} r="5" />
       {/if}
 
-      <rect class="hit" x={M.l} y={M.t} width={innerW} height={innerH} fill="transparent" onpointermove={move} onpointerleave={() => !focused && (active = null)} role="presentation" />
+      {#if pinned !== null && pinned >= t0 && pinned <= t1}<line class="reference" x1={x(pinned)} x2={x(pinned)} y1={M.t} y2={H - M.b} />{/if}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <rect class="hit" x={M.l} y={M.t} width={innerW} height={innerH} fill="transparent" onpointermove={move} onclick={() => { if (current) onpick?.(current); }} onpointerleave={() => !focused && (active = null)} role="presentation" />
     </svg>
 
     {#if points.length === 0}
@@ -199,7 +204,7 @@
     <span><i class="swatch line"></i>Mesure relevée</span>
     <span><i class="swatch gap"></i>Pas de mesure</span>
     {#if visibleGaps.some((g) => g.trailing)}<span><i class="swatch old"></i>Depuis la dernière mesure</span>{/if}
-    {#if visibleResets.length}<span><i class="swatch reset"></i>Réinitialisation</span>{/if}
+    {#if visibleResets.length}<span><i class="swatch reset"></i>Échéance ou baisse relevée</span>{/if}
   </p>
 </div>
 
@@ -236,13 +241,11 @@
     fill: none;
     stroke: var(--tone);
     stroke-width: 2;
+    stroke-dasharray: 3 3;
     stroke-linejoin: round;
     stroke-linecap: round;
   }
-  .fill {
-    fill: var(--tone);
-    opacity: 0.12;
-  }
+  .reference { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 3; }
   .dot {
     fill: var(--surface);
     stroke: var(--tone);

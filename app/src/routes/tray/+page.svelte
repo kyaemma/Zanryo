@@ -140,6 +140,7 @@
                 <span class="pct" aria-hidden="true">{g.left === null ? '—' : `${percent(g.left)} %`}</span>
               </div>
             {/each}
+            {#if row.gauges[0]}<p class="reset-note">{row.gauges[0].stale ? 'Dernière valeur connue' : 'Fenêtre la plus contrainte'} · {row.gauges[0].window}<br />{row.gauges[0].reset}</p>{/if}
             {#if row.more > 0}<p class="more">+ {row.more} autre{row.more > 1 ? 's' : ''} fenêtre{row.more > 1 ? 's' : ''} dans l’application</p>{/if}
             {#if row.error && row.health === 'error'}<p class="err">{row.error}</p>{/if}
           </div>
@@ -155,6 +156,7 @@
 </main>
 
 <style>
+  .reset-note { margin-top: 6px; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
   .pop {
     display: flex;
     flex-direction: column;

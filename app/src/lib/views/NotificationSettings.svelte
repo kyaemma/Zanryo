@@ -9,6 +9,9 @@
   import Toggle from '$lib/ui/Toggle.svelte';
   import Dialog from '$lib/ui/Dialog.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
+  import SourceAlertRules from '$lib/ui/SourceAlertRules.svelte';
+  import accordThreshold from '$lib/assets/accord-threshold.png';
+  import accordExhausted from '$lib/assets/accord-exhausted.png';
 
   let { scope, connect }: { scope: 'desktop' | 'hub'; connect: () => void } = $props();
   const snapshot = $derived(app.snapshot!);
@@ -19,6 +22,9 @@
   const busy = $derived(!!app.busy[action] || (local && desktop.busy));
   let hub = $state<HubAlertSettings | null>(null);
   let loading = $state(false);
+  let preview = $state(false);
+  let example = $state<'threshold' | 'exhausted'>('threshold');
+  let previewLoaded = $state(false);
   let loadError = $state('');
   let threshold = $state(80);
   let editing = $state<NotificationChannel | null>(null);
@@ -90,6 +96,10 @@
   }
   async function toggle(enabled: boolean, recovery = desktop.recovery) {
     await app.run(action, async () => { app.snapshot = await backend.saveNotifications(enabled, desktop.threshold, recovery); });
+  }
+  async function saveFormat(discord_format: 'text' | 'image') {
+    const saved = await app.run(action, () => patchHub({ discord_format }), 'Format Discord enregistré. Aucun message envoyé.');
+    if (!saved) await load();
   }
   async function saveDestination(e: SubmitEvent) {
     e.preventDefault();
@@ -172,6 +182,7 @@
       {#if local}<div class="recovery"><Toggle checked={desktop.recovery} label="Signaler le retour sous le seuil" hint="Un seul message lorsque la consommation repasse sous la limite choisie." disabled={busy || snapshot.read_only} onchange={(v) => toggle(desktop.enabled, v)} /></div>{/if}
     </section>
 
+    {#key `${scope}:${snapshot.hub_revision}`}<SourceAlertRules {scope} threshold={local ? desktop.threshold : hub?.threshold ?? 80} supported={hub?.source_rules_supported === true} />{/key}
     <div class="section-heading"><h2>Vos destinations</h2><span class="faint small">{local ? 'Envois depuis ce PC' : 'Envois depuis le Hub'}</span></div>
     <div class="destinations">
       {#each channels as channel (channel.id)}
@@ -181,10 +192,18 @@
         <section class="panel destination" aria-labelledby={`${scope}-${channel.id}`}>
           <div class="destination-head"><span class="channel-icon" data-channel={channel.id}><Icon name={channel.id} size={23} /></span><span class="destination-state" class:on={configured(channel.id)}><i></i>{configured(channel.id) ? 'Configurée' : 'Non configurée'}</span></div>
           <div><h2 id={`${scope}-${channel.id}`}>{channel.name}</h2><p class="faint small">{channel.detail}</p></div>
+          {#if !local && channel.id === 'discord'}
+            <div class="format">
+              <label class="field"><span class="label">Format des alertes</span><select class="input" value={hub?.discord_format ?? 'text'} disabled={busy || loading || !hub?.discord_format} onchange={(e) => { const wanted = e.currentTarget.value as 'text' | 'image'; e.currentTarget.value = hub?.discord_format ?? 'text'; void saveFormat(wanted); }}><option value="text">Texte classique</option><option value="image">Carte illustrée Accord</option></select></label>
+              {#if !hub?.discord_format}<p class="faint small">Format non configurable sur ce Hub. Le mode texte reste la référence rétrocompatible.</p>{/if}
+              <button class="btn quiet small" type="button" onclick={() => { previewLoaded = false; preview = true; }}>Voir un aperçu Accord<Icon name="chevron" size={13} /></button>
+              <p class="faint small">Le test de destination envoie un message fixe, sans carte Accord.</p>
+            </div>
+          {/if}
           {#if state?.warning}<p class="small warning" role="alert">{state.warning}</p>{/if}
           {#if configured(channel.id)}
             <p class="privacy"><Icon name="key" size={13} />{local ? state?.persisted ? 'Secret dans le coffre système' : 'Secret pour cette session' : 'Secret conservé sur le Hub'}</p>
-            <div class="destination-actions"><button class="btn" type="button" disabled={busy || wait > 0 || last?.status === 'unavailable' || (local && snapshot.read_only)} onclick={() => test(channel.id)}><Icon name="send" size={14} />{testing === channel.id ? 'Envoi…' : wait > 0 ? `Patienter ${wait} s` : 'Envoyer un test'}</button><button class="btn quiet small" type="button" disabled={busy || (local && snapshot.read_only)} onclick={() => { wipe(); editing = channel.id; }}>Modifier</button><button class="remove" type="button" aria-label={`Retirer ${channel.name}`} title="Retirer la destination" disabled={busy || (local && snapshot.read_only)} onclick={() => removing = channel.id}><Icon name="trash" size={15} /></button></div>
+            <div class="destination-actions"><button class="btn" type="button" disabled={busy || wait > 0 || last?.status === 'unavailable' || (local && snapshot.read_only)} onclick={() => test(channel.id)}><Icon name="send" size={14} />{testing === channel.id ? 'Envoi…' : wait > 0 ? `Patienter ${wait} s` : 'Tester la destination'}</button><button class="btn quiet small" type="button" disabled={busy || (local && snapshot.read_only)} onclick={() => { wipe(); editing = channel.id; }}>Modifier</button><button class="remove" type="button" aria-label={`Retirer ${channel.name}`} title="Retirer la destination" disabled={busy || (local && snapshot.read_only)} onclick={() => removing = channel.id}><Icon name="trash" size={15} /></button></div>
           {:else}
             <p class="privacy">{local ? 'Votre secret reste sur cet ordinateur.' : 'Votre secret sera enregistré sur le Hub.'}</p>
             <button class="btn configure" type="button" disabled={busy || (local && snapshot.read_only)} onclick={() => { wipe(); editing = channel.id; }}><Icon name="plus" size={14} />Configurer {channel.name}</button>
@@ -217,7 +236,20 @@
 </Dialog>
 <ConfirmDialog bind:open={() => removing !== null, (v) => { if (!v) removing = null; }} title={`Retirer ${removing === 'discord' ? 'Discord' : 'Telegram'} ?`} confirmLabel="Retirer la destination" danger {busy} onconfirm={remove}><p>{local ? 'Ce PC' : 'Le Hub'} n’enverra plus de notifications à cette destination. Son secret devra être saisi de nouveau pour la réactiver.</p></ConfirmDialog>
 
+<Dialog bind:open={preview} title="Accord · démonstration" wide>
+  <div class="stack">
+    <p class="muted small">Données fictives, exportées du renderer Accord du Hub. Cet aperçu local n’envoie rien et ne confirme pas une livraison Discord.</p>
+    <div class="row"><button class="btn small" class:primary={example === 'threshold'} type="button" onclick={() => { example = 'threshold'; previewLoaded = false; }}>Seuil atteint</button><button class="btn small" class:primary={example === 'exhausted'} type="button" onclick={() => { example = 'exhausted'; previewLoaded = false; }}>Quota épuisé</button></div>
+    <figure class="accord" aria-busy={!previewLoaded}><img src={example === 'threshold' ? accordThreshold : accordExhausted} alt={example === 'threshold' ? 'Démonstration Accord : Codex, fenêtre 5 h, 15 % restant, seuil 80 % utilisé.' : 'Démonstration Accord : Codex, fenêtre 5 h, quota épuisé, reset inconnu.'} onload={() => previewLoaded = true} /><figcaption>DÉMONSTRATION · aucune mesure réelle</figcaption></figure>
+    <p class="faint small">Le Hub envoie les retours sous le seuil en texte. Si le renderer est indisponible, une alerte illustrée peut aussi être remplacée par du texte.</p>
+  </div>
+</Dialog>
+
 <style>
+  .format { display: flex; flex-direction: column; gap: 8px; }
+  .accord { margin: 0; border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg); }
+  .accord img { width: 100%; height: auto; display: block; aspect-ratio: 1200 / 640; }
+  .accord figcaption { font: 10px var(--font-mono); color: var(--text-3); padding: 10px; text-align: center; border-top: 1px solid var(--line); }
   .settings { gap: 20px; }
   .engine, .engine-copy, .destination-head, .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
   .engine-copy { justify-content: flex-start; gap: 14px; }

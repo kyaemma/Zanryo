@@ -22,7 +22,7 @@
     <div class="val">
       {#if v.left !== null}
         <span class="num">{percent(v.left)}<small>%</small></span>
-        <span class="unit">{v.left === 0 ? 'épuisé' : 'restant'}</span>
+        <span class="unit">{gauge?.used === 100 && !v.stale ? 'épuisé' : v.stale ? 'dernier restant' : 'restant'}</span>
       {:else}
         <span class="num dash">—</span>
         <span class="unit">sans mesure</span>

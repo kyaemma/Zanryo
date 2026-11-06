@@ -1,5 +1,5 @@
 use crate::{
-    codex,
+    collectors,
     hub::{self, Hub, Remote},
     model::*,
     notifications::{self, Channel, Delivery},
@@ -282,12 +282,17 @@ impl Runtime {
                 .view(&s.data.notifications, s.notification_busy),
         }
     }
-    pub async fn save_config(&self, config: Config) -> Result<()> {
+    pub async fn save_config(&self, mut config: Config) -> Result<()> {
         config.validate()?;
         let mut s = self.state.lock().await;
         let changed_destination = s.data.config.hub.url != config.hub.url;
         let old_credential = s.data.credential_ref.clone();
         let mut next = s.data.clone();
+        if changed_destination {
+            for source in &mut config.sources {
+                source.hub_source_id = None;
+            }
+        }
         next.records
             .retain(|r| config.sources.iter().any(|source| source.id == r.source_id));
         next.notifications
@@ -310,6 +315,19 @@ impl Runtime {
             if !matches!((old, new), (Some(a), Some(b)) if a.same_collection(b)) {
                 r.error =
                     Some("Réglages modifiés ; rafraîchissez pour revérifier cette source.".into());
+            }
+        }
+        for pending in &mut next.pending {
+            let linked = config.sources.iter().any(|source| {
+                source.hub_source_id.is_some()
+                    && next.records.iter().any(|r| {
+                        r.source_id == source.id
+                            && r.identity.as_ref() == Some(&pending.observation.source_id)
+                    })
+            });
+            if linked {
+                pending.blocked = true;
+                pending.error = Some("Source liée à une collecte autonome du Hub ; ancien envoi suspendu pour éviter les doublons.".into());
             }
         }
         if changed_destination {
@@ -376,6 +394,11 @@ impl Runtime {
         let mut next = s.data.clone();
         next.pending.clear();
         next.credential_ref = None;
+        if s.key.as_ref().map(|key| key.as_str()) != (!key.is_empty()).then_some(key.as_str()) {
+            for source in &mut next.config.sources {
+                source.hub_source_id = None;
+            }
+        }
         // Random slots make key replacement crash-safe: JSON only references the committed key.
         if remember && !key.is_empty() {
             if next.config.hub.url.is_empty() {
@@ -422,6 +445,7 @@ impl Runtime {
         next.config = config;
         for source in &mut next.config.sources {
             source.enabled = false;
+            source.hub_source_id = None;
         }
         next.config.hub.enabled = false;
         next.config.hub.sync_enabled = false;
@@ -623,7 +647,7 @@ impl Runtime {
                 s.collection_revision,
             )
         };
-        let result = codex::collect(&source, &salt, timeout, &self.cancel).await;
+        let result = collectors::collect(&source, &salt, timeout, &self.cancel).await;
         let mut s = self.state.lock().await;
         s.collecting.remove(source_id);
         if self.cancel.is_cancelled() {
@@ -631,14 +655,15 @@ impl Runtime {
             return Ok(());
         }
         // Ignore late results after edits/imports; they belong to the previous settings.
-        let current_label = s
+        let current_source = s
             .data
             .config
             .sources
             .iter()
             .find(|v| v.id == source_id && v.same_collection(&source))
-            .map(|v| v.label.clone());
-        let Some(current_label) = current_label.filter(|_| revision == s.collection_revision)
+            .map(|v| (v.label.clone(), v.hub_source_id.is_some()));
+        let Some((current_label, linked_to_hub)) =
+            current_source.filter(|_| revision == s.collection_revision)
         else {
             self.emit();
             return Ok(());
@@ -672,15 +697,36 @@ impl Runtime {
                     id: id(),
                     source_id: identity.clone(),
                     label: current_label,
-                    provider: "codex".into(),
+                    provider: source.provider.clone(),
                     observed_at: Utc::now(),
                     windows,
+                    provenance: match source.provider.as_str() {
+                        "claude" => Some(
+                            "Claude Code : contrôle get_usage, réponse structurée récente".into(),
+                        ),
+                        "grok" => Some(
+                            "Grok Build ACP _x.ai/billing : quota inclus, crédits achetés exclus"
+                                .into(),
+                        ),
+                        "antigravity" => Some(
+                            "Antigravity CLI /usage : quotas déclarés, compte non fourni".into(),
+                        ),
+                        _ => None,
+                    },
+                    identity_kind: match source.provider.as_str() {
+                        "antigravity" => Some("profile".into()),
+                        "grok" => Some("cli_cache".into()),
+                        "claude" => Some("account".into()),
+                        _ => None,
+                    },
                 };
                 next.records[index].identity = Some(identity);
                 next.records[index].latest = Some(observation.clone());
                 next.records[index].error = None;
                 next.history.push(observation.clone());
-                if next.config.hub.enabled && next.config.hub.sync_enabled && s.key.is_some() {
+                if !linked_to_hub
+                    && Self::will_sync(&next.config.hub, s.key.is_some(), &observation)
+                {
                     if next.pending.len() >= 100 {
                         // Backpressure preserves uncertain receipts instead of silently discarding them.
                         s.remote.error = Some("File de sync pleine (100) ; nouvelle mesure conservée localement uniquement. Videz la file si nécessaire.".into());
@@ -945,14 +991,21 @@ impl Runtime {
                     .find(|v| v.id == source_id)
                     .zip(s.data.records.iter().find(|v| v.source_id == source_id));
                 if !current.is_some_and(|(source, record)| {
-                    matches!(
-                        freshness(source, record, s.data.config.interval_minutes, now),
-                        Freshness::Fresh
-                    ) && record
-                        .latest
-                        .as_ref()
-                        .is_some_and(|o| o.id == observation.id)
+                    source.hub_source_id.is_none()
+                        && matches!(
+                            freshness(source, record, s.data.config.interval_minutes, now),
+                            Freshness::Fresh
+                        )
+                        && record
+                            .latest
+                            .as_ref()
+                            .is_some_and(|o| o.id == observation.id)
                 }) {
+                    return Ok(());
+                }
+                // Synchronized observations have one notification owner: the Hub.
+                // An outage never flips ownership and replays the same threshold locally.
+                if Self::will_sync(&s.data.config.hub, s.key.is_some(), observation) {
                     return Ok(());
                 }
                 let Some(destination) = s.notification_secrets.get(channel).cloned() else {
@@ -1025,6 +1078,16 @@ impl Runtime {
             return Err("Configuration Hub modifiée pendant la requête ; résultat ignoré.".into());
         }
         Ok(())
+    }
+    fn will_sync(config: &HubConfig, has_key: bool, observation: &Observation) -> bool {
+        // Older Hubs reject an entire observation if a window duration is unknown.
+        config.enabled
+            && config.sync_enabled
+            && has_key
+            && observation
+                .windows
+                .iter()
+                .all(|window| window.window_minutes.is_some())
     }
     pub async fn hub_cycle(&self, manual: bool) -> Result<()> {
         let (config, key, timeout, revision, queue) = {

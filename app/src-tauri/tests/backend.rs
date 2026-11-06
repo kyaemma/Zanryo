@@ -1,14 +1,24 @@
 // Exercise the native backend without starting a GUI or accessing the OS credential store.
 #[path = "../src/activity.rs"]
 mod activity;
+#[path = "../src/antigravity.rs"]
+mod antigravity;
+#[path = "../src/claude.rs"]
+mod claude;
 #[path = "../src/codex.rs"]
 mod codex;
+#[path = "../src/collectors.rs"]
+mod collectors;
 #[path = "experience.rs"]
 mod experience;
+#[path = "../src/grok.rs"]
+mod grok;
 #[path = "../src/hub.rs"]
 mod hub;
 #[path = "../src/model.rs"]
 mod model;
+#[path = "multi_providers.rs"]
+mod multi_providers;
 #[path = "../src/notifications.rs"]
 mod notifications;
 #[path = "notifications/mod.rs"]
@@ -49,6 +59,9 @@ fn source(binary: String, home: Option<String>) -> Source {
         enabled: true,
         binary,
         codex_home: home,
+        provider: "codex".into(),
+        profile_dir: None,
+        hub_source_id: None,
     }
 }
 fn observation() -> Observation {
@@ -58,11 +71,13 @@ fn observation() -> Observation {
         label: "Synthetic".into(),
         provider: "codex".into(),
         observed_at: Utc::now(),
+        provenance: None,
+        identity_kind: None,
         windows: vec![QuotaWindow {
             bucket: "codex".into(),
             window: "primary".into(),
             kind: "subscription".into(),
-            window_minutes: 300,
+            window_minutes: Some(300),
             used_percent: 25.0,
             resets_at: None,
         }],
@@ -1233,7 +1248,7 @@ async fn remote_cache_becomes_stale_on_failed_fetch_or_disable() {
         kind: "subscription".into(),
         bucket: "codex".into(),
         window: "primary".into(),
-        window_minutes: 300,
+        window_minutes: Some(300),
         used: 12.0,
         remaining: 88.0,
         resets_at: None,
@@ -1691,7 +1706,7 @@ async fn local_history_is_matched_on_identity_not_label() {
         ];
         let secondary = QuotaWindow {
             window: "secondary".into(),
-            window_minutes: 10080,
+            window_minutes: Some(10080),
             used_percent: 61.0,
             ..s.data.history[0].windows[0].clone()
         };

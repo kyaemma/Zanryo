@@ -15,6 +15,7 @@
   const id = $derived(view.source.id);
   const readOnly = $derived(app.snapshot!.read_only);
   const info = $derived(localSources({ ...app.snapshot!, sources: [view] })[0]);
+  const hubSources = $derived(app.snapshot!.remote.sources.filter((s) => s.origin === 'hub' && s.provider === (view.source.provider ?? 'codex')));
 
   let label = $state('');
   let binary = $state('');
@@ -26,7 +27,7 @@
   // évitent d’écraser une saisie quand le snapshot est relu avec des valeurs identiques.
   const savedLabel = $derived(view.source.label);
   const savedBinary = $derived(view.source.binary);
-  const savedHome = $derived(view.source.codex_home ?? '');
+  const savedHome = $derived((view.source.provider && view.source.provider !== 'codex' ? view.source.profile_dir : view.source.codex_home) ?? '');
   $effect(() => {
     label = savedLabel;
   });
@@ -38,7 +39,7 @@
   const labelBytes = $derived(new TextEncoder().encode(label.trim()).length);
   const labelValid = $derived(labelBytes >= 1 && labelBytes <= 120);
   const labelDirty = $derived(label.trim() !== view.source.label);
-  const advancedDirty = $derived(binary.trim() !== view.source.binary || (home.trim() || null) !== view.source.codex_home);
+  const advancedDirty = $derived(binary.trim() !== view.source.binary || home.trim() !== savedHome);
 
   const patch = (change: (s: SourceView['source']) => void, success?: string) =>
     app.saveConfig(
@@ -122,22 +123,33 @@
 
   {#if advanced}
     <div class="advanced stack">
+      {#if hubSources.length || view.source.hub_source_id}
+        <label class="field"><span class="label">Responsable des alertes pour ce compte</span>
+          <select class="input" value={view.source.hub_source_id ?? ''} disabled={readOnly || app.busy[`source:${id}`]}
+            onchange={(event) => patch((s) => { s.hub_source_id = event.currentTarget.value || null; }, 'Responsable des alertes enregistré.')}>
+            <option value="">Cet ordinateur (ou le Hub si synchronisation activée)</option>
+            {#if view.source.hub_source_id && !hubSources.some((s) => s.id === view.source.hub_source_id)}<option value={view.source.hub_source_id}>Source Hub liée — actuellement indisponible</option>{/if}
+            {#each hubSources as source}<option value={source.id}>Hub — même compte que « {source.label} »</option>{/each}
+          </select>
+          <span class="hint">Une liaison conserve la collecte locale, mais réserve les alertes au Hub et empêche une seconde synchronisation. Elle reste active si le Hub est inaccessible.</span>
+        </label>
+      {/if}
       <p class="faint small">
-        Zanryo lit une session Codex <strong>déjà authentifiée</strong> ; il ne connecte aucun compte. Laissez vide pour la
+        Zanryo lit une session fournisseur <strong>déjà authentifiée</strong> ; il ne connecte aucun compte. Laissez vide pour la
         découverte automatique et le profil de cette machine.
       </p>
       <label class="field">
-        <span class="label">Binaire Codex (facultatif)</span>
+        <span class="label">Exécutable natif (facultatif)</span>
         <input class="input mono" bind:value={binary} placeholder="Découverte automatique" disabled={readOnly} spellcheck="false" />
         <span class="hint">Chemin vers le vrai exécutable ; les raccourcis .cmd, .bat et .ps1 sont refusés.</span>
       </label>
       <label class="field">
-        <span class="label">CODEX_HOME (facultatif)</span>
+        <span class="label">Répertoire du profil (facultatif)</span>
         <input class="input mono" bind:value={home} placeholder="Profil de cette machine" disabled={readOnly} spellcheck="false" />
-        <span class="hint">Chemin absolu d’un profil Codex déjà connecté.</span>
+        <span class="hint">Chemin absolu d’un profil déjà connecté.</span>
       </label>
       {#if view.identity}
-        <p class="faint small">Empreinte pseudonyme du compte : <span class="mono">{view.identity.slice(0, 12)}…</span> (aucune adresse e-mail n’est conservée).</p>
+        <p class="faint small">Empreinte pseudonyme ({view.latest?.identity_kind === 'profile' ? 'profil, compte non fourni' : view.latest?.identity_kind === 'cli_cache' ? 'identité annoncée par la CLI' : 'compte'}) : <span class="mono">{view.identity.slice(0, 12)}…</span> (aucune adresse e-mail n’est conservée).</p>
       {/if}
       <div class="row">
         <button
@@ -147,7 +159,7 @@
           onclick={() =>
             patch((s) => {
               s.binary = binary.trim();
-              s.codex_home = home.trim() || null;
+              if (!s.provider || s.provider === 'codex') s.codex_home = home.trim() || null; else s.profile_dir = home.trim() || null;
             }, 'Réglages avancés enregistrés. Actualisez pour revérifier la source.')}
         >
           Enregistrer
@@ -158,7 +170,7 @@
             type="button"
             onclick={() => {
               binary = view.source.binary;
-              home = view.source.codex_home ?? '';
+              home = (view.source.provider && view.source.provider !== 'codex' ? view.source.profile_dir : view.source.codex_home) ?? '';
             }}>Rétablir</button
           >
         {/if}

@@ -172,7 +172,7 @@ pub fn parse_limits(v: Value) -> Result<Vec<QuotaWindow>> {
                 bucket: bucket.clone(),
                 window: name.into(),
                 kind: "subscription".into(),
-                window_minutes: minutes,
+                window_minutes: Some(minutes),
                 used_percent: used,
                 resets_at,
             };
@@ -311,6 +311,9 @@ mod tests {
             enabled: true,
             binary: "Z:/missing/zanryo-test-codex.exe".into(),
             codex_home: None,
+            provider: "codex".into(),
+            profile_dir: None,
+            hub_source_id: None,
         };
         assert!(
             collect(&source, "salt", 1, &CancellationToken::new())
@@ -328,6 +331,9 @@ mod tests {
             enabled: true,
             binary: String::new(),
             codex_home: None,
+            provider: "codex".into(),
+            profile_dir: None,
+            hub_source_id: None,
         };
         let (_, windows) = collect(
             &source,

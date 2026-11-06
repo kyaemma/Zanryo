@@ -14,6 +14,7 @@
     lead,
     error = '',
     plain = false,
+    stickyFooter = true,
     back,
     children,
     actions,
@@ -24,6 +25,7 @@
     lead?: string;
     error?: string;
     plain?: boolean;
+    stickyFooter?: boolean;
     back?: { label: string; run: () => void; disabled?: boolean };
     children: Snippet;
     actions?: Snippet;
@@ -49,7 +51,7 @@
     </p>
   {/if}
 
-  <footer>
+  <footer class:sticky={stickyFooter}>
     {#if back}
       <button class="btn quiet back" type="button" disabled={back.disabled} onclick={back.run}>
         <Icon name="chevron" size={14} />{back.label}
@@ -92,8 +94,6 @@
   }
   /* Les actions restent atteignables quand la fenêtre est basse : le pied suit le bas de la zone. */
   footer {
-    position: sticky;
-    bottom: 0;
     z-index: 1;
     display: flex;
     align-items: center;
@@ -102,6 +102,7 @@
     gap: 8px 12px;
     padding-block: 10px;
   }
+  footer.sticky { position: sticky; bottom: 0; }
   footer .row {
     flex-wrap: wrap;
     justify-content: flex-end;

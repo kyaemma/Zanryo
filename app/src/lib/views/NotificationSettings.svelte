@@ -157,15 +157,18 @@
     {:else}<p class="muted" role="status">{loading ? 'Lecture des réglages du Hub…' : 'En attente du Hub…'}</p>{/if}
   {:else}
     {#if local}
+      {#if snapshot.config.hub.enabled && snapshot.config.hub.sync_enabled && snapshot.has_hub_key}
+        <p class="callout small">Les mesures synchronisées sont alertées uniquement par le Hub. Configurez ses destinations et ses règles ; une panne du Hub ne déclenche pas d’envoi local en double. Les mesures dont une durée de fenêtre est inconnue restent locales, avec leurs alertes sur cet ordinateur.</p>
+      {/if}
+      {#if snapshot.config.sources.some((s) => s.hub_source_id)}
+        <p class="faint small">Les sources liées à un compte suivi sur le Hub conservent leur historique local, mais leurs alertes sont gérées uniquement sur le Hub.</p>
+      {/if}
       <section class="panel engine">
         <div class="engine-copy"><span class="engine-icon"><Icon name="bell" size={20} /></span><div><h2>Veille sur cet ordinateur</h2><p class="faint small">À chaque nouvelle collecte locale, même avec la fenêtre fermée dans le tray.</p></div></div>
         <Toggle checked={desktop.enabled} label={desktop.enabled ? 'Activée' : 'En pause'} disabled={busy || snapshot.read_only} onchange={(v) => toggle(v)} />
       </section>
       {#if desktop.enabled && !desktop.discord.configured && !desktop.telegram.configured}
         <p class="callout"><Icon name="info" size={16} /><span>Ajoutez une destination ci-dessous pour recevoir vos premières alertes.</span></p>
-      {/if}
-      {#if snapshot.config.hub.enabled && snapshot.config.hub.sync_enabled}
-        <p class="callout warn"><Icon name="info" size={16} /><span>Vos mesures locales sont aussi synchronisées au Hub. S’il alerte les mêmes destinations, choisissez un seul émetteur pour éviter deux messages.</span></p>
       {/if}
     {:else if hub?.source === 'environment'}
       <p class="callout warn"><Icon name="info" size={16} /><span>Réglages hérités du serveur. Votre premier enregistrement crée les réglages de cet espace et remplace cet héritage, en reprenant ses destinations actuelles.</span></p>

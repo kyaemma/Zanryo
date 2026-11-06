@@ -2,7 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 /** All dates are RFC3339 UTC strings. Missing percentages never become zero. */
+export type ProviderId = 'codex' | 'claude' | 'antigravity' | 'grok';
 export interface Source {
+  provider?: ProviderId;
+  profile_dir?: string | null;
+  hub_source_id?: string | null;
   id: string;
   label: string;
   enabled: boolean;
@@ -26,18 +30,20 @@ export interface QuotaWindow {
   bucket: string;
   window: string;
   kind: 'subscription';
-  window_minutes: number;
+  window_minutes?: number | null;
   used_percent: number;
   resets_at?: string;
 }
 export interface Observation {
   id: string;
-  /** HMAC alias of a verified real identity, shared by duplicate profiles. */
+  /** Pseudonymous identity; identity_kind distinguishes account, CLI cache and profile path. */
   source_id: string;
   label: string;
-  provider: 'codex';
+  provider: ProviderId;
   observed_at: string;
   windows: QuotaWindow[];
+  provenance?: string;
+  identity_kind?: 'account' | 'cli_cache' | 'profile';
 }
 export type Freshness = 'missing' | 'fresh' | 'stale';
 export interface SourceView {
@@ -66,7 +72,7 @@ export interface RemoteWindow {
   kind: string;
   bucket: string;
   window: string;
-  window_minutes: number;
+  window_minutes?: number | null;
   used: number;
   remaining: number;
   resets_at: string | null;
@@ -122,7 +128,7 @@ export interface HistoryPoint {
   kind: string;
   bucket: string;
   window: string;
-  window_minutes: number;
+  window_minutes?: number | null;
   used: number;
   resets_at?: string | null;
   collected_at: string;
@@ -172,7 +178,13 @@ export interface NotificationSettings {
 export interface NotificationInput { channel: NotificationChannel; webhook?: string; token?: string; chat_id?: string; remember: boolean }
 
 /** Errors reject with a sanitized French string; refresh errors also appear on SourceView. */
+export interface ProviderCapability { provider: ProviderId; available: boolean; setup: 'terminal' }
+export interface HubProviderSource { id: string; label: string; provider: ProviderId; enabled: boolean; login_command: string; error?: string | null }
 export const backend = {
+  providerAvailability: (source: Source) => invoke<{ available: boolean; message: string }>('provider_availability', { source }),
+  hubProviderCapabilities: () => invoke<ProviderCapability[]>('get_hub_provider_capabilities'),
+  createHubProviderSource: (id: string, label: string, provider: ProviderId) => invoke<HubProviderSource>('create_hub_provider_source', { id, label, provider }),
+  hubProviderSource: (id: string, test = false) => invoke<HubProviderSource>('get_hub_provider_source', { id, test }),
   snapshot: () => invoke<Snapshot>('get_snapshot'),
   saveConfig: (config: Config) => invoke<Snapshot>('save_config', { config }),
   refresh: (sourceId: string) => invoke<Snapshot>('refresh_source', { sourceId }),

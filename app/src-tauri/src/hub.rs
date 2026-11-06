@@ -82,7 +82,8 @@ pub struct RemoteWindow {
     pub kind: String,
     pub bucket: String,
     pub window: String,
-    pub window_minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<u32>,
     pub used: f64,
     pub remaining: f64,
     pub resets_at: Option<DateTime<Utc>>,
@@ -103,7 +104,8 @@ pub struct HistoryPoint {
     pub kind: String,
     pub bucket: String,
     pub window: String,
-    pub window_minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<u32>,
     pub used: f64,
     pub resets_at: Option<DateTime<Utc>>,
     pub collected_at: DateTime<Utc>,
@@ -194,6 +196,52 @@ pub struct ManagedSourceDetail {
     #[serde(flatten)]
     pub source: ManagedSource,
     pub login: LoginState,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ProviderCapability {
+    pub provider: String,
+    pub available: bool,
+    pub setup: String,
+}
+#[derive(Serialize, Deserialize)]
+pub struct ProviderSource {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub enabled: bool,
+    pub login_command: String,
+    pub error: Option<String>,
+}
+impl ProviderSource {
+    fn checked(mut self, id: &str) -> Result<Self> {
+        if self.id != id
+            || !valid_label(&self.label)
+            || !matches!(self.provider.as_str(), "claude" | "antigravity" | "grok")
+            || self.login_command.len() > 8192
+            || self.login_command.chars().any(char::is_control)
+        {
+            return Err("Source Hub incompatible.".into());
+        }
+        // The remote may be older or compromised: don't forward arbitrary process output.
+        self.error = self.error.filter(|e| !e.is_empty()).map(|e| {
+            let e = e.to_lowercase();
+            if e.contains("authentication") || e.contains("sign-in") || e.contains("session missing") || e.contains("expired") {
+                "Session fournisseur absente ou expirée. Reconnectez la CLI directement sur le Hub."
+            } else if e.contains("cli unavailable") || e.contains("cannot start") || e.contains("executable") {
+                "CLI fournisseur absente ou impossible à démarrer sur le Hub."
+            } else if e.contains("version") || e.contains("unsupported") || e.contains("slash commands") {
+                "Version ou méthode de collecte non prise en charge par le fournisseur."
+            } else if e.contains("already tracked") || e.contains("account changed") || e.contains("identity") {
+                "Identité du compte modifiée, indisponible ou déjà suivie. Vérifiez le profil du Hub."
+            } else if e.contains("busy") {
+                "Une lecture est déjà en cours pour ce profil. Réessayez dans une minute."
+            } else {
+                "Aucun quota récent exploitable. Vérifiez la connexion et la version de la CLI sur le Hub ; les dernières données sont conservées."
+            }.into()
+        });
+        Ok(self)
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -290,6 +338,83 @@ pub struct Hub {
     base: Url,
 }
 impl Hub {
+    pub async fn provider_capabilities(
+        &self,
+        key: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ProviderCapability>> {
+        let rows: Vec<ProviderCapability> = self
+            .request(
+                key,
+                Method::GET,
+                "/v1/provider-capabilities",
+                None,
+                200,
+                cancel,
+            )
+            .await?;
+        if rows.len() > 4
+            || rows
+                .iter()
+                .any(|r| !crate::model::supported_provider(&r.provider) || r.setup != "terminal")
+        {
+            return Err("Capacités du Hub incompatibles.".into());
+        }
+        Ok(rows)
+    }
+    pub async fn create_provider_source(
+        &self,
+        key: &str,
+        id: &str,
+        label: &str,
+        provider: &str,
+        cancel: &CancellationToken,
+    ) -> Result<ProviderSource> {
+        if !valid_id(id)
+            || !valid_label(label)
+            || !matches!(provider, "claude" | "antigravity" | "grok")
+        {
+            return Err("Source Hub invalide.".into());
+        }
+        let body = serde_json::json!({"id":id,"label":label,"provider":provider});
+        let source: ProviderSource = self
+            .request(
+                key,
+                Method::POST,
+                "/v1/provider-sources",
+                Some(&body),
+                201,
+                cancel,
+            )
+            .await?;
+        source.checked(id)
+    }
+    pub async fn provider_source(
+        &self,
+        key: &str,
+        id: &str,
+        test: bool,
+        cancel: &CancellationToken,
+    ) -> Result<ProviderSource> {
+        if !valid_id(id) {
+            return Err("Identifiant de source Hub invalide.".into());
+        }
+        let path = format!(
+            "/v1/provider-sources/{id}{}",
+            if test { "/test" } else { "" }
+        );
+        let source: ProviderSource = self
+            .request(
+                key,
+                if test { Method::POST } else { Method::GET },
+                &path,
+                None,
+                200,
+                cancel,
+            )
+            .await?;
+        source.checked(id)
+    }
     pub fn new(config: &HubConfig, timeout: u32) -> Result<Self> {
         let base = base_url(config)?;
         let client = Client::builder()
@@ -667,7 +792,7 @@ impl Hub {
             p.source != source_id
                 || !p.used.is_finite()
                 || !(0.0..=100.0).contains(&p.used)
-                || p.window_minutes == 0
+                || p.window_minutes.is_some_and(|m| m == 0 || m > 5_256_000)
                 || p.collected_at > now + chrono::Duration::minutes(10)
         }) {
             return Err("Historique Hub invalide ; lecture refusée.".into());
@@ -690,7 +815,14 @@ impl Hub {
         if !observation.validate(Utc::now()) {
             return Err("Observation locale invalide ; envoi refusé.".into());
         }
-        let body = serde_json::to_value(observation).map_err(|_| "Observation locale invalide.")?;
+        let mut body =
+            serde_json::to_value(observation).map_err(|_| "Observation locale invalide.")?;
+        // Keep the established ingestion contract for older Hubs. The Hub marks all
+        // pushed measurements client-reported, independently of local provenance.
+        if let Some(body) = body.as_object_mut() {
+            body.remove("provenance");
+            body.remove("identity_kind");
+        }
         let receipt: Receipt = self
             .request(
                 key,

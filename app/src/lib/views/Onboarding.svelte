@@ -16,7 +16,7 @@
       icon: 'sources',
       title: 'Application seule',
       tag: 'Local uniquement',
-      text: 'Zanryo lit les quotas de votre abonnement Codex depuis cet ordinateur. Rien n’est envoyé ailleurs, aucun serveur n’est nécessaire.',
+      text: 'Zanryo lit les quotas de vos abonnements compatibles depuis cet ordinateur. Rien n’est envoyé ailleurs, aucun serveur n’est nécessaire.',
     },
     {
       path: 'hub',

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { backend } from '$lib/backend';
+  import { backend, type HubProviderSource } from '$lib/backend';
   import { app } from '$lib/store.svelte';
-  import { ago, slug } from '$lib/format';
+  import { ago } from '$lib/format';
   import { renamer } from '$lib/rename.svelte';
   import { hubConfigured, remoteSources, type QuotaSource } from '$lib/model';
   import { providerOf } from '$lib/providers';
@@ -9,6 +9,7 @@
   import Icon from '$lib/ui/Icon.svelte';
   import StatusChip from '$lib/ui/StatusChip.svelte';
   import DeviceCode from './DeviceCode.svelte';
+  import SourceSetup from './SourceSetup.svelte';
   import type { HubTab } from '$lib/nav';
 
   let { goto }: { goto: (tab: HubTab) => void } = $props();
@@ -32,45 +33,20 @@
     return () => { current = false; };
   });
 
-  let label = $state('');
-  let id = $state('');
-  let idTouched = $state(false);
-  let advanced = $state(false);
-  let creating = $state(false);
-
   let panelOpen = $state(false);
   let panelSource = $state<{ id: string; label: string } | null>(null);
-
-  const suggested = $derived(slug(label));
-  const effectiveId = $derived(idTouched ? id.trim() : suggested);
-  const labelBytes = $derived(new TextEncoder().encode(label).length);
-  const labelOk = $derived(label !== '' && label === label.trim() && labelBytes <= 120 && !/\p{Cc}/u.test(label));
-  const idOk = $derived(/^[A-Za-z0-9._-]{1,64}$/.test(effectiveId) && effectiveId !== '.' && effectiveId !== '..');
-  const taken = $derived(managed.some((s) => s.id === effectiveId));
+  let providerDetail = $state<HubProviderSource | null>(null);
+  async function inspectProvider(id: string, test = false) {
+    const result = await app.run('hub-provider', () => backend.hubProviderSource(id, test));
+    if (result) providerDetail = result.value;
+    if (test) await app.run('hub-test', async () => app.snapshot = await backend.testHub());
+  }
 
   function authorize(source: Pick<QuotaSource, 'id' | 'label'>) {
     panelSource = { id: source.id, label: source.label };
     panelOpen = true;
   }
 
-  async function create(event: SubmitEvent) {
-    event.preventDefault();
-    creating = true;
-    const created = await app.run('hub-create', () => backend.createHubCodexSource(effectiveId, label));
-    if (!created) {
-      creating = false;
-      return;
-    }
-    // La source Hub apparaît dans le cache distant après une consultation.
-    await app.run('hub-test', async () => (app.snapshot = await backend.testHub()));
-    creating = false;
-    app.notify('Source créée sur le Hub. Il reste à autoriser le compte Codex.');
-    label = '';
-    id = '';
-    idTouched = false;
-    advanced = false;
-    authorize(created.value);
-  }
 </script>
 
 <div class="stack">
@@ -110,6 +86,9 @@
           <button class="btn quiet small" type="button" aria-label={`Renommer ${source.label}`} onclick={() => renamer.start(source)}>
             <Icon name="edit" size={14} />Renommer
           </button>
+          {#if source.provider !== 'codex'}
+            <button class="btn small" type="button" onclick={() => inspectProvider(source.id)}>Configuration et test</button>
+          {/if}
           {#if capabilities.snapshot === snapshot && capabilities.ids.includes(source.id)}
             <button class="btn small" type="button" onclick={() => authorize(source)}>
               <Icon name="key" size={14} />Autorisation du compte
@@ -124,48 +103,20 @@
       </p>
     </section>
 
-    <form class="panel stack" onsubmit={create}>
-      <div class="stack" style="gap: 3px">
-        <h2>Nouvelle source Codex sur le Hub</h2>
-        <p class="faint small">Étape 1 : nommer la source. Étape 2 : autoriser le compte avec un code.</p>
-      </div>
-      <label class="field">
-        <span class="label">Libellé</span>
-        <input class="input" bind:value={label} maxlength="120" placeholder="Codex perso" required />
-        {#if label && !labelOk}<span class="hint">1 à 120 octets, sans espace en début ou fin.</span>{/if}
-      </label>
-      <div>
-        <button class="btn quiet small" type="button" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
-          <span class="chev" class:open={advanced}><Icon name="chevron" size={14} /></span>Identifiant technique
-        </button>
-        {#if !advanced && effectiveId}<span class="faint small mono idprev"> {effectiveId}</span>{/if}
-      </div>
-      {#if advanced}
-        <label class="field">
-          <span class="label">Identifiant</span>
-          <input
-            class="input mono"
-            value={effectiveId}
-            oninput={(e) => {
-              idTouched = true;
-              id = e.currentTarget.value;
-            }}
-            maxlength="64"
-            spellcheck="false"
-          />
-          <span class="hint">Lettres, chiffres, point, tiret ou souligné (64 max). Il ne pourra plus changer.</span>
-        </label>
-      {/if}
-      {#if taken}<p class="callout warn small"><Icon name="warn" size={15} /><span>Une source du Hub utilise déjà cet identifiant.</span></p>{/if}
-      <div class="row">
-        <button class="btn primary" disabled={!labelOk || !idOk || taken || creating || snapshot.hub_busy}>
-          <Icon name="plus" size={15} />{creating ? 'Création…' : 'Créer et autoriser'}
-        </button>
-      </div>
-    </form>
+    <SourceSetup target="hub" />
   {/if}
 </div>
 
+{#if providerDetail}
+  <section class="panel stack">
+    <h3>{providerDetail.label} — session du Hub</h3>
+    <p class="faint small">Exécutez dans un terminal du Hub sous son utilisateur, puis suivez la connexion officielle du fournisseur.</p>
+    <pre class="command selectable">{providerDetail.login_command}</pre>
+    {#if providerDetail.error}<p class="callout warn small">{providerDetail.error}</p>
+    {:else}<p class="faint small">{providerDetail.enabled ? 'Collecte autonome activée.' : 'En attente de connexion et de premier test réussi.'}</p>{/if}
+    <div class="row"><button class="btn primary" disabled={app.busy['hub-provider']} onclick={() => inspectProvider(providerDetail!.id, true)}>Tester les quotas</button><button class="btn quiet" onclick={() => providerDetail = null}>Fermer</button></div>
+  </section>
+{/if}
 <DeviceCode bind:open={panelOpen} source={panelSource} />
 
 <style>
@@ -175,14 +126,5 @@
     gap: 16px;
     flex-wrap: wrap;
   }
-  .chev {
-    display: inline-flex;
-    transition: transform 0.22s var(--ease);
-  }
-  .chev.open {
-    transform: rotate(90deg);
-  }
-  .idprev {
-    margin-left: 6px;
-  }
+  .command { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 </style>

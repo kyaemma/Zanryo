@@ -10,7 +10,7 @@ export function alertSources(snapshot: Snapshot, scope: 'desktop' | 'hub'): Quot
   const views = new Map(localSources(snapshot).map(source => [source.id, source]));
   return snapshot.config.sources.map(source => views.get(source.id) ?? {
     key: `local:${source.id}`, id: source.id, label: source.label, hubLabel: null,
-    origin: 'local', provider: 'codex', health: source.enabled ? 'missing' : 'disabled',
+    origin: 'local', provider: source.provider ?? 'codex', health: source.enabled ? 'missing' : 'disabled',
     observedAt: null, lastAttempt: null, error: null, gauges: [], collecting: false,
   });
 }

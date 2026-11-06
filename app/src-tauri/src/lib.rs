@@ -1,5 +1,9 @@
 mod activity;
+mod antigravity;
+mod claude;
 mod codex;
+mod collectors;
+mod grok;
 mod hub;
 mod model;
 mod notifications;
@@ -17,6 +21,48 @@ use tray::TrayState;
 #[tauri::command]
 async fn get_snapshot(runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
     Ok(runtime.snapshot().await)
+}
+
+#[tauri::command]
+fn provider_availability(source: model::Source) -> collectors::Availability {
+    collectors::availability(&source)
+}
+
+#[tauri::command]
+async fn get_hub_provider_capabilities(
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Vec<hub::ProviderCapability>> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.provider_capabilities(&key, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn create_hub_provider_source(
+    id: String,
+    label: String,
+    provider: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::ProviderSource> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub
+        .create_provider_source(&key, &id, &label, &provider, &runtime.cancel)
+        .await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn get_hub_provider_source(
+    id: String,
+    test: bool,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::ProviderSource> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub
+        .provider_source(&key, &id, test, &runtime.cancel)
+        .await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
 }
 #[tauri::command]
 async fn save_notifications(
@@ -347,6 +393,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            provider_availability,
+            get_hub_provider_capabilities,
+            create_hub_provider_source,
+            get_hub_provider_source,
             save_notifications,
             set_source_alert_rule,
             get_local_activity,

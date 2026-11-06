@@ -3,6 +3,10 @@
 /// list identical to `generate_handler!` in `src/lib.rs`.
 const COMMANDS: &[&str] = &[
     "get_snapshot",
+    "provider_availability",
+    "get_hub_provider_capabilities",
+    "create_hub_provider_source",
+    "get_hub_provider_source",
     "save_notifications",
     "set_source_alert_rule",
     "get_local_activity",

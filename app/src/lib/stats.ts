@@ -36,11 +36,11 @@ export function buildSeries(raw: HistoryPoint[]): Series[] {
   const map = new Map<string, Series>();
   for (const p of raw) {
     const t = Date.parse(p.collected_at);
-    if (!Number.isFinite(t) || !Number.isFinite(p.used) || p.used < 0 || p.used > 100 || p.window_minutes <= 0) continue;
+    if (!Number.isFinite(t) || !Number.isFinite(p.used) || p.used < 0 || p.used > 100 || (p.window_minutes != null && p.window_minutes <= 0)) continue;
     const key = seriesKey(p);
     let series = map.get(key);
     if (!series) {
-      series = { key, account: p.account ?? '', kind: p.kind, bucket: p.bucket, window: p.window, minutes: p.window_minutes, points: [] };
+      series = { key, account: p.account ?? '', kind: p.kind, bucket: p.bucket, window: p.window, minutes: p.window_minutes ?? 0, points: [] };
       map.set(key, series);
     }
     const reset = p.resets_at ? Date.parse(p.resets_at) : NaN;

@@ -121,7 +121,7 @@ impl Journal {
                             && p.window_minutes == w.window_minutes
                     })
                 });
-            let cycle = previous.is_some_and(|p| matches!((p.resets_at, w.resets_at), (Some(a), Some(b)) if a <= new.observed_at && b - a >= Duration::minutes(i64::from(w.window_minutes)) / 2));
+            let cycle = w.window_minutes.is_some() && previous.is_some_and(|p| matches!((p.resets_at, w.resets_at), (Some(a), Some(b)) if a <= new.observed_at && b - a >= Duration::minutes(i64::from(w.window_minutes.unwrap_or(1))) / 2));
             let kind = if w.used_percent == 100.0
                 && (cycle || previous.is_none_or(|p| p.used_percent < 100.0))
             {
@@ -144,7 +144,7 @@ impl Journal {
                     at: new.observed_at,
                     bucket: Some(w.bucket.clone()),
                     window: Some(w.window.clone()),
-                    minutes: Some(w.window_minutes),
+                    minutes: w.window_minutes,
                     used: Some(w.used_percent),
                     threshold: Some(threshold),
                     ..base.clone()

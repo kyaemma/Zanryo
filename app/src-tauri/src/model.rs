@@ -25,6 +25,22 @@ pub struct Source {
     /// Empty means PATH discovery. A path is an executable, never a shell command.
     pub binary: String,
     pub codex_home: Option<String>,
+    #[serde(default = "default_provider", skip_serializing_if = "is_codex")]
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_dir: Option<String>,
+    /// Explicit user-declared link: this Hub source owns notifications and collection sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_source_id: Option<String>,
+}
+fn default_provider() -> String {
+    "codex".into()
+}
+fn is_codex(provider: &String) -> bool {
+    provider == "codex"
+}
+pub fn supported_provider(provider: &str) -> bool {
+    matches!(provider, "codex" | "claude" | "antigravity" | "grok")
 }
 impl Source {
     /// Same collection settings; the label is cosmetic and may change without invalidating a measure.
@@ -33,6 +49,8 @@ impl Source {
             && self.enabled == other.enabled
             && self.binary == other.binary
             && self.codex_home == other.codex_home
+            && self.provider == other.provider
+            && self.profile_dir == other.profile_dir
     }
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq)]
@@ -79,6 +97,19 @@ impl Config {
                 || !valid_label(&source.label)
                 || source.binary.len() > 2048
                 || source.binary.chars().any(char::is_control)
+                || !supported_provider(&source.provider)
+                || source
+                    .hub_source_id
+                    .as_ref()
+                    .is_some_and(|id| !valid_id(id))
+                || (source.provider != "codex" && source.codex_home.is_some())
+                || (source.provider == "codex" && source.profile_dir.is_some())
+                || source.profile_dir.as_ref().is_some_and(|v| {
+                    v.is_empty()
+                        || v.len() > 2048
+                        || v.chars().any(char::is_control)
+                        || !std::path::Path::new(v).is_absolute()
+                })
                 || source.codex_home.as_ref().is_some_and(|v| {
                     v.is_empty()
                         || v.len() > 2048
@@ -104,7 +135,8 @@ pub struct QuotaWindow {
     pub bucket: String,
     pub window: String,
     pub kind: String,
-    pub window_minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<u32>,
     pub used_percent: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<DateTime<Utc>>,
@@ -114,7 +146,9 @@ impl QuotaWindow {
         valid_id(&self.bucket)
             && valid_id(&self.window)
             && self.kind == "subscription"
-            && (1..=5_256_000).contains(&self.window_minutes)
+            && self
+                .window_minutes
+                .is_none_or(|m| (1..=5_256_000).contains(&m))
             && self.used_percent.is_finite()
             && (0.0..=100.0).contains(&self.used_percent)
             && self.resets_at.is_none_or(|v| {
@@ -131,6 +165,11 @@ pub struct Observation {
     pub provider: String,
     pub observed_at: DateTime<Utc>,
     pub windows: Vec<QuotaWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
+    /// `profile` explicitly means the CLI did not expose an account identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_kind: Option<String>,
 }
 impl Observation {
     pub fn validate(&self, now: DateTime<Utc>) -> bool {
@@ -138,7 +177,15 @@ impl Observation {
         valid_id(&self.id)
             && valid_id(&self.source_id)
             && valid_label(&self.label)
-            && self.provider == "codex"
+            && supported_provider(&self.provider)
+            && self
+                .provenance
+                .as_ref()
+                .is_none_or(|s| s.len() <= 256 && !s.chars().any(char::is_control))
+            && self
+                .identity_kind
+                .as_deref()
+                .is_none_or(|s| matches!(s, "account" | "cli_cache" | "profile"))
             && self.observed_at <= now + chrono::Duration::minutes(2)
             && self.observed_at >= now - chrono::Duration::days(365)
             && !self.windows.is_empty()

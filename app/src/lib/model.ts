@@ -36,6 +36,7 @@ export interface QuotaSource {
   error: string | null;
   gauges: QuotaGauge[];
   collecting: boolean;
+  provenance?: string;
 }
 
 export const healthLabel: Record<Health, string> = {
@@ -61,7 +62,7 @@ export function localSources(snapshot: Snapshot): QuotaSource[] {
     const latest = view.latest;
     const gauges: QuotaGauge[] = (latest?.windows ?? []).map((w) => ({
       key: `${w.bucket}/${w.window}`,
-      minutes: w.window_minutes,
+      minutes: w.window_minutes ?? 0,
       bucket: w.bucket,
       window: w.window,
       used: w.used_percent,
@@ -81,13 +82,14 @@ export function localSources(snapshot: Snapshot): QuotaSource[] {
       label: view.source.label,
       hubLabel: null,
       origin: 'local',
-      provider: 'codex',
+      provider: view.source.provider ?? 'codex',
       health,
       observedAt: latest?.observed_at ?? null,
       lastAttempt: view.last_attempt,
       error: view.error,
       gauges,
       collecting: view.collecting,
+      provenance: latest?.provenance,
     };
   });
 }
@@ -103,11 +105,11 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
     const notes = new Set(source.error ? [source.error] : []);
     const gauges: QuotaGauge[] = windows.map((w) => ({
       key: JSON.stringify([w.source, w.account ?? '', w.kind, w.bucket, w.window]),
-      minutes: w.window_minutes,
+      minutes: w.window_minutes ?? 0,
       bucket: w.bucket,
       window: w.window,
       used: w.used,
-      resetsAt: w.resets_at,
+      resetsAt: w.resets_at ?? null,
       stale: w.status === 'stale' || !!source.error || !!remote.error,
       collectedAt: w.collected_at,
       note: !w.error || notes.has(w.error) ? null : (notes.add(w.error), collectionIssue(w.error).title),

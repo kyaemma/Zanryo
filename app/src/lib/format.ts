@@ -51,6 +51,7 @@ export function clock(iso: string | null | undefined): string {
 
 /** La durée d’une fenêtre vient du backend : on ne suppose jamais 5 h / 7 jours. */
 export function windowLength(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return 'Période non précisée';
   if (minutes < 60) return `${minutes} min`;
   if (minutes % 1440 === 0) {
     const d = minutes / 1440;

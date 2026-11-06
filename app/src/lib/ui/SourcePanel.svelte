@@ -91,6 +91,9 @@
     </div>
   {/if}
 
+  {#if source.provenance}
+    <details class="faint small"><summary>Origine de la mesure</summary><p class="selectable">{source.provenance}</p></details>
+  {/if}
 </section>
 
 <style>

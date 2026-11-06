@@ -73,7 +73,7 @@ pub struct Transition {
     pub source: String,
     pub bucket: String,
     pub window: String,
-    pub minutes: u32,
+    pub minutes: Option<u32>,
     pub above: bool,
     #[serde(default = "legacy_exhausted")]
     pub exhausted: bool,
@@ -157,7 +157,7 @@ impl Settings {
                 !valid_id(&t.source)
                     || !valid_id(&t.bucket)
                     || !valid_id(&t.window)
-                    || !(1..=5_256_000).contains(&t.minutes)
+                    || t.minutes.is_some_and(|m| !(1..=5_256_000).contains(&m))
             })
         {
             return Err("Réglages de notifications invalides.".into());
@@ -218,27 +218,31 @@ impl Settings {
                     && t.minutes == w.window_minutes
             });
             let old = previous.map(|i| &self.transitions[i]);
+            let duration = w
+                .window_minutes
+                .map(|m| format!("{m} min"))
+                .unwrap_or_else(|| "période non précisée".into());
             if old.is_some_and(|t| t.observed_at >= observation.observed_at) {
                 continue;
             }
             let above = w.used_percent >= threshold;
-            let new_period = old.is_some_and(|t| matches!((t.resets_at, w.resets_at), (Some(previous), Some(next)) if next > previous && observation.observed_at >= previous));
+            let new_period = w.window_minutes.is_some() && old.is_some_and(|t| matches!((t.resets_at, w.resets_at), (Some(previous), Some(next)) if next > previous && observation.observed_at >= previous));
             if w.used_percent == 100.0
                 && (old.is_none_or(|t| !t.above || !t.exhausted) || new_period)
             {
                 messages.push(format!(
-                    "{} / {} ({} min) : quota épuisé · 100% utilisé",
-                    w.bucket, w.window, w.window_minutes
+                    "{} / {} ({}) : quota épuisé · 100% utilisé",
+                    w.bucket, w.window, duration
                 ));
             } else if above && (old.is_none_or(|t| !t.above) || new_period) {
                 messages.push(format!(
-                    "{} / {} ({} min) : {:.1}% utilisé · seuil {:.1}%",
-                    w.bucket, w.window, w.window_minutes, w.used_percent, threshold
+                    "{} / {} ({}) : {:.1}% utilisé · seuil {:.1}%",
+                    w.bucket, w.window, duration, w.used_percent, threshold
                 ));
             } else if !above && old.is_some_and(|t| t.above) && self.recovery {
                 messages.push(format!(
-                    "{} / {} ({} min) : retour sous le seuil · {:.1}% utilisé",
-                    w.bucket, w.window, w.window_minutes, w.used_percent
+                    "{} / {} ({}) : retour sous le seuil · {:.1}% utilisé",
+                    w.bucket, w.window, duration, w.used_percent
                 ));
             }
             let state = Transition {

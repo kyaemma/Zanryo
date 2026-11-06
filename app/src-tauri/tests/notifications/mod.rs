@@ -16,6 +16,9 @@ async fn seed(rt: &Runtime, observation: &Observation) {
         enabled: true,
         binary: "".into(),
         codex_home: None,
+        provider: "codex".into(),
+        profile_dir: None,
+        hub_source_id: None,
     }];
     s.data.records = vec![Record {
         source_id: "local".into(),
@@ -638,6 +641,9 @@ async fn runtime_only_alerts_fresh_current_enabled_local_observations_and_reserv
             enabled: true,
             binary: "".into(),
             codex_home: None,
+            provider: "codex".into(),
+            profile_dir: None,
+            hub_source_id: None,
         });
         state.data.records.push(Record {
             source_id: "local".into(),

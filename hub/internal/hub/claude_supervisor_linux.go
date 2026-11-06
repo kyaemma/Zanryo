@@ -48,7 +48,7 @@ func runClaudeSupervisor() int {
 	var request claudeRequest
 	err := json.NewDecoder(io.LimitReader(config, 16384)).Decode(&request)
 	config.Close()
-	if err != nil || (request.Operation != "collect" && request.Operation != "identity") || request.Timeout <= 0 || request.Timeout > time.Minute {
+	if err != nil || (request.Operation != "collect" && request.Operation != "identity" && request.Operation != "structured") || request.Timeout <= 0 || request.Timeout > time.Minute {
 		return 1
 	}
 	// PR_SET_CHILD_SUBREAPER is process-local and does not require privileges.
@@ -57,7 +57,7 @@ func runClaudeSupervisor() int {
 	}
 	// Keep the profile exclusively owned even when the Hub dies and closes its
 	// control pipe. This lock is released only after this process drains children.
-	if request.Operation == "collect" {
+	if request.Operation == "collect" || request.Operation == "structured" {
 		if !filepath.IsAbs(request.Dir) || privateDir(request.Dir, false) != nil {
 			return 1
 		}
@@ -81,9 +81,14 @@ func runClaudeSupervisor() int {
 		case <-ctx.Done():
 		}
 	}()
-	if request.Operation == "identity" {
+	switch request.Operation {
+	case "identity":
 		result.Identity, err = claudeIdentityUnsupervised(ctx, request.Binary, request.Dir)
-	} else {
+	case "structured":
+		var obs Observation
+		obs, err = collectClaudeStructuredUnsupervised(ctx, request.Binary, request.Dir)
+		result.Measurements, result.Identity = obs.Measurements, obs.identity
+	default:
 		var obs Observation
 		obs, err = collectClaudeUnsupervised(ctx, request.Binary, request.Dir)
 		result.Measurements, result.Identity = obs.Measurements, obs.identity
@@ -95,6 +100,9 @@ func runClaudeSupervisor() int {
 	cleanupErr := drainClaudeChildren(claudeCleanupTimeout)
 	if err != nil || cancelled || cleanupErr != nil {
 		result = claudeResult{Problem: "Claude execution or cleanup failed"}
+		if request.Operation == "structured" && err != nil && !cancelled && cleanupErr == nil {
+			result.Problem = err.Error()
+		}
 	}
 	if json.NewEncoder(os.Stdout).Encode(result) != nil {
 		return 1
@@ -189,6 +197,10 @@ func superviseClaude(ctx context.Context, operation, binary, dir string) (claude
 	cmd.WaitDelay = 200 * time.Millisecond
 	var output claudeLimitedOutput
 	cmd.Stdout, cmd.Stderr = &output, io.Discard
+	if operation == "structured" {
+		// Expose Write only so io.Copy cannot bypass the cap via Buffer.ReadFrom.
+		cmd.Stdout = struct{ io.Writer }{&output}
+	}
 	if err := cmd.Start(); err != nil {
 		return claudeResult{}, failure
 	}
@@ -230,10 +242,16 @@ func superviseClaude(ctx context.Context, operation, binary, dir string) (claude
 		return claudeResult{}, failure
 	}
 	var result claudeResult
-	if json.Unmarshal(output.Bytes(), &result) != nil || result.Problem != "" {
+	if json.Unmarshal(output.Bytes(), &result) != nil {
 		return claudeResult{}, failure
 	}
-	if result.Identity == "" || (operation == "collect" && len(result.Measurements) == 0) {
+	if result.Problem != "" {
+		if operation == "structured" {
+			return claudeResult{}, errors.New(result.Problem)
+		}
+		return claudeResult{}, failure
+	}
+	if result.Identity == "" || (operation != "identity" && len(result.Measurements) == 0) {
 		return claudeResult{}, failure
 	}
 	return result, nil

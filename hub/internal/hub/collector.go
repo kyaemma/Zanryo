@@ -26,7 +26,7 @@ type Measurement struct {
 	Kind          string     `json:"kind"`
 	Bucket        string     `json:"bucket"`
 	Window        string     `json:"window"`
-	WindowMinutes int        `json:"window_minutes"`
+	WindowMinutes int        `json:"window_minutes,omitempty"`
 	Unit          string     `json:"unit"`
 	Used          float64    `json:"used"`
 	Remaining     float64    `json:"remaining"`

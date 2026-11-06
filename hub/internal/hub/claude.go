@@ -329,6 +329,11 @@ func collectClaudeUnsupervised(ctx context.Context, binary, dir string) (Observa
 }
 func (s *Service) pollClaude(ctx context.Context) {
 	c := s.C
+	var managed int
+	if err := s.Store.db.QueryRow("SELECT count(*) FROM managed_providers WHERE space=? AND source=?", c.ClaudeSpace, c.ClaudeSource).Scan(&managed); err != nil || managed > 0 {
+		_ = s.Store.Failure(c.ClaudeSpace, c.ClaudeSource, c.ClaudeLabel, "claude", "hub", "source conflicts with managed collector")
+		return
+	}
 	s.setManagedVerified(c.ClaudeSpace, c.ClaudeSource, false)
 	if !s.Store.Active(c.ClaudeSpace) {
 		return
@@ -354,14 +359,7 @@ func (s *Service) pollClaude(ctx context.Context) {
 		fail()
 		return
 	}
-	pin := "claude_identity/" + c.ClaudeSpace + "/" + c.ClaudeSource
-	res, err := s.Store.db.Exec(`INSERT INTO meta(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value WHERE value=excluded.value`, pin, alias)
-	if err != nil {
-		fail()
-		return
-	}
-	n, err := res.RowsAffected()
-	if err != nil || n != 1 {
+	if err = s.pinLegacyClaudeIdentity(obs.identity, alias); err != nil {
 		fail()
 		return
 	}

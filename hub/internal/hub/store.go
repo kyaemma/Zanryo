@@ -64,7 +64,7 @@ func OpenStore(path string) (*Store, error) {
 		return fail(e)
 	}
 	const appID = 1514234447
-	if !((version == 0 && app == 0 && tables == 0) || ((version >= 3 && version <= 8) && app == appID)) {
+	if !((version == 0 && app == 0 && tables == 0) || ((version >= 3 && version <= 9) && app == appID)) {
 		return fail(errors.New("incompatible database schema; stop the hub and manually reset its database after backup if desired"))
 	}
 	if _, e = db.Exec("PRAGMA journal_mode=WAL"); e != nil {
@@ -185,6 +185,21 @@ PRAGMA user_version=8;`)
 		if err = tx.Commit(); err != nil {
 			return fail(err)
 		}
+		version = 8
+	}
+	if version == 8 {
+		tx, err := db.Begin()
+		if err != nil {
+			return fail(err)
+		}
+		_, err = tx.Exec(`CREATE TABLE managed_providers (space TEXT NOT NULL, source TEXT NOT NULL, home_id TEXT NOT NULL UNIQUE, identity_alias TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(space,source), FOREIGN KEY(space,source) REFERENCES sources(space,id)); CREATE UNIQUE INDEX managed_provider_identity ON managed_providers(space,identity_alias) WHERE identity_alias<>''; PRAGMA user_version=9;`)
+		if err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+		if err = tx.Commit(); err != nil {
+			return fail(err)
+		}
 	}
 	// Fail closed on malformed or partially initialized databases as well as old versions.
 	for _, q := range []string{
@@ -193,6 +208,7 @@ PRAGMA user_version=8;`)
 		"SELECT space,source,event,digest FROM events LIMIT 0", "SELECT id,space,source,event,metric,observed_at,data FROM measurements LIMIT 0",
 		"SELECT space,metric,destination,high,cycle,pending_until,event,attempts,exhausted FROM alerts LIMIT 0", "SELECT space,destination,until_at,rate_count FROM cooldowns LIMIT 0",
 		"SELECT space,source,home_id,identity_alias FROM managed_codex LIMIT 0",
+		"SELECT space,source,home_id,identity_alias,enabled FROM managed_providers LIMIT 0",
 		"SELECT space,ciphertext FROM alert_settings LIMIT 0",
 		"SELECT space,channel,until_at FROM alert_test_limits LIMIT 0",
 		"SELECT space,source,enabled,threshold FROM source_alert_rules LIMIT 0",

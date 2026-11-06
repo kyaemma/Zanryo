@@ -22,6 +22,7 @@ import (
 )
 
 type Config struct {
+	ProviderDataDir, AntigravityBinary, GrokBinary                                                                 string
 	Listen, DB, CodexBinary, CodexSpace, CodexSource, CodexLabel, AlertSpace, Discord, TelegramToken, TelegramChat string
 	CodexSocket                                                                                                    string
 	CodexHelperUID                                                                                                 int
@@ -91,6 +92,9 @@ func ConfigFromEnv() (Config, error) {
 	c.AlertNode = env("HUB_ALERT_NODE", "node")
 	c.AlertRenderer = os.Getenv("HUB_ALERT_RENDERER")
 	c.AlertKeyFile = env("HUB_ALERT_KEY_FILE", c.DB+".alerts.key")
+	c.ProviderDataDir = env("HUB_PROVIDER_DATA_DIR", c.DB+".providers")
+	c.AntigravityBinary = env("HUB_ANTIGRAVITY_BINARY", "agy")
+	c.GrokBinary = env("HUB_GROK_BINARY", "grok")
 	c.ClaudeBinary = env("HUB_CLAUDE_BINARY", "claude")
 	c.ClaudeSpace = os.Getenv("HUB_CLAUDE_SPACE")
 	c.ClaudeSource = env("HUB_CLAUDE_SOURCE", "local-claude")
@@ -169,6 +173,7 @@ type Service struct {
 	Collect                       func(context.Context, string) (Observation, error)
 	verified                      atomic.Bool
 	notifyMu                      sync.Mutex
+	providerIdentityMu            sync.Mutex
 	managedMu                     sync.RWMutex
 	managedVerified               map[string]bool
 	deviceMu                      sync.Mutex
@@ -200,6 +205,7 @@ type contextKey struct{}
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.providerRoutes(mux)
 	write := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -354,7 +360,7 @@ func (o InputObservation) Measurements(now time.Time) ([]Measurement, error) {
 	seen := map[string]bool{}
 	out := make([]Measurement, 0, len(o.Windows))
 	for _, w := range o.Windows {
-		if !validID(w.Bucket) || !validID(w.Window) || (w.Kind != "subscription" && w.Kind != "api" && w.Kind != "estimate") || w.WindowMinutes <= 0 || w.WindowMinutes > 5256000 || w.Used == nil || math.IsNaN(*w.Used) || math.IsInf(*w.Used, 0) || *w.Used < 0 || *w.Used > 100 {
+		if !validID(w.Bucket) || !validID(w.Window) || (w.Kind != "subscription" && w.Kind != "api" && w.Kind != "estimate") || w.WindowMinutes < 0 || (w.WindowMinutes == 0 && o.Provider != "antigravity" && o.Provider != "grok" && o.Provider != "claude") || w.WindowMinutes > 5256000 || w.Used == nil || math.IsNaN(*w.Used) || math.IsInf(*w.Used, 0) || *w.Used < 0 || *w.Used > 100 {
 			return nil, errors.New("invalid window")
 		}
 		k := w.Bucket + "/" + w.Window
@@ -378,6 +384,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.pollClaude(ctx)
 		}
 		s.pollManaged(ctx)
+		s.pollProviders(ctx)
 		s.retryAlerts(ctx)
 		timer := time.NewTimer(s.C.Interval + time.Duration(rand.Int64N(int64(s.C.Interval/10)+1)))
 		select {
@@ -473,7 +480,7 @@ func (s *Service) saveCollected(ctx context.Context, space, source, label, alias
 	}
 	b, _ := json.Marshal(obs.Measurements)
 	hash := sha256.Sum256(b)
-	_, latest, e := s.Store.SaveObservation(space, source, label, "codex", "hub", event, at, obs.Measurements, hash[:], s.C.Retention, s.activityPolicy(space))
+	_, latest, e := s.Store.SaveObservation(space, source, label, obs.Measurements[0].Provider, "hub", event, at, obs.Measurements, hash[:], s.C.Retention, s.activityPolicy(space))
 	if e != nil {
 		return e
 	}

@@ -1,5 +1,7 @@
 # Zanryo Desktop — contrat backend V1
 
+Extension multi-fournisseurs : voir [contrats, configuration, compatibilité et preuves](multi-providers.md). Les sources anciennes restent Codex ; les nouvelles peuvent être Claude, Antigravity ou Grok. Les durées de fenêtre peuvent être inconnues.
+
 L’interface Svelte V1 consomme ce contrat et reste remplaçable. Le contrat public est `app/src/lib/backend.ts` ;
 collecteur, persistance et planificateur résident dans `app/src-tauri/src/`.
 Le Hub Go expose son propre contrat HTTP ; les fonctions et commandes Desktop disponibles sont précisées ci-dessous.

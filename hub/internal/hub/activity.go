@@ -126,6 +126,9 @@ func recordActivity(tx *sql.Tx, space, source string, at time.Time, ms []Measure
 			account = &m.Account
 		}
 		event := activityEvent{SourceID: source, Account: account, At: m.CollectedAt, Kind: string(kind), Bucket: &m.Bucket, Window: &m.Window, Minutes: &m.WindowMinutes, Used: &m.Used, Threshold: &threshold}
+		if m.WindowMinutes == 0 {
+			event.Minutes = nil
+		}
 		if err := appendActivity(tx, space, event); err != nil {
 			return err
 		}

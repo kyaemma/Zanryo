@@ -1,91 +1,80 @@
-# Collecte multi-fournisseurs — Desktop et Hub
+# Zanryo Lite et Zanryo Complete
 
-État vérifié le 6 novembre 2026. Le code ajoute Claude Code, Antigravity et Grok Build aux deux moteurs natifs. Le niveau de preuve diffère selon le fournisseur : un test de protocole simulé ne valide ni un abonnement ni une connexion navigateur réelle.
+**Lite** suit les quotas sur l’ordinateur avec les CLI locales. **Complete** confie au Hub l’installation des CLI, leurs sessions, les lectures et les alertes. Desktop pilote le Hub depuis la même interface. Une source Complete continue à être collectée après la fermeture de Desktop lorsque le Hub et la session fournisseur restent disponibles.
 
-## Fonctionnement et preuves
+## Démarrer avec un Hub neuf
 
-| Fournisseur | Desktop local | Hub autonome Linux | Configuration depuis Desktop |
-| --- | --- | --- | --- |
-| Codex | Collecteur existant conservé, tests de régression | Collecteurs existants conservés, tests de régression | Profil local et autorisation distante par code conservés |
-| Claude Code | Collecteur structuré implémenté et testé sur fixtures ; essai Windows 2.1.289 sans quotas exploitables | Nouveau collecteur structuré testé avec processus simulés ; ancien collecteur interactif conservé | Profil local ou création d’un profil Hub, instructions de connexion en terminal, test distant |
-| Antigravity | Collecteur implémenté, parseurs et processus testés ; CLI absente du poste Windows de validation | **Lecture authentifiée réussie avec le collecteur Go et agy 1.4.0**, en processus isolé sur la VM ; ordonnanceur testé avec mocks | Profil local ou Hub, découverte CLI, instructions de connexion en terminal, test distant |
-| Grok Build | Collecteur ACP implémenté et testé avec processus simulés ; essai Windows 1.0.41 bloqué faute de session exploitable | Collecteur, persistance et API testés avec mocks ; abonnement réel non validé | Profil local ou Hub, connexion `login --device-auth` dans le terminal, test distant |
+1. Lancez le Hub Docker ou Linux et créez une clé d’espace Zanryo avec `zanryo-hub key create "mon espace"`. Avec Docker Compose, lancez cette commande dans le service `hub` avec `docker compose exec hub`. Gardez le volume de données et utilisez une adresse HTTPS pour le Hub accessible à distance. [Démarrage du Hub](../hub/README.md#démarrer-et-créer-une-clé)
+2. Dans Desktop, ouvrez **Hub → Connexion**, enregistrez l’adresse et la clé Zanryo, activez la connexion puis testez-la. Cette clé donne accès à l’espace Zanryo. Chaque compte fournisseur sera connecté séparément sur le Hub.
+3. Dans **Sources** ou **Hub → Sources**, choisissez **Mon Hub**, le fournisseur et un libellé. Si sa CLI est absente, cliquez sur **Préparer … sur le Hub**. Le Hub installe la version officielle vérifiée et conserve son binaire. **CLI prête** confirme seulement la disponibilité de l’exécutable.
+4. Cliquez sur **Ajouter et connecter le compte** pour créer le profil privé, puis sur **Connecter le fournisseur**. Ouvrez le navigateur système depuis Desktop et terminez le parcours officiel. Le consentement et les éventuels codes d’appareil se font sur le site du fournisseur.
+5. Cliquez sur **Tester la connexion et les quotas**. Une première lecture enregistrée rend la source prête pour la collecte autonome. Le premier test réussi active le suivi par défaut, sauf si la source a été mise en pause. Le parcours Codex existant peut déjà déclencher cette première lecture après l’autorisation.
 
-Desktop Linux complet n’a pas été compilé ni essayé graphiquement. Les nouvelles connexions navigateur des profils Hub n’ont pas été effectuées. Aucun nouveau code n’a été déployé dans le service actif.
+| Fournisseur | Parcours Complete |
+| --- | --- |
+| Codex | `codex login --device-auth` sur le Hub. Desktop affiche le code, à saisir sur la page officielle OpenAI. Le compte ChatGPT doit autoriser la connexion par code d’appareil. |
+| Claude Code | `claude auth login --claudeai` sur le Hub. Autorisez la CLI sur le site Claude. Quand le navigateur fournit un code à usage unique, saisissez-le dans Desktop pour le transmettre au processus CLI en attente. |
+| Antigravity | `agy acp --login` sur le Hub. Autorisez la CLI dans le navigateur Google, puis saisissez le code à usage unique dans Desktop quand il est demandé. |
+| Grok Build | `grok login --device-auth` sur le Hub. Ouvrez le site officiel xAI et saisissez ou confirmez le code d’appareil dans le navigateur. |
 
-Les lectures sur sessions existantes ont été explicitement autorisées. Antigravity a fourni quatre fenêtres : pools Gemini et Claude/GPT, chacun avec 5 heures et 7 jours, 100 % restants déclarés et des resets UTC. L’enveloppe confirmait zéro tour de modèle. Claude a répondu `rate_limits_available: true`, `rate_limits: null` ; aucune mesure n’a été enregistrée. Grok n’annonçait pas de session en cache exploitable dans l’environnement du test ; cela ne décrit pas les autres profils éventuels.
+La CLI officielle écrit sa session dans le profil du Hub. Les codes à usage unique transmis à Claude ou Antigravity restent en mémoire pendant l’autorisation. Les jetons de session et fichiers d’identifiants restent sur le Hub. Desktop ne transfère aucun cookie ni aucune session locale. Les tentatives sont limitées dans le temps et annulables. Le compte à rebours affiche l’échéance de la tentative côté Hub, qui est de dix minutes pour Antigravity. Le fournisseur peut invalider l’autorisation plus tôt. La réussite d’une autorisation et l’obtention d’une mesure sont affichées séparément. [Détails des parcours d’authentification](complete-auth.md)
 
-Méthodes, versions, références et limites : [Claude](providers/claude.md), [Antigravity](providers/antigravity.md), [Grok](providers/grok.md).
+Pour **Cet ordinateur**, connectez le compte dans la CLI locale, utilisez **Vérifier la CLI**, puis ajoutez la source. Les options avancées acceptent le chemin d’un exécutable natif et un profil absolu. Les lectures et alertes locales s’exécutent dans le moteur Rust, y compris lorsque la fenêtre est masquée dans la zone de notification.
 
-## Ajouter une source
+## Gérer une source Complete
 
-Dans Sources ou l’assistant initial, choisir le fournisseur et **Cet ordinateur** ou **Mon Hub**.
+- **Hub → Sources → Gérer la source** affiche le dernier essai, la dernière mesure, l’état de connexion et les erreurs. L’aperçu et l’historique exposent les fenêtres, pools et resets effectivement reçus.
+- L’intervalle se règle par source, de **5 à 1 440 minutes**. Sans réglage individuel, la source utilise `HUB_INTERVAL` (15 minutes par défaut). Le Hub vérifie les échéances par cycles d’environ 30 secondes, auxquels peut s’ajouter la durée des collectes en cours. Une lecture manuelle est limitée à une par minute et par source.
+- **Mettre en pause** demande confirmation. Cette action suspend les lectures automatiques et les alertes de la source, tout en conservant le profil et l’historique. La reprise exige une première mesure enregistrée. Le parcours de gestion prend en charge la pause et la reprise.
+- **Reconnecter le fournisseur** convient au même compte. Pour Claude et Grok, la CLI peut remplacer la session du profil avant la vérification d’identité. Le Hub refuse un autre compte et conserve les anciennes mesures. Une source Antigravity déjà identifiée par son profil doit être mise en pause et remplacée par une nouvelle source si elle nécessite une reconnexion. [Limites de la reconnexion](complete-auth.md)
+- **Hub → Alertes** permet de gérer les seuils, les règles par source et les destinations Discord ou Telegram. Une règle s’applique à chaque fenêtre de quota séparément. [Contrat des notifications Hub](hub-notifications-api.md)
 
-- **Cet ordinateur** : vérifier la CLI, se connecter soi-même dans la CLI officielle, puis ajouter la source. La première lecture démarre dans le moteur Rust. Les options avancées acceptent un exécutable natif et un profil absolu, pas une commande shell avec arguments.
-- **Mon Hub** : connecter d’abord le Hub. Desktop lit ses capacités, prépare un répertoire privé de profil et affiche la commande de connexion. L’utilisateur l’exécute dans son terminal SSH sous le même compte système que le Hub, puis termine la connexion fournisseur. Le bouton de test lit les quotas. La collecte périodique n’est activée qu’après un premier test et un enregistrement réussis.
+## Installation et stockage
 
-La vérification de disponibilité recherche le fichier CLI ; elle ne connecte pas de compte et ne prouve pas la disponibilité d’un quota. Les identifiants Windows ne sont jamais copiés au Hub. Desktop ne reçoit ni ne soumet les codes de connexion des trois nouveaux parcours. Codex conserve son parcours distant par code existant.
+Le provisionnement intégré couvre **Linux x86-64**. Il télécharge uniquement les artefacts connus du manifeste, contrôle leur taille et leur empreinte, puis vérifie leur version dans un profil vide. Les images Docker utilisent Debian Bookworm et un compte Hub sans privilèges root. Sous Docker, gardez le volume `/data` lors des recréations. En Linux natif, utilisez le même compte système et les mêmes chemins de données. Une CLI fournie par l’opérateur reste possible sur les autres architectures selon sa compatibilité. [Provisionnement et versions épinglées](complete-provisioning.md)
 
-Fermer la WebView dans le tray ne suspend pas l’ordonnanceur Rust. Quitter Desktop ou éteindre Windows arrête les lectures locales. Le Hub possède son propre ordonnanceur Go, ses profils Linux et sa base SQLite ; il n’a besoin d’aucun Desktop allumé.
+| Données | Répertoire ou fichier par défaut |
+| --- | --- |
+| CLI gérées | `/data/provider-tools` dans Docker. En Linux natif, `HUB_DB` suivi de `.tools`, modifiable avec `HUB_PROVIDER_TOOLS_DIR`. |
+| Profils Codex | `HUB_DB` suivi de `.codex`, modifiable avec `HUB_CODEX_DATA_DIR`. |
+| Profils Claude, Antigravity et Grok | `HUB_DB` suivi de `.providers`, modifiable avec `HUB_PROVIDER_DATA_DIR`. |
+| Mesures, réglages, alertes | SQLite à l’emplacement `HUB_DB`. Les destinations d’alerte chiffrées nécessitent aussi le fichier `HUB_ALERT_KEY_FILE`. |
 
-## Installation opérateur Hub
+Les profils sont privés et distincts par espace et source. Une installation réussie est publiée dans la racine des outils du Hub. Un redémarrage peut interrompre une installation ou une autorisation en cours. Les profils déjà établis et l’historique reposent sur le stockage persistant.
 
-Les CLI doivent être installées par l’opérateur et accessibles au compte système du Hub. Aucune installation automatique n’est ajoutée. Un conteneur doit disposer explicitement de ces binaires et d’un volume persistant pour les profils ; les images existantes n’ont pas été modifiées pour embarquer les nouvelles CLI.
+SQLite passe en **version 10**. La table `managed_source_settings` ajoute la pause et la fréquence par source aux données et profils déjà enregistrés. Sauvegardez la base, les profils et la clé de chiffrement des alertes avant une mise à niveau. Un ancien binaire ne peut pas ouvrir une base v10. Les anciens collecteurs Codex et Claude configurés par environnement restent distincts des sources gérées.
 
-| Paramètre serveur | Valeur par défaut | Usage |
-| --- | --- | --- |
-| `HUB_PROVIDER_DATA_DIR` | `HUB_DB` suivi de `.providers` | Racine privée des nouveaux profils gérés |
-| `HUB_CLAUDE_BINARY` | `claude` | CLI Claude existante, également utilisée pour les nouveaux profils |
-| `HUB_ANTIGRAVITY_BINARY` | `agy` | CLI Antigravity native |
-| `HUB_GROK_BINARY` | `grok` | CLI Grok Build native |
+## Contrats et compatibilité
 
-Les profils sont créés avec permissions `0700`, identifiant aléatoire et isolation par espace/source. Les champs HTTP ne permettent pas de choisir un exécutable ou un chemin système. Les commandes affichées contiennent des chemins cités pour le shell Linux et ne sont pas exécutées par Desktop. La configuration Claude historique par environnement reste prise en charge.
+- Les fournisseurs sont `codex`, `claude`, `antigravity` et `grok`. Une source locale ancienne sans fournisseur est lue comme Codex. Le fichier Desktop reste en version 1 avec des champs facultatifs.
+- Les mesures séparent quota d’abonnement, API et crédits supplémentaires. La durée, le reset et les fenêtres non fournis restent inconnus. Les pools partagés ne sont pas dupliqués par modèle. Un échec conserve l’historique et signale la dernière mesure comme périmée.
+- Claude identifie le compte et l’organisation avant et après la lecture. Grok vérifie l’identité de session exposée par la CLI et le quota de l’abonnement. Antigravity identifie le profil, car son enveloppe de quota ne fournit pas d’identifiant de compte. Utilisez un profil différent pour un autre compte Google.
+- Les anciens Hubs gardent le parcours Codex par code. Desktop signale l’absence des routes Complete et réserve la préparation intégrée à un Hub compatible. L’ingestion Desktop conserve le contrat historique. Une observation locale avec une durée inconnue reste locale, avec ses alertes, sauf si une source Hub liée en a déjà la responsabilité.
+- Pour le même compte suivi par les deux moteurs, liez explicitement la source locale à la source Hub correspondante. Cette liaison réserve les alertes au Hub et suspend les envois en double. Elle persiste pendant une indisponibilité temporaire. Un changement d’URL ou de clé effective et un import la réinitialisent.
 
-La migration SQLite ajoute `managed_providers` et son index d’identité en version 9. Les migrations et la conservation d’historique sont testées avec des bases temporaires. Un ancien exécutable Hub ne prend pas en charge cette version : prévoir une sauvegarde avant toute future mise à niveau réelle. Aucune base active n’a été ouverte ou migrée pendant cette mission.
-
-## Contrat et compatibilité
-
-- `Source.provider` : `codex`, `claude`, `antigravity`, `grok`. Une source ancienne sans ce champ reste Codex. `profile_dir` est facultatif ; Codex conserve `codex_home`.
-- Les fenêtres conservent `kind: subscription`, un `bucket` stable, un nom de fenêtre, un pourcentage utilisé reçu et un reset facultatif. `window_minutes` est désormais facultatif. Une durée inconnue s’affiche « Période non précisée » ; un pourcentage absent ne devient jamais zéro.
-- Les mesures locales ajoutent `provenance` et `identity_kind` facultatifs. Claude utilise compte/organisation vérifiés avant et après ; Grok utilise l’identité du cache CLI ; Antigravity utilise le chemin canonique du profil pseudonymisé, car sa réponse ne fournit pas de compte. Changer de compte Google dans le même profil ne peut donc pas être détecté : utiliser un profil distinct par compte.
-- Les pools partagés ne sont pas dupliqués par modèle. Grok conserve une seule clé de pool stable même quand l’indicateur facultatif de partage manque. Les crédits achetés et la dépense API ne sont pas convertis en quota d’abonnement.
-- Un échec conserve la dernière mesure valide, sa date et l’historique ; l’interface indique son ancienneté ou l’échec. Les erreurs arbitraires des CLI ne sont pas affichées au client.
-- Les anciennes routes Hub demeurent disponibles. L’envoi Desktop retire les nouveaux champs de provenance/identité pour rester compatible avec leur contrat strict. Une observation dont au moins une durée est inconnue reste entièrement locale, avec ses alertes locales, car les anciens Hubs refusent ce format. Le nouveau Hub sait stocker les durées inconnues de ses collectes autonomes.
-- Le fichier local reste en version 1 avec champs facultatifs. Les anciennes configurations sont lisibles ; un retour à un ancien Desktop après sauvegarde de nouveaux champs peut être refusé par sa désérialisation stricte.
-
-Nouvelles routes, toutes sous authentification Bearer et limitées à l’espace :
+Les routes Complete utilisent la clé Bearer du Hub. L’inventaire et l’installation de binaires sont communs au serveur. Les profils, mesures et réglages de sources sont limités à l’espace de la clé.
 
 | Route | Fonction |
 | --- | --- |
-| `GET /v1/provider-capabilities` | Disponibilité des CLI Claude, Antigravity et Grok ; parcours `terminal` |
-| `POST /v1/provider-sources` | Corps `{id,label,provider}` ; création inactive, au plus 32 profils par espace |
-| `GET /v1/provider-sources/{id}` | État et commande de connexion du profil géré |
-| `POST /v1/provider-sources/{id}/test` | Lecture explicite, au plus une par minute/source ; activation après succès |
+| `GET /v1/provider-installations` | Inventaire des quatre CLI et états de préparation. |
+| `POST /v1/provider-installations/{provider}` | Prépare une CLI connue, sans commande, URL ni version fournies par le client. |
+| `POST /v1/provider-sources` | Prépare une source privée Claude, Antigravity ou Grok. Codex conserve `POST /v1/codex-sources`. |
+| `GET`, `POST`, `DELETE /v1/provider-sources/{id}/login` | Consulte, démarre ou annule une autorisation. Codex conserve ses routes équivalentes sous `/v1/codex-sources/{id}/login`. |
+| `POST /v1/provider-sources/{id}/login/complete` | Transmet un code navigateur à la CLI Claude ou Antigravity en attente. |
+| `GET`, `PATCH /v1/managed-sources/{id}` | Lit l’état de collecte et règle `enabled` ou `interval_minutes`. |
+| `POST /v1/managed-sources/{id}/test` | Exécute une lecture ponctuelle du fournisseur et renvoie l’état de la source. |
 
-Commandes Tauri : `provider_availability`, `get_hub_provider_capabilities`, `create_hub_provider_source`, `get_hub_provider_source` (paramètre `test`). Les anciens Hubs ne proposant pas ces routes gardent le parcours Codex ; les nouvelles créations distantes sont désactivées avec une explication.
+## Versions et preuves
 
-## Alertes et identité
+Vérifications au 10 novembre 2026. Une instance Docker de test avec volume neuf a installé les quatre CLI. Les quatre binaires ont répondu à `--version` après recréation avec le même volume et le réseau coupé. Cette preuve porte sur la persistance des **binaires**. [Essai de provisionnement Docker](complete-provisioning.md#vérification-du-provisionnement)
 
-La refonte des règles par source est conservée : une règle couvre la source entière, chaque fenêtre est évaluée séparément. Pour les observations synchronisées, le Hub est l’émetteur des alertes. Ses destinations et règles doivent donc être configurées. Une panne réseau ne déclenche pas un basculement temporaire qui rejouerait les mêmes seuils sur Desktop.
+| Fournisseur | CLI Linux x86-64 | Connexion sur nouveau profil | Mesure sur abonnement | Collecte après redémarrage |
+| --- | --- | --- | --- | --- |
+| Codex | 0.167.0 | Préparation depuis Tauri et consentement dans le navigateur officiel réussis. | Une fenêtre de 7 jours, à 34 % utilisés, a été enregistrée avec sa date de reset. | Vérifiée avec Desktop fermé, puis après recréation du conteneur sur le même volume. |
+| Claude Code | 2.1.289 | Préparation depuis Tauri et consentement dans le navigateur officiel réussis. | Le profil connecté renvoie `rate_limits: null`. Aucune fenêtre exploitable. | Session retrouvée après recréation du conteneur. Collecte inactive en attente d’une première mesure. |
+| Antigravity | 1.5.2 | Préparation depuis Tauri et consentement Google réussis après relance d’une tentative expirée. | Quatre fenêtres réelles sur les pools Gemini et Claude/GPT, à 100 % restants, avec leurs resets. | Vérifiée avec Desktop fermé, puis après recréation du conteneur sur le même volume. |
+| Grok Build | 1.0.41 | Préparation depuis Tauri et autorisation par code d’appareil sur le site xAI réussies. | La réponse de facturation indique une période unifiée sans pourcentage de quota inclus. | Session retrouvée après recréation du conteneur. Collecte inactive en attente d’une première mesure. |
 
-Si le même compte est collecté indépendamment par Desktop et le Hub, sélectionner explicitement la source Hub correspondante dans la configuration locale. Cette liaison réserve les alertes au Hub, arrête la mise en file locale et suspend les éléments déjà en attente sans supprimer l’historique. Elle subsiste pendant une panne ou une désactivation temporaire. Un changement d’URL, de clé effective ou un import efface cette liaison ; la source peut aussi être déliée dans ses options. Une requête déjà envoyée avant le changement ne peut pas être rappelée.
+La fenêtre Tauri a également servi à modifier la cadence Codex, mettre en pause et reprendre cette source, consulter l’historique Antigravity et tester une destination Discord factice. La règle Codex à 30 % a été enregistrée et confirmée par l’API. Avec Desktop fermé, le Hub a envoyé une alerte sur franchissement de seuil pour une source synthétique isolée, puis ignoré la répétition. [Journal et captures de validation](complete-validation.md)
 
-Les identités pseudonymisées diffèrent entre moteurs ; une association automatique Desktop/Hub n’est pas fiable. La liaison est donc déclarée par l’utilisateur. Une même identité dans deux nouveaux profils Hub est refusée ; les comptes Claude sont aussi comparés au collecteur historique. Une identité déjà attribuée reste réservée même si l’enregistrement de la première mesure échoue. Une collision entre ID géré et source configurée par environnement bloque la collecte concernée.
-
-## Limites assumées
-
-- Les protocoles structurés Claude et Grok sont expérimentaux/internes. Les essais ne permettent pas de promettre leur fonctionnement avec tous les abonnements. Aucune génération ni récupération de cookies navigateur ne sert de repli. La négociation ACP Grok avec une session réellement connectée reste à valider.
-- Antigravity accepte les versions stables 1.1.11 à 1.5.2 auditées. Le profil refusant les commandes slash ou sélectionnant un fournisseur API est rejeté. Une modification externe des réglages entre vérification et démarrage reste une course possible ; ne pas éditer ce profil pendant une lecture.
-- Un nouveau profil Hub nécessite encore un terminal : le parcours est piloté et testé depuis Desktop, mais la connexion n’est pas entièrement intégrée dans la WebView.
-- L’API des nouveaux profils ne propose pas encore de suppression ni de pause individuelle. Les données et identifiants du profil ne sont pas supprimés automatiquement.
-- Les tests Rust de lecture de sessions sont marqués `ignored` ; leur activation nécessite une autorisation explicite.
-
-## Vérification et livraison locale
-
-Frontend : `bun run check` (aucune erreur/avertissement), `bun test tests` (54 réussites), `bun run build`. Rust Windows : `cargo fmt --all --check`, `cargo test --test backend` (75 réussites, 5 tests explicites ignorés). Hub Linux : `HUB_LIVE_TEST=0 go test ./...`, `go test -race ./...`, `go vet ./...` et build de `cmd/zanryo-hub`, tous réussis. Les avertissements Rust restants concernent des symboles inutilisés dans le harnais backend et le message du linker Windows.
-
-Les suites couvrent parseurs, absence de pourcentage, durée/reset inconnus, pools partagés, authentification API refusée, sortie bornée, timeout, descendants, profil privé, isolation des espaces, migration, historique conservé, collisions Claude historique/géré et propriété des alertes. Le scénario d’arrêt de descendants Antigravity a été exécuté sous Linux dans un harnais Rust minimal et dans les tests Go ; le Job Object Windows est compilé, mais ce scénario Windows spécifique reste non vérifié.
-
-Une instance Tauri Windows avec identifiant distinct a vérifié l’assistant dans une fenêtre de 760 × 620 : quatre fournisseurs, découverte CLI absente, Hub non connecté, formulaire et pied accessibles. La capture est conservée localement sous `.git/multi-providers-validation/screenshots/tauri-hub-unavailable.png` ; ce n’est pas un écran de quotas réels. L’instance de validation a été arrêtée.
-
-Windows travaille sur `feat/multi-providers`, issue de `cccfad2` et conservant cette refonte UX. Le checkout Linux de développement travaille sur `feat/multi-providers-hub`, issu de `32bd2bc`. Les changements Hub ont été transférés par patch Git puis copies ciblées SSH/SCP, formatés et testés sous Linux, puis recopiés à l’identique sur Windows. Chaque branche reçoit un commit local ; aucune synchronisation GitHub n’est supposée. Aucun push, merge dans `main`, release ou déploiement ; aucun accès au Hub actif sur le port 17007.
+Les parseurs, les processus bornés, l’absence de session et le refus de valeurs inconnues ont été vérifiés par les suites ciblées et les essais de CLI officielles. Les protocoles Claude et Grok restent expérimentaux et peuvent fournir une réponse sans quota même après autorisation. Antigravity est limité aux versions stables auditées de 1.1.11 à 1.5.2. [Détail des preuves et limites](complete-provider-proofs.md) · [Journal de validation](complete-validation.md)

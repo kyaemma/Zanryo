@@ -1,13 +1,13 @@
 # Preuves fournisseurs Zanryo Complete
 
-Vérifications du 10 novembre 2026. Les binaires Linux ci-dessous ont été vérifiés sur VM-DEV avec des profils temporaires neufs. Les essais d’authentification s’arrêtent avant le consentement et les essais de quota restent sans tour de modèle.
+Vérifications du 10 novembre 2026. Les premières sondes sur profils temporaires vierges, sans consentement, ont été complétées par un parcours Tauri réel sur un Hub Docker neuf. Les quatre autorisations officielles ont abouti sous délégation explicite de l’utilisatrice. Toutes les lectures restent sans tour de modèle. [Journal des essais réels](complete-validation.md)
 
 | Fournisseur | Binaire Linux vérifié | Protocole et réponse sans session | Quotas sur abonnement |
 | --- | --- | --- | --- |
-| Codex | 0.167.0 | App Server initialise correctement, `account/read` renvoie `account: null`, et `account/rateLimits/read` refuse la lecture. Le mode distant par code est documenté. | Validation sur nouveau profil Complete à réaliser. |
-| Claude Code | 2.1.289 | Le binaire officiel `auth login --claudeai` émet le lien navigateur et l’invite de saisie via stdout, sans PTY. L’annulation laisse le profil déconnecté. `get_usage` renvoie `rate_limits_available: false` et `rate_limits: null` sur le profil neuf. | La lecture autorisée précédente sur Windows avait renvoyé `true` avec `null`. Validation sur nouveau profil Complete à réaliser. |
-| Antigravity | 1.5.2 | `/usage` en mode JSON sur profil vide affiche une invite d’authentification sur stderr et attend une réponse. Les collecteurs reconnaissent cette invite et arrêtent la tentative. | Le collecteur Go avait obtenu quatre fenêtres authentifiées avec agy 1.4.0. À reproduire avec le binaire Complete et un nouveau profil. |
-| Grok Build | 1.0.41 | ACP `initialize` et `_x.ai/auth/info` répondent sous Linux et Windows. Le profil vide n’a ni méthode ni principal. `_x.ai/billing` refuse la lecture, code `-32000`. | Validation sur nouveau profil Complete à réaliser. |
+| Codex | 0.167.0 | App Server initialise correctement, `account/read` renvoie `account: null`, et `account/rateLimits/read` refuse la lecture. Le mode distant par code est documenté. | Profil Complete connecté : une fenêtre réelle de 7 jours ; collecte Desktop fermé et après recréation validée. |
+| Claude Code | 2.1.289 | Le binaire officiel `auth login --claudeai` émet le lien navigateur et l’invite de saisie via stdout, sans PTY. L’annulation laisse le profil déconnecté. `get_usage` renvoie `rate_limits_available: false` et `rate_limits: null` sur le profil neuf. | Profil Complete authentifié avant et après recréation : `rate_limits_available: true`, `rate_limits: null`. Aucune fenêtre exploitable ; cause non précisée par la CLI. |
+| Antigravity | 1.5.2 | `/usage` en mode JSON sur profil vide affiche une invite d’authentification sur stderr et attend une réponse. Les collecteurs reconnaissent cette invite et arrêtent la tentative. | Nouveau profil Complete : quatre fenêtres réelles Gemini et 3p, collecte Desktop fermé et après recréation validée. |
+| Grok Build | 1.0.41 | ACP `initialize` et `_x.ai/auth/info` répondent sous Linux et Windows. Le profil vide n’a ni méthode ni principal. `_x.ai/billing` refuse la lecture, code `-32000`. | Profil Complete authentifié avant et après recréation : période de facturation unifiée, sans `creditUsagePercent`, `productUsage` ni niveau d’abonnement. Quota inclus indéterminé. |
 
 Références des parcours officiels. [Codex App Server et code d’appareil](https://learn.chatgpt.com/docs/app-server#3b-log-in-with-chatgpt-device-code-flow), [Claude Code et OAuth sur SSH](https://code.claude.com/docs/en/troubleshoot-install#oauth-login-fails-in-wsl2-ssh-or-containers), [Antigravity et connexion SSH](https://antigravity.google/docs/install?tab=cli), [Grok Build CLI](https://docs.x.ai/build/cli/reference).
 
@@ -19,7 +19,7 @@ Le lien Claude vient du processus CLI officiel. Pour la version 2.1.289, il poin
 
 Grok Build expose un code d’appareil sans transfert de session. L’état ACP peut refléter une identité en cache ou expirée. Le collecteur exige ensuite une réponse de facturation exploitable du même profil. Un pourcentage absent, une identité insuffisante ou une réponse de quota vide bloque l’activation. [État d’authentification ACP](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/auth.rs), [Facturation Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/billing.rs)
 
-Une CLI prête ou une connexion réussie reste distincte d’une première mesure. L’autonomie après redémarrage du Hub Complete est à valider avec les nouveaux profils de test.
+Une CLI prête ou une connexion réussie reste distincte d’une première mesure. Les sessions des quatre fournisseurs ont persisté après recréation du conteneur. Codex et Antigravity ont repris leurs collectes ; Claude et Grok restent sans mesure et ne sont pas annoncés comme collectés avec succès.
 
 ## Vérification du code
 

@@ -64,6 +64,8 @@ pub fn valid_key(key: &str) -> bool {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RemoteSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     pub id: String,
     pub label: String,
     pub provider: String,
@@ -204,6 +206,185 @@ pub struct ProviderCapability {
     pub available: bool,
     pub setup: String,
 }
+
+#[derive(Serialize, Deserialize)]
+pub struct ProviderInstallation {
+    pub provider: String,
+    pub status: String,
+    pub version: Option<String>,
+    pub installable: bool,
+    pub error_code: Option<String>,
+}
+impl ProviderInstallation {
+    fn checked(mut self) -> Result<Self> {
+        if !crate::model::supported_provider(&self.provider)
+            || !["absent", "ready", "installing", "failed", "unsupported"]
+                .contains(&self.status.as_str())
+            || self
+                .version
+                .as_ref()
+                .is_some_and(|v| v.len() > 64 || v.chars().any(char::is_control))
+        {
+            return Err("État de préparation Hub incompatible.".into());
+        }
+        self.error_code = self
+            .error_code
+            .filter(|v| !v.is_empty())
+            .map(|_| "installation_failed".into());
+        Ok(self)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ProviderLogin {
+    pub state: String,
+    #[serde(default)]
+    pub flow: Option<String>,
+    pub verification_url: Option<String>,
+    pub user_code: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub error_code: Option<String>,
+}
+pub fn provider_login_url(provider: &str, value: &str) -> bool {
+    if value.len() > 8192 || value.chars().any(char::is_control) {
+        return false;
+    }
+    let Ok(u) = Url::parse(value) else {
+        return false;
+    };
+    if u.scheme() != "https"
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.port().is_some()
+        || u.fragment().is_some()
+    {
+        return false;
+    }
+    let mut query_keys = std::collections::HashSet::new();
+    if u.query_pairs()
+        .any(|(k, v)| !query_keys.insert(k.into_owned()) || v.chars().any(char::is_control))
+    {
+        return false;
+    }
+    let redirect = u
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_uri")
+        .map(|(_, v)| v.into_owned());
+    match provider {
+        "codex" => value == "https://auth.openai.com/codex/device",
+        "grok" => {
+            u.host_str() == Some("accounts.x.ai")
+                && u.path() == "/oauth2/device"
+                && u.query().is_none()
+        }
+        "antigravity" => {
+            u.host_str() == Some("accounts.google.com")
+                && ["/o/oauth2/auth", "/o/oauth2/v2/auth"].contains(&u.path())
+                && redirect.as_deref() == Some("https://antigravity.google/oauth-callback")
+        }
+        "claude" => {
+            u.host_str() == Some("claude.com")
+                && u.path() == "/cai/oauth/authorize"
+                && redirect.as_deref() == Some("https://platform.claude.com/oauth/code/callback")
+        }
+        _ => false,
+    }
+}
+impl ProviderLogin {
+    fn checked(mut self, provider: &str) -> Result<Self> {
+        if ![
+            "idle",
+            "starting",
+            "pending",
+            "awaiting_code",
+            "finalizing",
+            "succeeded",
+            "expired",
+            "failed",
+            "cancelling",
+            "cancelled",
+            "unsupported",
+        ]
+        .contains(&self.state.as_str())
+            || self
+                .flow
+                .as_ref()
+                .is_some_and(|f| !["device", "browser", "code"].contains(&f.as_str()))
+        {
+            return Err("État de connexion Hub incompatible.".into());
+        }
+        if ["pending", "awaiting_code"].contains(&self.state.as_str()) {
+            if self
+                .verification_url
+                .as_ref()
+                .is_none_or(|u| !provider_login_url(provider, u))
+                || self.user_code.as_ref().is_some_and(|v| {
+                    v.is_empty()
+                        || v.len() > 64
+                        || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            {
+                return Err("Instructions de connexion fournisseur non reconnues.".into());
+            }
+        } else {
+            self.verification_url = None;
+            self.user_code = None;
+        }
+        self.error_code = self
+            .error_code
+            .filter(|v| !v.is_empty())
+            .map(|v| match v.as_str() {
+                "reauth_requires_new_source" => v,
+                "cli_missing" | "cli_unavailable" => "cli_missing".into(),
+                "unsupported" | "unsupported_version" => "unsupported".into(),
+                _ => "login_failed".into(),
+            });
+        Ok(self)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ManagedDetail {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub enabled: bool,
+    pub ready: bool,
+    #[serde(default)]
+    pub paused: bool,
+    pub interval_minutes: u32,
+    pub last_observed: Option<String>,
+    pub last_attempt: Option<String>,
+    pub error: Option<String>,
+}
+impl ManagedDetail {
+    fn checked(mut self, id: &str) -> Result<Self> {
+        if self.id != id
+            || !valid_label(&self.label)
+            || !crate::model::supported_provider(&self.provider)
+            || !(5..=1440).contains(&self.interval_minutes)
+        {
+            return Err("Réglages de source Hub incompatibles.".into());
+        }
+        self.error = self.error.filter(|e| !e.is_empty()).map(|e| {
+            let e = e.to_ascii_lowercase();
+            if e.contains("authentication") || e.contains("sign-in") || e.contains("session missing") || e.contains("expired") {
+                "Session fournisseur absente ou expirée. Connectez ce profil depuis cette fenêtre."
+            } else if e.contains("cli unavailable") || e.contains("cannot start") || e.contains("executable") {
+                "CLI fournisseur indisponible. Vérifiez sa préparation dans les sources du Hub."
+            } else if e.contains("version") || e.contains("unsupported") || e.contains("slash commands") {
+                "Cette version de la CLI ne fournit pas la méthode de quotas attendue."
+            } else if e.contains("identity") || e.contains("account changed") || e.contains("already tracked") {
+                "L’identité du compte est différente, indisponible ou déjà suivie. Utilisez une source distincte pour un autre compte."
+            } else if e.contains("busy") {
+                "Une opération est déjà en cours sur ce profil. Réessayez dans une minute."
+            } else {
+                "Aucun quota récent exploitable. La session peut être connectée sans que le fournisseur expose ses quotas ; la dernière mesure est conservée."
+            }.into()
+        });
+        Ok(self)
+    }
+}
 #[derive(Serialize, Deserialize)]
 pub struct ProviderSource {
     pub id: String,
@@ -338,6 +519,136 @@ pub struct Hub {
     base: Url,
 }
 impl Hub {
+    pub async fn installations(
+        &self,
+        key: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ProviderInstallation>> {
+        let rows: Vec<ProviderInstallation> = self
+            .request(
+                key,
+                Method::GET,
+                "/v1/provider-installations",
+                None,
+                200,
+                cancel,
+            )
+            .await?;
+        if rows.len() > 4 {
+            return Err("Liste de fournisseurs incompatible.".into());
+        }
+        rows.into_iter()
+            .map(ProviderInstallation::checked)
+            .collect()
+    }
+    pub async fn install_provider(
+        &self,
+        key: &str,
+        provider: &str,
+        cancel: &CancellationToken,
+    ) -> Result<ProviderInstallation> {
+        if !crate::model::supported_provider(provider) {
+            return Err("Fournisseur inconnu.".into());
+        }
+        let row: ProviderInstallation = self
+            .request(
+                key,
+                Method::POST,
+                &format!("/v1/provider-installations/{provider}"),
+                None,
+                202,
+                cancel,
+            )
+            .await?;
+        if row.provider != provider {
+            return Err("Fournisseur Hub incompatible.".into());
+        }
+        row.checked()
+    }
+    pub async fn provider_login(
+        &self,
+        key: &str,
+        id: &str,
+        provider: &str,
+        action: &str,
+        code: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<ProviderLogin> {
+        if !valid_id(id) || !["claude", "antigravity", "grok"].contains(&provider) {
+            return Err("Source fournisseur invalide.".into());
+        }
+        let (method, suffix) = match action {
+            "get" => (Method::GET, ""),
+            "start" => (Method::POST, ""),
+            "cancel" => (Method::DELETE, ""),
+            "complete" => (Method::POST, "/complete"),
+            _ => return Err("Action de connexion inconnue.".into()),
+        };
+        if action == "complete"
+            && code.is_none_or(|v| {
+                v.is_empty()
+                    || v.len() > 1024
+                    || v.chars().any(char::is_whitespace)
+                    || v.chars().any(char::is_control)
+            })
+        {
+            return Err("Code à usage unique invalide.".into());
+        }
+        let body = code.map(|v| serde_json::json!({"code":v}));
+        let result: ProviderLogin = self
+            .request(
+                key,
+                method,
+                &format!("/v1/provider-sources/{id}/login{suffix}"),
+                body.as_ref(),
+                if action == "start" { 202 } else { 200 },
+                cancel,
+            )
+            .await?;
+        result.checked(provider)
+    }
+    pub async fn managed_detail(
+        &self,
+        key: &str,
+        id: &str,
+        action: &str,
+        enabled: Option<bool>,
+        interval: Option<u32>,
+        cancel: &CancellationToken,
+    ) -> Result<ManagedDetail> {
+        if !valid_id(id) || interval.is_some_and(|n| !(5..=1440).contains(&n)) {
+            return Err("Réglages de collecte invalides.".into());
+        }
+        let (method, suffix) = match action {
+            "get" => (Method::GET, ""),
+            "save" => (Method::PATCH, ""),
+            "test" => (Method::POST, "/test"),
+            _ => return Err("Action inconnue.".into()),
+        };
+        let body = if action == "save" {
+            let mut b = serde_json::Map::new();
+            if let Some(v) = enabled {
+                b.insert("enabled".into(), v.into());
+            }
+            if let Some(v) = interval {
+                b.insert("interval_minutes".into(), v.into());
+            }
+            Some(serde_json::Value::Object(b))
+        } else {
+            None
+        };
+        let d: ManagedDetail = self
+            .request(
+                key,
+                method,
+                &format!("/v1/managed-sources/{id}{suffix}"),
+                body.as_ref(),
+                200,
+                cancel,
+            )
+            .await?;
+        d.checked(id)
+    }
     pub async fn provider_capabilities(
         &self,
         key: &str,
@@ -466,6 +777,28 @@ impl Hub {
                 408 => return Err("Hub 408 : délai dépassé ; réessayez plus tard.".into()),
                 429 => return Err("Hub 429 : trop de requêtes ; réessayez plus tard.".into()),
                 409 => {
+                    if path.starts_with("/v1/provider-sources/") && path.ends_with("/login") {
+                        let mut bytes = Vec::new();
+                        let mut stream = response.bytes_stream();
+                        while let Some(Ok(chunk)) = stream.next().await {
+                            if bytes.len() + chunk.len() > 1024 {
+                                break;
+                            }
+                            bytes.extend_from_slice(&chunk);
+                        }
+                        if serde_json::from_slice::<serde_json::Value>(&bytes)
+                            .ok()
+                            .and_then(|v| {
+                                v.get("error_code")
+                                    .and_then(|c| c.as_str())
+                                    .map(str::to_owned)
+                            })
+                            .as_deref()
+                            == Some("reauth_requires_new_source")
+                        {
+                            return Err("Ce fournisseur exige un nouveau profil pour se reconnecter. Mettez cette source en pause puis ajoutez une nouvelle source.".into());
+                        }
+                    }
                     return Err(
                         "Hub 409 : conflit ou opération impossible dans l’état actuel.".into(),
                     );
@@ -884,6 +1217,40 @@ pub fn store_key(slot: &str, key: Option<&str>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn complete_login_urls_and_transient_secrets_are_bounded() {
+        use super::*;
+        let agy = "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=fixture";
+        assert!(provider_login_url("antigravity", agy));
+        assert!(provider_login_url(
+            "grok",
+            "https://accounts.x.ai/oauth2/device"
+        ));
+        assert!(provider_login_url(
+            "codex",
+            "https://auth.openai.com/codex/device"
+        ));
+        for bad in [
+            agy.replace("accounts.google.com", "accounts.google.com.evil.invalid"),
+            format!("{agy}&redirect_uri=https://evil.invalid"),
+            agy.replace("https://accounts", "http://accounts"),
+            format!("{agy}#private"),
+        ] {
+            assert!(!provider_login_url("antigravity", &bad));
+        }
+        let state = ProviderLogin {
+            state: "failed".into(),
+            flow: Some("code".into()),
+            verification_url: Some("PRIVATE".into()),
+            user_code: Some("PRIVATE".into()),
+            expires_at: None,
+            error_code: Some("secret=PRIVATE".into()),
+        }
+        .checked("claude")
+        .unwrap();
+        assert!(state.verification_url.is_none() && state.user_code.is_none());
+        assert!(!serde_json::to_string(&state).unwrap().contains("PRIVATE"));
+    }
     use super::*;
     #[test]
     fn url_security() {

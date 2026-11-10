@@ -59,6 +59,9 @@ impl Rpc {
 }
 
 fn identity(v: &Value, salt: &str) -> Result<String> {
+    if v.get("methodId").is_none_or(Value::is_null) {
+        return Err("Session Grok.com absente ou expirée dans ce profil.".into());
+    }
     if v["methodId"] != "cached_token" {
         return Err("Session Grok.com requise ; authentification API ou inconnue refusée.".into());
     }
@@ -167,8 +170,13 @@ pub async fn collect(
     timeout: u32,
     cancel: &CancellationToken,
 ) -> Result<(String, Vec<QuotaWindow>)> {
-    let mut cmd = Command::new(binary(source)?);
+    let binary = binary(source)?
+        .canonicalize()
+        .map_err(|_| "Exécutable Grok Build indisponible.")?;
+    let work = tempfile::tempdir().map_err(|_| "Répertoire de collecte Grok indisponible.")?;
+    let mut cmd = Command::new(binary);
     cmd.args(["agent", "--no-leader", "stdio"])
+        .current_dir(work.path())
         .env("GROK_DISABLE_AUTOUPDATER", "1")
         .env_remove("XAI_API_KEY")
         .stdin(Stdio::piped())
@@ -365,6 +373,8 @@ fn main() {
     }
     #[test]
     fn identity_requires_subscription_and_principal() {
+        let missing = identity(&json!({"methodId":null,"principalId":null}), "salt").unwrap_err();
+        assert!(missing.contains("absente ou expirée"));
         assert!(identity(&json!({"methodId":"xai.api_key","principalId":"p"}), "salt").is_err());
         assert!(identity(&json!({"methodId":"cached_token"}), "salt").is_err());
         assert_ne!(

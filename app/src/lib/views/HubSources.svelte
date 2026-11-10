@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { backend, type HubProviderSource } from '$lib/backend';
+  import { backend, type ProviderId } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { ago } from '$lib/format';
   import { renamer } from '$lib/rename.svelte';
@@ -10,6 +10,7 @@
   import StatusChip from '$lib/ui/StatusChip.svelte';
   import DeviceCode from './DeviceCode.svelte';
   import SourceSetup from './SourceSetup.svelte';
+  import HubSourceDialog from './HubSourceDialog.svelte';
   import type { HubTab } from '$lib/nav';
 
   let { goto }: { goto: (tab: HubTab) => void } = $props();
@@ -35,11 +36,18 @@
 
   let panelOpen = $state(false);
   let panelSource = $state<{ id: string; label: string } | null>(null);
-  let providerDetail = $state<HubProviderSource | null>(null);
-  async function inspectProvider(id: string, test = false) {
-    const result = await app.run('hub-provider', () => backend.hubProviderSource(id, test));
-    if (result) providerDetail = result.value;
-    if (test) await app.run('hub-test', async () => app.snapshot = await backend.testHub());
+  let managedOpen = $state(false);
+  let managedSource = $state<{id: string; label: string; provider: ProviderId} | null>(null);
+  let complete = $state(false);
+  $effect(() => {
+    const active = ready; const revision = snapshot.hub_revision;
+    let current = true; complete = false;
+    if (active) void backend.hubInstallations().then(() => { if (current) complete = true; }).catch(() => {});
+    return () => { current = false; };
+  });
+  async function configure(source: QuotaSource) {
+    const result = await app.run('hub-manage', () => backend.managedSource(source.id));
+    if (result) { managedSource = {id: source.id, label: source.label, provider: result.value.provider}; managedOpen = true; }
   }
 
   function authorize(source: Pick<QuotaSource, 'id' | 'label'>) {
@@ -60,8 +68,8 @@
     <div class="callout">
       <Icon name="info" size={16} />
       <span>
-        Une source <strong>gérée par le Hub</strong> est collectée par le Hub lui-même, sans ce PC. Les sources Codex compatibles
-        peuvent être autorisées depuis votre navigateur avec un code ; le Hub garde ensuite l’accès de son côté.
+        Le Hub prépare les CLI et conserve leurs sessions. Connectez les comptes depuis cette page, puis testez leurs quotas.
+        La collecte et les alertes continuent même lorsque ce PC est éteint.
       </span>
     </div>
 
@@ -86,10 +94,9 @@
           <button class="btn quiet small" type="button" aria-label={`Renommer ${source.label}`} onclick={() => renamer.start(source)}>
             <Icon name="edit" size={14} />Renommer
           </button>
-          {#if source.provider !== 'codex'}
-            <button class="btn small" type="button" onclick={() => inspectProvider(source.id)}>Configuration et test</button>
-          {/if}
-          {#if capabilities.snapshot === snapshot && capabilities.ids.includes(source.id)}
+          {#if complete}
+            <button class="btn small" type="button" onclick={() => configure(source)}>Gérer la source</button>
+          {:else if capabilities.snapshot === snapshot && capabilities.ids.includes(source.id)}
             <button class="btn small" type="button" onclick={() => authorize(source)}>
               <Icon name="key" size={14} />Autorisation du compte
             </button>
@@ -98,8 +105,7 @@
       {/each}
       <p class="faint small">
         Renommer ne change que l’affichage dans Zanryo, sur cet ordinateur : le Hub et vos autres appareils gardent le libellé d’origine.
-        Zanryo ne peut pas supprimer une source du Hub, déconnecter un compte ni forcer un renouvellement : ces actions n’existent
-        pas encore côté Hub.
+        La gestion d’une source permet de reconnecter son compte, régler sa fréquence ou la mettre en pause sans effacer son historique.
       </p>
     </section>
 
@@ -107,16 +113,7 @@
   {/if}
 </div>
 
-{#if providerDetail}
-  <section class="panel stack">
-    <h3>{providerDetail.label} — session du Hub</h3>
-    <p class="faint small">Exécutez dans un terminal du Hub sous son utilisateur, puis suivez la connexion officielle du fournisseur.</p>
-    <pre class="command selectable">{providerDetail.login_command}</pre>
-    {#if providerDetail.error}<p class="callout warn small">{providerDetail.error}</p>
-    {:else}<p class="faint small">{providerDetail.enabled ? 'Collecte autonome activée.' : 'En attente de connexion et de premier test réussi.'}</p>{/if}
-    <div class="row"><button class="btn primary" disabled={app.busy['hub-provider']} onclick={() => inspectProvider(providerDetail!.id, true)}>Tester les quotas</button><button class="btn quiet" onclick={() => providerDetail = null}>Fermer</button></div>
-  </section>
-{/if}
+<HubSourceDialog bind:open={managedOpen} source={managedSource} />
 <DeviceCode bind:open={panelOpen} source={panelSource} />
 
 <style>
@@ -126,5 +123,4 @@
     gap: 16px;
     flex-wrap: wrap;
   }
-  .command { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 </style>

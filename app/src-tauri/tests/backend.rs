@@ -9,6 +9,8 @@ mod claude;
 mod codex;
 #[path = "../src/collectors.rs"]
 mod collectors;
+#[path = "complete.rs"]
+mod complete;
 #[path = "experience.rs"]
 mod experience;
 #[path = "../src/grok.rs"]
@@ -1446,6 +1448,7 @@ async fn confirmed_import_replaces_settings_and_requires_hub_reactivation() {
 
 fn remote_source(id: &str, label: &str) -> hub::RemoteSource {
     hub::RemoteSource {
+        enabled: None,
         id: id.into(),
         label: label.into(),
         provider: "codex".into(),

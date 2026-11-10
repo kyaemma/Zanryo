@@ -116,7 +116,8 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
     }));
     const observedAt = gauges.reduce<string | null>((max, g) => (max && Date.parse(max) >= Date.parse(g.collectedAt) ? max : g.collectedAt), source.last_observed);
     let health: Health;
-    if (source.error) health = 'error';
+    if (source.enabled === false) health = 'disabled';
+    else if (source.error) health = 'error';
     else if (gauges.length === 0) health = 'missing';
     else if (gauges.some((g) => g.stale)) health = 'stale';
     else health = 'fresh';

@@ -6,6 +6,11 @@
     "main"
   ],
   "permissions": [
+    "allow-get-hub-installations",
+    "allow-install-hub-provider",
+    "allow-hub-provider-login",
+    "allow-hub-managed-source",
+    "allow-open-provider-login",
     "core:default",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",

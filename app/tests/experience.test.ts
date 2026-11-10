@@ -26,6 +26,32 @@ test('remote error occurs once; failed collection preserves dated values', () =>
   assert.equal(tray.gauges[0].stale, true); assert.equal(tray.gauges[0].left, 0);
   assert.equal(tray.error, collectionIssue(error).title);
 });
+test('a paused Hub source retains its last dated quota', () => {
+  const collectedAt = '2026-11-04T10:00:00Z';
+  const resetsAt = '2026-11-04T14:00:00Z';
+  const snapshot = {
+    hub_aliases: [],
+    remote: {
+      sources: [{ id: 'paused', label: 'Demo', origin: 'hub', provider: 'claude', enabled: false, last_observed: collectedAt, error: null }],
+      latest: [{
+        source: 'paused', account: 'a', kind: 'subscription', bucket: 'claude', window: 'session',
+        window_minutes: 300, used: 35, status: 'stale', collected_at: collectedAt, resets_at: resetsAt,
+      }],
+      error: null,
+    },
+  } as unknown as Snapshot;
+  const [source] = remoteSources(snapshot);
+  assert.equal(source.health, 'disabled');
+  assert.equal(source.observedAt, collectedAt);
+  assert.equal(source.gauges.length, 1);
+  assert.equal(source.gauges[0].used, 35);
+  assert.equal(source.gauges[0].collectedAt, collectedAt);
+  assert.equal(source.gauges[0].resetsAt, resetsAt);
+  const tray = trayRow(source, Date.parse('2026-11-04T11:00:00Z'));
+  assert.equal(tray.health, 'disabled');
+  assert.equal(tray.gauges[0].left, 65);
+  assert.equal(tray.gauges[0].stale, true);
+});
 test('comparisons report observed differences and disclose gaps and resets', () => {
   const points = [{ t: 1, used: 90, resetsAt: 2 }, { t: 3, used: 20, resetsAt: 5 }, { t: 4, used: 25, resetsAt: 5 }];
   const comparison = compareReadings(points, 1, [{ from: 1, to: 3, trailing: false }], [{ at: 2, kind: 'scheduled', confirmed: true }]);

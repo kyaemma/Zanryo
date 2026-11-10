@@ -29,6 +29,118 @@ fn provider_availability(source: model::Source) -> collectors::Availability {
 }
 
 #[tauri::command]
+async fn get_hub_installations(
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Vec<hub::ProviderInstallation>> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub.installations(&key, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn install_hub_provider(
+    provider: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::ProviderInstallation> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub
+        .install_provider(&key, &provider, &runtime.cancel)
+        .await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn hub_provider_login(
+    id: String,
+    provider: String,
+    action: String,
+    code: Option<String>,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::ProviderLogin> {
+    let code = code.map(zeroize::Zeroizing::new);
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub
+        .provider_login(
+            &key,
+            &id,
+            &provider,
+            &action,
+            code.as_ref().map(|c| c.as_str()),
+            &runtime.cancel,
+        )
+        .await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn hub_managed_source(
+    id: String,
+    action: String,
+    enabled: Option<bool>,
+    interval: Option<u32>,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<hub::ManagedDetail> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let result = hub
+        .managed_detail(&key, &id, &action, enabled, interval, &runtime.cancel)
+        .await?;
+    runtime.check_hub_revision(revision).await?;
+    Ok(result)
+}
+#[tauri::command]
+async fn open_provider_login(
+    id: String,
+    provider: String,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<()> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    let url = if provider == "codex" {
+        hub.login(&key, &id, reqwest::Method::GET, &runtime.cancel)
+            .await?
+            .verification_url
+    } else {
+        hub.provider_login(&key, &id, &provider, "get", None, &runtime.cancel)
+            .await?
+            .verification_url
+    };
+    runtime.check_hub_revision(revision).await?;
+    let url = url
+        .filter(|u| hub::provider_login_url(&provider, u))
+        .ok_or("Aucune connexion navigateur en attente.")?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        let operation: Vec<u16> = "open\0".encode_utf16().collect();
+        let target: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: NUL-terminated strings are alive for the synchronous OS call.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if (result as isize) <= 32 {
+            return Err("Impossible d’ouvrir le navigateur système.".into());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|_| "Impossible d’ouvrir le navigateur système.")?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn get_hub_provider_capabilities(
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<Vec<hub::ProviderCapability>> {
@@ -392,6 +504,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_hub_installations,
+            install_hub_provider,
+            hub_provider_login,
+            hub_managed_source,
+            open_provider_login,
             get_snapshot,
             provider_availability,
             get_hub_provider_capabilities,

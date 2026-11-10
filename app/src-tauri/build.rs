@@ -2,6 +2,11 @@
 /// window only reaches the commands its capability grants (see `capabilities/`). A test keeps this
 /// list identical to `generate_handler!` in `src/lib.rs`.
 const COMMANDS: &[&str] = &[
+    "get_hub_installations",
+    "install_hub_provider",
+    "hub_provider_login",
+    "hub_managed_source",
+    "open_provider_login",
     "get_snapshot",
     "provider_availability",
     "get_hub_provider_capabilities",

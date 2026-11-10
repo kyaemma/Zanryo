@@ -389,11 +389,13 @@ fn scoped_bucket(kind: &str, name: &str) -> Result<String> {
 fn parse_usage_response(response: Value, now: DateTime<Utc>) -> Result<Vec<QuotaWindow>> {
     let response: UsageResponse =
         serde_json::from_value(response).map_err(|_| "Réponse de quota Claude Code invalide.")?;
+    if !response.rate_limits_available {
+        return Err("Ce profil Claude Code ne fournit pas d’accès aux quotas d’abonnement.".into());
+    }
     // Claude 2.1.289 removes these rows when returning its stale fallback.
     // Legacy five_hour and seven_day fields alone cannot establish freshness.
     let rows = response
         .rate_limits
-        .filter(|_| response.rate_limits_available)
         .and_then(|limits| limits.limits)
         .filter(|rows| !rows.is_empty() && rows.len() <= 64)
         .ok_or("Aucune fenêtre d’abonnement Claude Code récente disponible.")?;
@@ -478,8 +480,19 @@ mod tests {
 
     #[test]
     fn rejects_seeded_and_malformed_rows() {
+        let unavailable = frame(json!({"rate_limits_available":false,"rate_limits":null}));
+        assert!(
+            parse_usage_stream(&unavailable, Utc::now())
+                .unwrap_err()
+                .contains("accès aux quotas")
+        );
+        let no_rows = frame(json!({"rate_limits_available":true,"rate_limits":null}));
+        assert!(
+            parse_usage_stream(&no_rows, Utc::now())
+                .unwrap_err()
+                .contains("récente")
+        );
         for payload in [
-            json!({"rate_limits_available":false,"rate_limits":null}),
             json!({"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":42}}}),
             json!({"rate_limits_available":true,"rate_limits":{"limits":[]}}),
             json!({"rate_limits_available":true,"rate_limits":{"limits":[{"kind":"weekly_all","group":"weekly","percent":101}]}}),

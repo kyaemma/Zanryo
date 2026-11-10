@@ -3,6 +3,9 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 /** All dates are RFC3339 UTC strings. Missing percentages never become zero. */
 export type ProviderId = 'codex' | 'claude' | 'antigravity' | 'grok';
+export interface ProviderInstallation { provider: ProviderId; status: 'absent' | 'ready' | 'installing' | 'failed' | 'unsupported'; version?: string; installable: boolean; error_code?: string }
+export interface ProviderLogin { state: 'idle' | 'starting' | 'pending' | 'awaiting_code' | 'finalizing' | 'succeeded' | 'expired' | 'failed' | 'cancelling' | 'cancelled' | 'unsupported'; flow?: 'device' | 'browser' | 'code'; verification_url?: string; user_code?: string; expires_at?: string; error_code?: string }
+export interface ManagedDetail { id: string; label: string; provider: ProviderId; enabled: boolean; ready: boolean; paused?: boolean; interval_minutes: number; last_observed?: string; last_attempt?: string; error?: string }
 export interface Source {
   provider?: ProviderId;
   profile_dir?: string | null;
@@ -56,6 +59,7 @@ export interface SourceView {
   identity: string | null;
 }
 export interface RemoteSource {
+  enabled?: boolean;
   id: string;
   label: string;
   provider: string;
@@ -181,6 +185,11 @@ export interface NotificationInput { channel: NotificationChannel; webhook?: str
 export interface ProviderCapability { provider: ProviderId; available: boolean; setup: 'terminal' }
 export interface HubProviderSource { id: string; label: string; provider: ProviderId; enabled: boolean; login_command: string; error?: string | null }
 export const backend = {
+  hubInstallations: () => invoke<ProviderInstallation[]>('get_hub_installations'),
+  installHubProvider: (provider: ProviderId) => invoke<ProviderInstallation>('install_hub_provider', { provider }),
+  providerLogin: (id: string, provider: ProviderId, action: 'get' | 'start' | 'cancel' | 'complete' = 'get', code?: string) => invoke<ProviderLogin>('hub_provider_login', { id, provider, action, code }),
+  managedSource: (id: string, action: 'get' | 'save' | 'test' = 'get', enabled?: boolean, interval?: number) => invoke<ManagedDetail>('hub_managed_source', { id, action, enabled, interval }),
+  openProviderLogin: (id: string, provider: ProviderId) => invoke<void>('open_provider_login', { id, provider }),
   providerAvailability: (source: Source) => invoke<{ available: boolean; message: string }>('provider_availability', { source }),
   hubProviderCapabilities: () => invoke<ProviderCapability[]>('get_hub_provider_capabilities'),
   createHubProviderSource: (id: string, label: string, provider: ProviderId) => invoke<HubProviderSource>('create_hub_provider_source', { id, label, provider }),

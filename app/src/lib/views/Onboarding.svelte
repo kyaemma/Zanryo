@@ -14,16 +14,16 @@
     {
       path: 'local',
       icon: 'sources',
-      title: 'Application seule',
-      tag: 'Local uniquement',
-      text: 'Zanryo lit les quotas de vos abonnements compatibles depuis cet ordinateur. Rien n’est envoyé ailleurs, aucun serveur n’est nécessaire.',
+      title: 'Zanryo Lite',
+      tag: 'Sur cet ordinateur',
+      text: 'Suivez vos quotas depuis les CLI connectées sur cet ordinateur. Vos relevés restent ici.',
     },
     {
       path: 'hub',
       icon: 'hub',
-      title: 'Avec un Hub',
+      title: 'Zanryo Complete',
       tag: 'Collecte continue et alertes',
-      text: 'Un Hub auto-hébergé relève vos quotas en continu et vous alerte même PC éteint. Zanryo reste utilisable seul à tout moment.',
+      text: 'Votre Hub auto-hébergé prépare les CLI, relève vos quotas et vous alerte même lorsque cet ordinateur est éteint.',
     },
   ];
 </script>
@@ -41,7 +41,7 @@
           <section class="choose" aria-labelledby="ob-choose">
             <div class="title">
               <h1 id="ob-choose">Comment voulez-vous utiliser Zanryo&nbsp;?</h1>
-              <p class="muted">Ce n’est pas un choix définitif : vous pourrez ajouter un Hub ou des sources locales plus tard.</p>
+              <p class="muted">Vous pourrez ajouter un Hub ou des sources locales plus tard.</p>
             </div>
 
             <div class="choices">

@@ -78,7 +78,7 @@
     <section class="group" aria-labelledby="g-local">
       <div class="group-head">
         <h2 id="g-local">Sur cet ordinateur</h2>
-        <p class="faint small grow">Lecture seule de votre session Codex · {plural(snapshot.history_count, 'mesure conservée', 'mesures conservées')}</p>
+        <p class="faint small grow">Quotas relevés via vos CLI locales · {plural(snapshot.history_count, 'mesure conservée', 'mesures conservées')}</p>
         {#if local.length > 0}
           <RefreshButton
             quiet
@@ -136,7 +136,7 @@
           busy={!!app.busy[refreshing.hub] || snapshot.hub_busy}
           flash={app.flash[refreshing.hub]}
           disabled={busy}
-          hint="Relit les données déjà collectées par le Hub. Cela ne force pas Claude ni Codex à interroger le fournisseur côté serveur."
+          hint="Relit les dernières mesures enregistrées sur le Hub. Les lectures des fournisseurs suivent le calendrier du Hub."
           onclick={rereadHub}
         />
       {/if}
@@ -194,7 +194,7 @@
         <div class="panel flat hub-empty">
           <div class="stack" style="gap: 6px">
             <h3>Le Hub ne connaît encore aucune source</h3>
-            <p class="muted small">Créez une source Codex gérée par le Hub, ou activez la synchronisation de vos relevés locaux.</p>
+            <p class="muted small">Ajoutez une source gérée par le Hub ou activez la synchronisation de vos relevés locaux.</p>
           </div>
           <button class="btn" type="button" onclick={() => go('hub')}>Ouvrir le Hub</button>
         </div>

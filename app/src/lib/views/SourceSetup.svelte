@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { backend, type ProviderId, type Source, type ProviderCapability, type HubProviderSource } from '$lib/backend';
+  import { backend, type ProviderId, type Source, type ProviderCapability, type ProviderInstallation } from '$lib/backend';
   import { app, errorMessage } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
   import { providerOf } from '$lib/providers';
   import Icon from '$lib/ui/Icon.svelte';
   import DeviceCode from './DeviceCode.svelte';
+  import HubSourceDialog from './HubSourceDialog.svelte';
 
   let { target = 'local', added }: { target?: 'local' | 'hub'; added?: (id: string, target: 'local' | 'hub') => void } = $props();
   let location = $state<'local' | 'hub'>('local');
@@ -21,15 +22,17 @@
   let availability = $state('');
   let caps = $state<ProviderCapability[] | null>(null);
   let capsError = $state('');
-  let remote = $state<HubProviderSource | null>(null);
+  let installations = $state<ProviderInstallation[] | null>(null);
+  let managedOpen = $state(false);
+  let managedSource = $state<{id: string; label: string; provider: ProviderId} | null>(null);
   let deviceOpen = $state(false);
   let deviceSource = $state<{ id: string; label: string } | null>(null);
   const snapshot = $derived(app.snapshot!);
   const hubReady = $derived(hubConfigured(snapshot));
   const matchingHubSources = $derived(snapshot.remote.sources.filter((s) => s.origin === 'hub' && s.provider === provider));
   const providers: ProviderId[] = ['codex', 'claude', 'antigravity', 'grok'];
-  const capability = $derived(caps?.find((c) => c.provider === provider));
-  const unavailable = $derived(location === 'hub' && (!hubReady || (provider !== 'codex' && !capability?.available)));
+  const installation = $derived(installations?.find((c) => c.provider === provider));
+  const unavailable = $derived(location === 'hub' && (!hubReady || (installations ? installation?.status !== 'ready' : provider !== 'codex')));
   const instructions: Record<ProviderId, string> = {
     codex: 'Connectez la CLI officielle avec codex login sur cet ordinateur.',
     claude: 'Connectez Claude Code avec claude auth login --claudeai. Une version proposant des quotas structurés récents est nécessaire ; un cache sans preuve de fraîcheur sera refusé.',
@@ -42,15 +45,32 @@
     let current = true;
     caps = null;
     capsError = '';
-    if (active) void backend.hubProviderCapabilities().then((result) => {
-      if (current) caps = result;
-    }).catch(() => {
-      if (current) capsError = 'Ce Hub ne fournit pas les nouvelles capacités, ou il est inaccessible. Le parcours Codex existant reste disponible.';
+    installations = null;
+    if (active) void backend.hubInstallations().then((result) => {
+      if (current) installations = result;
+    }).catch(async () => {
+      try { const result = await backend.hubProviderCapabilities(); if (current) caps = result; } catch { /* Legacy Hub or unavailable. */ }
+      if (current) capsError = 'Ce Hub ne propose pas la préparation et la connexion intégrées. Mettez-le à jour pour ajouter ces fournisseurs depuis Desktop. Le parcours Codex existant reste disponible.';
     });
     return () => { current = false; };
   });
   $effect(() => { provider; binary; profile; availability = ''; });
   $effect(() => { provider; hubSourceId = ''; });
+  $effect(() => {
+    if (location !== 'hub' || !installations?.some((p) => p.status === 'installing')) return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      try { const rows = await backend.hubInstallations(); if (current) installations = rows; }
+      catch (e) { if (current) error = errorMessage(e); }
+    }, 3000);
+    return () => { current = false; clearTimeout(timer); };
+  });
+  async function prepare() {
+    busy = true; error = '';
+    try { await backend.installHubProvider(provider); installations = await backend.hubInstallations(); }
+    catch (e) { error = errorMessage(e); }
+    finally { busy = false; }
+  }
 
   function draft(id: string): Source {
     return { id, label: label.trim() || providerOf(provider).name, provider, enabled: true, binary: binary.trim(),
@@ -66,7 +86,7 @@
   async function create(event: SubmitEvent) {
     event.preventDefault();
     if (busy || unavailable || snapshot.read_only) return;
-    busy = true; error = ''; remote = null;
+    busy = true; error = '';
     try {
       const id = crypto.randomUUID();
       const name = label.trim() || providerOf(provider).name;
@@ -78,23 +98,16 @@
         app.notify('Source enregistrée. Première lecture en cours.');
       } else if (provider === 'codex') {
         deviceSource = await backend.createHubCodexSource(id, name);
-        deviceOpen = true;
+        if (installations) { managedSource = {id, label: name, provider}; managedOpen = true; }
+        else deviceOpen = true;
         added?.(id, 'hub');
       } else {
-        remote = await backend.createHubProviderSource(id, name, provider);
+        await backend.createHubProviderSource(id, name, provider);
+        managedSource = {id, label: name, provider}; managedOpen = true;
         added?.(id, 'hub');
       }
       if (location === 'hub') app.snapshot = await backend.testHub();
       label = '';
-    } catch (e) { error = errorMessage(e); }
-    finally { busy = false; }
-  }
-  async function testRemote() {
-    if (!remote || busy) return;
-    busy = true; error = '';
-    try {
-      remote = await backend.hubProviderSource(remote.id, true);
-      app.snapshot = await backend.testHub();
     } catch (e) { error = errorMessage(e); }
     finally { busy = false; }
   }
@@ -117,11 +130,15 @@
   <p class="faint small">{location === 'local' ? instructions[provider] : 'Le Hub possède sa propre session et collecte même cet ordinateur éteint. Vos identifiants locaux ne sont pas transférés.'}</p>
   {#if location === 'hub'}
     {#if !hubReady}<p class="callout warn small">Connectez et activez d’abord votre Hub dans les réglages Hub.</p>
-    {:else if provider !== 'codex'}
+    {:else}
       {#if capsError}<p class="callout warn small">{capsError}</p>
-      {:else if caps === null}<p class="faint small" role="status">Vérification des capacités du Hub…</p>
-      {:else if !capability?.available}<p class="callout warn small">CLI absente du Hub ou fournisseur non pris en charge. L’opérateur doit installer la CLI et configurer son chemin.</p>
-      {:else}<p class="faint small">CLI trouvée. La connexion s’effectue directement dans un terminal du Hub ; Zanryo prépare le profil et teste ensuite les quotas.</p>{/if}
+      {:else if installations === null}<p class="faint small" role="status">Vérification des capacités du Hub…</p>
+      {:else if installation?.status === 'ready'}<p class="callout ok small">CLI prête sur le Hub{installation.version ? ` · ${installation.version}` : ''}. Vous pouvez connecter votre compte.</p>
+      {:else if installation?.status === 'installing'}<p class="callout small" role="status">Préparation sur le Hub… Vous pouvez fermer cette fenêtre ; l’installation continue.</p>
+      {:else if installation?.installable}
+        <p class="faint small">{installation.status === 'failed' ? 'La préparation a échoué. Vérifiez la connexion Internet et l’espace disponible sur le Hub, puis réessayez.' : 'La CLI n’est pas encore installée. Le Hub téléchargera la version officielle vérifiée et la conservera dans son stockage.'}</p>
+        <div><button class="btn" type="button" onclick={prepare} disabled={busy}>{installation.status === 'failed' ? 'Réessayer la préparation' : `Préparer ${providerOf(provider).name} sur le Hub`}</button></div>
+      {:else}<p class="callout warn small">La préparation de ce fournisseur n’est pas disponible sur l’architecture de ce Hub.</p>{/if}
     {/if}
   {/if}
   <label class="field"><span class="label">Nom de la source</span>
@@ -149,25 +166,13 @@
   {/if}
   {#if error}<p class="callout bad small selectable" role="alert">{error}</p>{/if}
   <div><button class="btn primary" disabled={busy || unavailable || snapshot.read_only || (location === 'local' && snapshot.sources.length >= 32)}>
-    <Icon name="plus" size={15} />{busy ? 'En cours…' : location === 'local' ? 'Ajouter et lire mes quotas' : 'Préparer la source Hub'}
+    <Icon name="plus" size={15} />{busy ? 'En cours…' : location === 'local' ? 'Ajouter et lire mes quotas' : 'Ajouter et connecter le compte'}
   </button></div>
 </form>
 
-{#if remote}
-  <section class="panel stack" aria-label="Connexion au fournisseur sur le Hub">
-    <h3>{remote.label} — connexion sur le Hub</h3>
-    <p class="faint small">Dans un terminal SSH, sous le même utilisateur que le Hub, exécutez cette commande. Suivez les instructions du fournisseur dans ce terminal et votre navigateur. Ne collez aucun code ou jeton dans Zanryo.</p>
-    <pre class="command selectable">{remote.login_command}</pre>
-    <p class="faint small">Cette commande est fournie par votre Hub. Elle n’est pas exécutée par Desktop.</p>
-    {#if remote.error}<p class="callout warn small">{remote.error}</p>
-    {:else if remote.enabled}<p class="callout small">Quotas reçus. La collecte autonome est activée sur le Hub.</p>
-    {:else}<p class="faint small">Collecte automatique en attente d’un premier test réussi.</p>{/if}
-    <div><button class="btn primary" type="button" onclick={testRemote} disabled={busy}>Tester la connexion et les quotas</button></div>
-  </section>
-{/if}
+<HubSourceDialog bind:open={managedOpen} source={managedSource} />
 <DeviceCode bind:open={deviceOpen} source={deviceSource} />
 
 <style>
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
-  .command { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12px; }
 </style>

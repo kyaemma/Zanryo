@@ -30,7 +30,7 @@
 <div class="stack page">
   <header class="stack" style="gap: 4px">
     <span class="eyebrow">Hub</span>
-    <h1>Votre Hub, si vous en avez un</h1>
+    <h1>Votre Hub</h1>
     <p class="muted lede">
       Un Hub auto-hébergé collecte de son côté et vous alerte même PC éteint. Zanryo Desktop reste pleinement utilisable sans lui.
       <span class="state" class:on={ready && !down} class:down>{down ? 'Hub injoignable' : ready ? 'Hub connecté' : 'Hub non connecté'}</span>

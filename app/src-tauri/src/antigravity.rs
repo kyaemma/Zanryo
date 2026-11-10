@@ -239,6 +239,7 @@ async fn run(
         .current_dir(cwd)
         .env("HOME", home)
         .env("USERPROFILE", home)
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .env_remove("ANTIGRAVITY_GEMINI_DIR")
         .env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_API_KEY")
@@ -274,8 +275,8 @@ async fn run(
                     .await
                     .map_err(|_| "Fin du processus agy inconnue.".into())
             },
-            read_output(stdout),
-            read_output(stderr)
+            read_output(stdout, false),
+            read_output(stderr, args.first() == Some(&"-p"))
         )
     };
     let result = tokio::select! {
@@ -302,17 +303,32 @@ async fn stop_child(child: &mut Child) {
     let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
 }
 
-async fn read_output(reader: impl AsyncReadExt + Unpin) -> Result<Vec<u8>> {
+async fn read_output(reader: impl AsyncReadExt + Unpin, detect_sign_in: bool) -> Result<Vec<u8>> {
+    const SIGN_IN_PROMPT: &[u8] = b"Authentication required. Please visit the URL to log in:";
+    let mut reader = reader.take((OUTPUT_LIMIT + 1) as u64);
     let mut bytes = Vec::new();
-    reader
-        .take((OUTPUT_LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(|_| "Lecture de la sortie agy impossible.")?;
-    if bytes.len() > OUTPUT_LIMIT {
-        return Err("Sortie agy trop volumineuse.".into());
+    loop {
+        let from = bytes.len().saturating_sub(SIGN_IN_PROMPT.len() - 1);
+        if reader
+            .read_buf(&mut bytes)
+            .await
+            .map_err(|_| "Lecture de la sortie agy impossible.")?
+            == 0
+        {
+            return Ok(bytes);
+        }
+        if bytes.len() > OUTPUT_LIMIT {
+            return Err("Sortie agy trop volumineuse.".into());
+        }
+        if detect_sign_in
+            && bytes[from..]
+                .windows(SIGN_IN_PROMPT.len())
+                .any(|window| window == SIGN_IN_PROMPT)
+        {
+            // A fresh agy profile can wait indefinitely for browser sign-in.
+            return Err(AUTH_REQUIRED.into());
+        }
     }
-    Ok(bytes)
 }
 
 pub async fn collect(
@@ -366,6 +382,21 @@ pub async fn collect(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn login_prompt_interrupts_quota_read_before_eof() {
+        use tokio::io::AsyncWriteExt;
+        let (mut writer, reader) = tokio::io::duplex(128);
+        writer
+            .write_all(b"Authentication required. Please visit the URL to log in:\n")
+            .await
+            .unwrap();
+        let error = tokio::time::timeout(Duration::from_secs(1), read_output(reader, true))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error, AUTH_REQUIRED);
+    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]

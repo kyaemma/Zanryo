@@ -58,12 +58,31 @@ done
 			t.Fatalf("invalid settings: %d", got)
 		}
 	}
+	initial, err := svc.managedDetail(space, x.ID)
+	if err != nil || initial.Ready || initial.Enabled || initial.Paused {
+		t.Fatalf("unexpected initial state: %+v %v", initial, err)
+	}
+	if got := call("PATCH", path, map[string]any{"enabled": false}); got != 200 {
+		t.Fatalf("pause before first read: %d", got)
+	}
+	w := handlerCall(svc.Handler(), "GET", path, key, nil)
+	var paused managedDetail
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &paused) != nil || !paused.Paused || paused.Ready || paused.Enabled {
+		t.Fatalf("pause state before first read: %d %s", w.Code, w.Body.String())
+	}
 	if got := call("POST", path+"/test", nil); got != 200 {
 		t.Fatalf("quota test: %d", got)
 	}
 	d, err := svc.managedDetail(space, x.ID)
-	if err != nil || !d.Enabled || !d.Ready {
-		t.Fatalf("not ready: %+v %v", d, err)
+	if err != nil || d.Enabled || !d.Ready || !d.Paused {
+		t.Fatalf("manual test changed pause: %+v %v", d, err)
+	}
+	if got := call("PATCH", path, map[string]any{"enabled": true}); got != 200 {
+		t.Fatalf("enable after first read: %d", got)
+	}
+	d, err = svc.managedDetail(space, x.ID)
+	if err != nil || !d.Enabled || !d.Ready || d.Paused {
+		t.Fatalf("not enabled: %+v %v", d, err)
 	}
 	if got := call("POST", path+"/test", nil); got != 429 {
 		t.Fatalf("test not rate limited: %d", got)

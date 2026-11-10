@@ -171,17 +171,18 @@ func (s *Service) startProviderLogin(x providerSource) (providerLoginView, int) 
 	s.providerLoginStarts[x.space] = append(recent, now)
 	ttl := 15 * time.Minute
 	if x.Provider == "antigravity" {
-		ttl = 2 * time.Minute
+		ttl = 10 * time.Minute
 	}
 	if x.Provider == "claude" {
 		ttl = 10 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ttl)
+	deadline, _ := ctx.Deadline()
 	flow := "code"
 	if x.Provider == "grok" {
 		flow = "device"
 	}
-	a := &providerLoginAttempt{view: providerLoginView{State: "starting", Flow: flow}, cancel: cancel, active: true}
+	a := &providerLoginAttempt{view: providerLoginView{State: "starting", Flow: flow, ExpiresAt: deadline.UTC().Format(time.RFC3339Nano)}, cancel: cancel, active: true}
 	if x.alias != "" {
 		s.setManagedVerified(x.space, x.ID, false)
 	}
@@ -211,7 +212,7 @@ func (s *Service) StopProviderLogins() {
 	s.providerLoginClosed = true
 	for _, a := range s.providerLogins {
 		if a.active {
-			a.view = providerLoginView{State: "cancelling", Flow: a.view.Flow}
+			a.view = providerLoginView{State: "cancelling", Flow: a.view.Flow, ExpiresAt: a.view.ExpiresAt}
 			a.cancel()
 		}
 	}
@@ -291,7 +292,7 @@ func (s *Service) runProviderLogin(ctx context.Context, x providerSource, home, 
 					if x.Provider == "grok" {
 						state = "pending"
 					}
-					a.view = providerLoginView{State: state, Flow: a.view.Flow, URL: link, Code: code}
+					a.view = providerLoginView{State: state, Flow: a.view.Flow, URL: link, Code: code, ExpiresAt: a.view.ExpiresAt}
 					seen = true
 				}
 				s.providerLoginMu.Unlock()
@@ -518,7 +519,7 @@ func (s *Service) providerLoginRoutes(mux *http.ServeMux) {
 			http.Error(w, "no login in progress", 409)
 			return
 		}
-		a.view = providerLoginView{State: "cancelling", Flow: a.view.Flow}
+		a.view = providerLoginView{State: "cancelling", Flow: a.view.Flow, ExpiresAt: a.view.ExpiresAt}
 		a.cancel()
 		v := a.view
 		s.providerLoginMu.Unlock()
@@ -554,7 +555,7 @@ func (s *Service) providerLoginRoutes(mux *http.ServeMux) {
 		_ = a.input.Close()
 		a.input = nil
 		a.submitted = true
-		a.view = providerLoginView{State: "finalizing", Flow: a.view.Flow}
+		a.view = providerLoginView{State: "finalizing", Flow: a.view.Flow, ExpiresAt: a.view.ExpiresAt}
 		v := a.view
 		s.providerLoginMu.Unlock()
 		write(w, v)

@@ -17,6 +17,7 @@ type managedDetail struct {
 	Provider        string `json:"provider"`
 	Enabled         bool   `json:"enabled"`
 	Ready           bool   `json:"ready"`
+	Paused          bool   `json:"paused"`
 	IntervalMinutes int    `json:"interval_minutes"`
 	LastObserved    string `json:"last_observed,omitempty"`
 	LastAttempt     string `json:"last_attempt,omitempty"`
@@ -36,6 +37,7 @@ func (s *Service) managedDetail(space, id string) (managedDetail, error) {
       WHERE src.space=? AND src.id=? AND sp.revoked=0 AND (c.source IS NOT NULL OR p.source IS NOT NULL)`, space, id).Scan(&d.ID, &d.Label, &d.Provider, &configured, &interval, &d.LastObserved, &d.LastAttempt, &d.Error, &authenticated)
 	d.Ready = authenticated && d.LastObserved != ""
 	d.Enabled = configured && d.Ready
+	d.Paused = !configured
 	d.IntervalMinutes = interval
 	if interval == 0 {
 		d.IntervalMinutes = int(s.C.Interval / time.Minute)

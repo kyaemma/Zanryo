@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -255,13 +254,17 @@ func (s *Service) collectProvider(ctx context.Context, x providerSource) error {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var obs Observation
+	binary, err := s.providerExecutable(x.Provider)
+	if err != nil {
+		return errors.New("provider CLI unavailable")
+	}
 	switch x.Provider {
 	case "claude":
-		obs, err = collectClaudeStructured(cctx, s.C.ClaudeBinary, dir)
+		obs, err = collectClaudeStructured(cctx, binary, dir)
 	case "grok":
-		obs, err = collectGrok(cctx, s.C.GrokBinary, dir)
+		obs, err = collectGrok(cctx, binary, dir)
 	case "antigravity":
-		obs, err = collectAntigravity(cctx, s.C.AntigravityBinary, dir)
+		obs, err = collectAntigravity(cctx, binary, dir)
 	default:
 		err = errors.New("provider unsupported")
 	}
@@ -315,6 +318,9 @@ func (s *Service) pollProviders(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !s.managedDue(id[0], id[1]) {
+			continue
+		}
 		if x, e := s.Store.providerSource(id[0], id[1]); e == nil {
 			_ = s.collectProvider(ctx, x)
 		}
@@ -335,7 +341,7 @@ func (s *Service) providerRoutes(mux *http.ServeMux) {
 		}
 		out := []capability{}
 		for _, p := range []string{"claude", "antigravity", "grok"} {
-			_, err := exec.LookPath(providerBinary(s.C, p))
+			_, err := s.providerExecutable(p)
 			out = append(out, capability{p, err == nil, "terminal"})
 		}
 		write(w, out)

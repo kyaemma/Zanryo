@@ -64,7 +64,7 @@ func OpenStore(path string) (*Store, error) {
 		return fail(e)
 	}
 	const appID = 1514234447
-	if !((version == 0 && app == 0 && tables == 0) || ((version >= 3 && version <= 9) && app == appID)) {
+	if !((version == 0 && app == 0 && tables == 0) || ((version >= 3 && version <= 10) && app == appID)) {
 		return fail(errors.New("incompatible database schema; stop the hub and manually reset its database after backup if desired"))
 	}
 	if _, e = db.Exec("PRAGMA journal_mode=WAL"); e != nil {
@@ -201,8 +201,22 @@ PRAGMA user_version=8;`)
 			return fail(err)
 		}
 	}
+	if version <= 9 {
+		tx, err := db.Begin()
+		if err != nil {
+			return fail(err)
+		}
+		if _, err = tx.Exec(`CREATE TABLE managed_source_settings (space TEXT NOT NULL, source TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), interval_minutes INTEGER NOT NULL DEFAULT 0 CHECK(interval_minutes=0 OR interval_minutes BETWEEN 5 AND 1440), PRIMARY KEY(space,source), FOREIGN KEY(space,source) REFERENCES sources(space,id)); PRAGMA user_version=10;`); err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+		if err = tx.Commit(); err != nil {
+			return fail(err)
+		}
+	}
 	// Fail closed on malformed or partially initialized databases as well as old versions.
 	for _, q := range []string{
+		"SELECT space,source,enabled,interval_minutes FROM managed_source_settings LIMIT 0",
 		"SELECT name,value FROM meta LIMIT 0", "SELECT id,digest,label,created_at,revoked FROM spaces LIMIT 0",
 		"SELECT space,id,label,provider,origin,last_observed,last_event,last_attempt,error FROM sources LIMIT 0",
 		"SELECT space,source,event,digest FROM events LIMIT 0", "SELECT id,space,source,event,metric,observed_at,data FROM measurements LIMIT 0",
@@ -322,6 +336,7 @@ func (s *Store) IdentityAlias(space, identity string) (string, error) {
 }
 
 type Source struct {
+	Enabled      *bool  `json:"enabled,omitempty"`
 	ID           string `json:"id"`
 	Label        string `json:"label"`
 	Provider     string `json:"provider"`
@@ -332,7 +347,7 @@ type Source struct {
 }
 
 func (s *Store) Sources(space string) ([]Source, error) {
-	rows, e := s.db.Query("SELECT id,label,provider,origin,last_observed,last_attempt,error FROM sources WHERE space=? ORDER BY id", space)
+	rows, e := s.db.Query("SELECT src.id,src.label,src.provider,src.origin,src.last_observed,src.last_attempt,src.error,cfg.enabled FROM sources src LEFT JOIN managed_source_settings cfg ON cfg.space=src.space AND cfg.source=src.id WHERE src.space=? ORDER BY src.id", space)
 	if e != nil {
 		return nil, e
 	}
@@ -340,7 +355,7 @@ func (s *Store) Sources(space string) ([]Source, error) {
 	out := []Source{}
 	for rows.Next() {
 		var x Source
-		if e = rows.Scan(&x.ID, &x.Label, &x.Provider, &x.Origin, &x.LastObserved, &x.LastAttempt, &x.Error); e != nil {
+		if e = rows.Scan(&x.ID, &x.Label, &x.Provider, &x.Origin, &x.LastObserved, &x.LastAttempt, &x.Error, &x.Enabled); e != nil {
 			return nil, e
 		}
 		out = append(out, x)
@@ -478,7 +493,7 @@ type Status struct {
 }
 
 func (s *Store) Latest(space, source string, stale time.Duration) ([]Status, error) {
-	rows, e := s.db.Query(`SELECT m.data,s.last_observed,s.last_attempt,s.error,m.event,s.last_event FROM measurements m JOIN sources s ON s.space=m.space AND s.id=m.source WHERE m.space=? AND (?='' OR m.source=?) AND m.id=(SELECT m2.id FROM measurements m2 WHERE m2.space=m.space AND m2.source=m.source AND m2.metric=m.metric ORDER BY m2.observed_at DESC,m2.id DESC LIMIT 1) ORDER BY m.source,m.metric`, space, source, source)
+	rows, e := s.db.Query(`SELECT m.data,s.last_observed,s.last_attempt,s.error,m.event,s.last_event,COALESCE(cfg.interval_minutes,0),COALESCE(cfg.enabled,1) FROM measurements m JOIN sources s ON s.space=m.space AND s.id=m.source LEFT JOIN managed_source_settings cfg ON cfg.space=s.space AND cfg.source=s.id WHERE m.space=? AND (?='' OR m.source=?) AND m.id=(SELECT m2.id FROM measurements m2 WHERE m2.space=m.space AND m2.source=m.source AND m2.metric=m.metric ORDER BY m2.observed_at DESC,m2.id DESC LIMIT 1) ORDER BY m.source,m.metric`, space, source, source)
 	if e != nil {
 		return nil, e
 	}
@@ -486,7 +501,9 @@ func (s *Store) Latest(space, source string, stale time.Duration) ([]Status, err
 	out := []Status{}
 	for rows.Next() {
 		var data, last, at, problem, event, lastEvent string
-		if e = rows.Scan(&data, &last, &at, &problem, &event, &lastEvent); e != nil {
+		var interval int
+		var enabled bool
+		if e = rows.Scan(&data, &last, &at, &problem, &event, &lastEvent, &interval, &enabled); e != nil {
 			return nil, e
 		}
 		var m Measurement
@@ -494,7 +511,11 @@ func (s *Store) Latest(space, source string, stale time.Duration) ([]Status, err
 			return nil, e
 		}
 		status := "ok"
-		if problem != "" || event != lastEvent || time.Since(m.CollectedAt) > stale || !m.CollectedAt.Equal(mustTime(last)) || (m.ResetsAt != nil && !time.Now().Before(*m.ResetsAt)) {
+		freshFor := stale
+		if interval > 0 {
+			freshFor = 2 * time.Duration(interval) * time.Minute
+		}
+		if !enabled || problem != "" || event != lastEvent || time.Since(m.CollectedAt) > freshFor || !m.CollectedAt.Equal(mustTime(last)) || (m.ResetsAt != nil && !time.Now().Before(*m.ResetsAt)) {
 			status = "stale"
 		}
 		out = append(out, Status{m, status, problem, at})

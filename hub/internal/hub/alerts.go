@@ -15,6 +15,9 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 	if !s.Store.Active(space) {
 		return
 	}
+	if !s.Store.collectionEnabled(space, m.Source) {
+		return
+	}
 	c, _, e := s.effectiveAlerts(space)
 	if e != nil {
 		log.Print("alert settings unavailable")

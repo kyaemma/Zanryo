@@ -32,6 +32,9 @@ func TestGrokBilling(t *testing.T) {
 }
 
 func TestGrokIdentity(t *testing.T) {
+	if _, err := grokIdentity(json.RawMessage(`{"methodId":null,"principalId":null}`)); err == nil || err.Error() != "grok subscription session missing or expired" {
+		t.Fatalf("missing session reported as %v", err)
+	}
 	for _, s := range []string{`{"methodId":"cached_token"}`, `{"methodId":"xai.api_key","principalId":"p"}`} {
 		if _, err := grokIdentity(json.RawMessage(s)); err == nil {
 			t.Fatal("accepted unverified identity")

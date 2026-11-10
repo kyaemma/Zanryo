@@ -22,6 +22,7 @@ import (
 )
 
 type Config struct {
+	ProviderToolsDir                                                                                               string
 	ProviderDataDir, AntigravityBinary, GrokBinary                                                                 string
 	Listen, DB, CodexBinary, CodexSpace, CodexSource, CodexLabel, AlertSpace, Discord, TelegramToken, TelegramChat string
 	CodexSocket                                                                                                    string
@@ -93,6 +94,7 @@ func ConfigFromEnv() (Config, error) {
 	c.AlertRenderer = os.Getenv("HUB_ALERT_RENDERER")
 	c.AlertKeyFile = env("HUB_ALERT_KEY_FILE", c.DB+".alerts.key")
 	c.ProviderDataDir = env("HUB_PROVIDER_DATA_DIR", c.DB+".providers")
+	c.ProviderToolsDir = env("HUB_PROVIDER_TOOLS_DIR", c.DB+".tools")
 	c.AntigravityBinary = env("HUB_ANTIGRAVITY_BINARY", "agy")
 	c.GrokBinary = env("HUB_GROK_BINARY", "grok")
 	c.ClaudeBinary = env("HUB_CLAUDE_BINARY", "claude")
@@ -166,6 +168,12 @@ func ConfigFromEnv() (Config, error) {
 }
 
 type Service struct {
+	provision                     provisionState
+	providerLoginMu               sync.Mutex
+	providerLogins                map[string]*providerLoginAttempt
+	providerLoginStarts           map[string][]time.Time
+	providerLoginWG               sync.WaitGroup
+	providerLoginClosed           bool
 	C                             Config
 	Store                         *Store
 	Client                        *http.Client
@@ -176,6 +184,7 @@ type Service struct {
 	providerIdentityMu            sync.Mutex
 	managedMu                     sync.RWMutex
 	managedVerified               map[string]bool
+	managedPolled                 map[string]bool
 	deviceMu                      sync.Mutex
 	devices                       map[string]*deviceAttempt
 	deviceStarts                  map[string][]time.Time
@@ -206,6 +215,9 @@ type contextKey struct{}
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.providerRoutes(mux)
+	s.provisionRoutes(mux)
+	s.providerLoginRoutes(mux)
+	s.managementRoutes(mux)
 	write := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -376,17 +388,21 @@ func (o InputObservation) Measurements(now time.Time) ([]Measurement, error) {
 	return out, nil
 }
 func (s *Service) Run(ctx context.Context) {
+	var nextLegacy time.Time
 	for {
-		if s.C.Enabled {
-			s.poll(ctx)
-		}
-		if s.C.ClaudeEnabled {
-			s.pollClaude(ctx)
+		if !time.Now().Before(nextLegacy) {
+			if s.C.Enabled {
+				s.poll(ctx)
+			}
+			if s.C.ClaudeEnabled {
+				s.pollClaude(ctx)
+			}
+			nextLegacy = time.Now().Add(s.C.Interval + time.Duration(rand.Int64N(max(1, int64(s.C.Interval/10)))))
 		}
 		s.pollManaged(ctx)
 		s.pollProviders(ctx)
 		s.retryAlerts(ctx)
-		timer := time.NewTimer(s.C.Interval + time.Duration(rand.Int64N(int64(s.C.Interval/10)+1)))
+		timer := time.NewTimer(30 * time.Second)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

@@ -312,12 +312,12 @@ func TestV7ToV8AlertRuleRebaseMigration(t *testing.T) {
 	alertPatch(t, s, key, map[string]any{"discord_webhook": discordA})
 	ingestAlert(t, s, key, "old-high", 90)
 	// Only this test's disposable SQLite database is downgraded to a V7 fixture.
-	if _, err := s.Store.db.Exec("DROP TABLE managed_providers; DROP TABLE activity_failures; DROP TABLE activity_events; DROP TABLE activity_spaces; DROP TABLE source_alert_rules; PRAGMA user_version=7"); err != nil {
+	if _, err := s.Store.db.Exec("DROP TABLE managed_source_settings; DROP TABLE managed_providers; DROP TABLE activity_failures; DROP TABLE activity_events; DROP TABLE activity_spaces; DROP TABLE source_alert_rules; PRAGMA user_version=7"); err != nil {
 		t.Fatal(err)
 	}
 	reopenImageService(t, s)
 	var version int
-	if err := s.Store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+	if err := s.Store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
 		t.Fatal("migration", version, err)
 	}
 	setRebaseRule(t, s, key, "desktop", true, 95)

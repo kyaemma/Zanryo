@@ -140,7 +140,11 @@ printf '%s\n' "{\"id\":4,\"result\":{\"account\":{\"type\":\"chatgpt\",\"email\"
 	if err = os.WriteFile(filepath.Join(ha, "identity"), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	svc.pollManaged(context.Background())
+	x, err := s.managedSource(a, "same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.collectManaged(context.Background(), x)
 	rows, err := s.Latest(a, "same", 2*time.Hour)
 	if err != nil || len(rows) != 1 || rows[0].Status != "stale" || !strings.Contains(rows[0].Error, "identity changed") {
 		t.Fatal(rows, err)
@@ -148,6 +152,10 @@ printf '%s\n' "{\"id\":4,\"result\":{\"account\":{\"type\":\"chatgpt\",\"email\"
 	hist, err = s.History(a, "same", 100)
 	if err != nil || len(hist) != 2 {
 		t.Fatal("identity switch wrote history", err)
+	}
+	beforeRevoke, err := s.History(b, "", 100)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err = s.Revoke(b); err != nil {
 		t.Fatal(err)
@@ -157,7 +165,7 @@ printf '%s\n' "{\"id\":4,\"result\":{\"account\":{\"type\":\"chatgpt\",\"email\"
 		t.Fatal("revoked key accepted")
 	}
 	hist, err = s.History(b, "", 100)
-	if err != nil || len(hist) != 3 {
+	if err != nil || len(hist) != len(beforeRevoke) {
 		t.Fatal("revoked space collected", len(hist), err)
 	}
 }
@@ -174,7 +182,7 @@ func TestManagedMigrationAndInsecureHome(t *testing.T) {
 	if w := handlerCall(svcOld.Handler(), "POST", "/v1/observations", key, input("old", "old", "codex", time.Now().UTC(), 34)); w.Code != 200 {
 		t.Fatal("failed to seed history", w.Code)
 	}
-	if _, err = s.db.Exec("DROP TABLE managed_providers; DROP TABLE activity_failures; DROP TABLE activity_events; DROP TABLE activity_spaces; DROP TABLE source_alert_rules; ALTER TABLE alerts DROP COLUMN exhausted; DROP TABLE alert_test_limits; DROP TABLE alert_settings; DROP TABLE managed_codex; PRAGMA user_version=3"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE managed_source_settings; DROP TABLE managed_providers; DROP TABLE activity_failures; DROP TABLE activity_events; DROP TABLE activity_spaces; DROP TABLE source_alert_rules; ALTER TABLE alerts DROP COLUMN exhausted; DROP TABLE alert_test_limits; DROP TABLE alert_settings; DROP TABLE managed_codex; PRAGMA user_version=3"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

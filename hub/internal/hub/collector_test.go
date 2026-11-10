@@ -82,7 +82,11 @@ func TestCollectorQuotaMismatchDoesNotPublish(t *testing.T) {
 			}
 			poll := func() {
 				if managed {
-					svc.pollManaged(context.Background())
+					x, err := s.managedSource(space, "local")
+					if err != nil {
+						t.Fatal(err)
+					}
+					svc.collectManaged(context.Background(), x)
 				} else {
 					svc.poll(context.Background())
 				}

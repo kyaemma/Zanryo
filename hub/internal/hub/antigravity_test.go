@@ -80,6 +80,7 @@ func TestCollectAntigravityGuards(t *testing.T) {
 				t.Fatal(err)
 			}
 			script := "#!/bin/sh\n" +
+				"[ \"${AGY_CLI_DISABLE_AUTO_UPDATE:-}\" = true ] || exit 4\n" +
 				"if [ \"$1\" = --version ]; then printf '%s\\n' '" + tt.version + "'; exit 0; fi\n" +
 				"[ \"$*\" = '-p /usage --output-format json' ] || exit 2\n" +
 				"[ -z \"${GEMINI_API_KEY:-}\" ] || exit 3\n" +
@@ -116,6 +117,21 @@ func TestRunAgyBounds(t *testing.T) {
 	defer stop()
 	if _, err := runAgy(short, "/bin/sh", dir, dir, "-c", "sleep 10"); err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("deadline: %v", err)
+	}
+}
+
+func TestAgyQuotaReadStopsOnLoginPrompt(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agy")
+	const script = "#!/bin/sh\nprintf '%s\\n' 'Authentication required. Please visit the URL to log in:' >&2\nsleep 10\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if _, err := runAgy(ctx, bin, dir, dir, "-p", "/usage", "--output-format", "json"); err != errAgyAuth || time.Since(start) >= 2*time.Second {
+		t.Fatalf("expected immediate authentication error, got %v after %s", err, time.Since(start))
 	}
 }
 

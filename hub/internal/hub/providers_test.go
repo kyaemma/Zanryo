@@ -222,7 +222,7 @@ func TestProviderMigrationPreservesObservations(t *testing.T) {
 	if w := handlerCall(svc.Handler(), "POST", "/v1/observations", key, input("old-event", "old-source", "codex", time.Now().UTC(), 34)); w.Code != 200 {
 		t.Fatalf("seed: %d", w.Code)
 	}
-	if _, err = s.db.Exec("DROP TABLE managed_providers; PRAGMA user_version=8"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE managed_source_settings; DROP TABLE managed_providers; PRAGMA user_version=8"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -238,7 +238,7 @@ func TestProviderMigrationPreservesObservations(t *testing.T) {
 		t.Fatalf("migration lost observation: %v %v", rows, err)
 	}
 	var version int
-	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
 		t.Fatalf("migration version %d: %v", version, err)
 	}
 }

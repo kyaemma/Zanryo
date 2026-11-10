@@ -192,7 +192,10 @@ func parseClaudeUsageResponse(data []byte, now time.Time) ([]Measurement, error)
 	if json.Unmarshal(data, &body) != nil {
 		return nil, errors.New("Claude structured quota response invalid")
 	}
-	if !body.Available || body.Limits == nil || len(body.Limits.Rows) == 0 {
+	if !body.Available {
+		return nil, errors.New("Claude subscription quota access unavailable for this profile")
+	}
+	if body.Limits == nil || len(body.Limits.Rows) == 0 {
 		// Claude 2.1.289 strips limits[] when it seeds the response from
 		// stale data. Legacy five_hour / seven_day fields have no such signal.
 		return nil, errors.New("Claude current subscription quota rows unavailable")

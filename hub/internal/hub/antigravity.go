@@ -177,9 +177,11 @@ func parseAgyUsage(data []byte, now time.Time) ([]Measurement, error) {
 }
 
 type agyOutput struct {
-	data     bytes.Buffer
-	stop     context.CancelFunc
-	overflow bool
+	data         bytes.Buffer
+	stop         context.CancelFunc
+	overflow     bool
+	detectSignIn bool
+	signInPrompt bool
 }
 
 func (b *agyOutput) Write(p []byte) (int, error) {
@@ -188,7 +190,14 @@ func (b *agyOutput) Write(p []byte) (int, error) {
 		b.stop()
 		return 0, errors.New("Antigravity CLI output too large")
 	}
-	return b.data.Write(p)
+	const prompt = "Authentication required. Please visit the URL to log in:"
+	from := max(0, b.data.Len()-len(prompt)+1)
+	n, err := b.data.Write(p)
+	if b.detectSignIn && bytes.Contains(b.data.Bytes()[from:], []byte(prompt)) {
+		b.signInPrompt = true
+		b.stop()
+	}
+	return n, err
 }
 
 func runAgy(ctx context.Context, binary, home, dir string, args ...string) ([]byte, error) {
@@ -196,7 +205,7 @@ func runAgy(ctx context.Context, binary, home, dir string, args ...string) ([]by
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, binary, args...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "LANG=C.UTF-8", "TZ=UTC"}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "LANG=C.UTF-8", "TZ=UTC", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	killGroup := func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -207,7 +216,8 @@ func runAgy(ctx context.Context, binary, home, dir string, args ...string) ([]by
 	}
 	cmd.Cancel = killGroup
 	cmd.WaitDelay = 250 * time.Millisecond
-	stdout, stderr := &agyOutput{stop: cancel}, &agyOutput{stop: cancel}
+	stdout := &agyOutput{stop: cancel}
+	stderr := &agyOutput{stop: cancel, detectSignIn: len(args) > 0 && args[0] == "-p"}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Start()
 	if err == nil {
@@ -217,6 +227,9 @@ func runAgy(ctx context.Context, binary, home, dir string, args ...string) ([]by
 	}
 	if stdout.overflow || stderr.overflow {
 		return nil, errors.New("Antigravity CLI output too large")
+	}
+	if stderr.signInPrompt {
+		return nil, errAgyAuth
 	}
 	if err != nil {
 		if diagnosis := agyDiagnosis(stderr.data.String() + "\n" + stdout.data.String()); diagnosis != nil {

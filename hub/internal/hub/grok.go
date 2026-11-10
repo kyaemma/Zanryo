@@ -23,7 +23,16 @@ func grokIdentity(data json.RawMessage) (string, error) {
 		Principal string `json:"principalId"`
 		Team      string `json:"teamId"`
 	}
-	if json.Unmarshal(data, &v) != nil || v.Method != "cached_token" || strings.TrimSpace(v.Principal) == "" || len(v.Principal) > 1024 || len(v.Team) > 1024 {
+	if json.Unmarshal(data, &v) != nil {
+		return "", errors.New("grok authentication response invalid")
+	}
+	if v.Method == "" {
+		return "", errors.New("grok subscription session missing or expired")
+	}
+	if v.Method != "cached_token" {
+		return "", errors.New("grok subscription session required; API or unknown authentication rejected")
+	}
+	if strings.TrimSpace(v.Principal) == "" || len(v.Principal) > 1024 || len(v.Team) > 1024 {
 		return "", errors.New("grok subscription identity unavailable")
 	}
 	id, _ := json.Marshal([]string{"grok", v.Principal, v.Team})
@@ -114,9 +123,23 @@ func collectGrok(ctx context.Context, binary, profileDir string) (Observation, e
 	if binary == "" || !filepath.IsAbs(profileDir) {
 		return Observation{}, errors.New("grok binary or profile invalid")
 	}
+	binary, err := exec.LookPath(binary)
+	if err != nil {
+		return Observation{}, errors.New("grok binary unavailable")
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		return Observation{}, errors.New("grok binary path invalid")
+	}
+	work, err := os.MkdirTemp("", "zanryo-grok-")
+	if err != nil {
+		return Observation{}, errors.New("grok work directory unavailable")
+	}
+	defer os.RemoveAll(work)
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "agent", "--no-leader", "stdio")
+	cmd.Dir = work
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + profileDir, "GROK_HOME=" + profileDir, "GROK_DISABLE_AUTOUPDATER=1", "LANG=C.UTF-8", "TZ=UTC"}
 	cmd.Stderr = io.Discard

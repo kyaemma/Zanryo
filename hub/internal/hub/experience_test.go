@@ -88,7 +88,7 @@ func TestActivityTransitionsDeduplicationIsolationAndPersistence(t *testing.T) {
 		t.Fatalf("collection transition: %+v %v", events, err)
 	}
 	var version int
-	if err := svc.Store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+	if err := svc.Store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
 		t.Fatal("migration")
 	}
 	// Reopen the same actual database; no service or GUI owns the journal.

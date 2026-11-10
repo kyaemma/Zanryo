@@ -157,6 +157,8 @@ func (s *Service) deviceFinish(a *deviceAttempt, state, msg string) {
 
 // Close cancels active login processes and waits for them before the store closes.
 func (s *Service) Close() {
+	s.StopProviderLogins()
+	s.closeProvisioning()
 	s.deviceMu.Lock()
 	s.deviceClosed = true
 	for _, a := range s.devices {
@@ -183,7 +185,12 @@ func (s *Service) runDevice(ctx context.Context, space string, x managedSource, 
 		return
 	}
 	defer os.RemoveAll(stage)
-	cmd := exec.CommandContext(ctx, s.C.CodexBinary, "login", "--device-auth", "-c", `cli_auth_credentials_store="file"`)
+	binary, err := s.providerExecutable("codex")
+	if err != nil {
+		finish("failed", "Codex CLI unavailable")
+		return
+	}
+	cmd := exec.CommandContext(ctx, binary, "login", "--device-auth", "-c", `cli_auth_credentials_store="file"`)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + stage, "CODEX_HOME=" + stage, "LANG=C.UTF-8"}
 	cmd.Stdin = nil
 	cmd.Stderr = io.Discard
@@ -321,7 +328,11 @@ waitPrompt:
 func (s *Service) completeDevice(ctx context.Context, space string, x managedSource, home, stage string, a *deviceAttempt) {
 	// Verify account/workspace and quotas in the staging home before touching the old session.
 	verifyCtx, cancel := context.WithTimeout(ctx, s.C.Timeout)
-	obs, err := collectCodex(verifyCtx, s.C.CodexBinary, stage)
+	binary, err := s.providerExecutable("codex")
+	var obs Observation
+	if err == nil {
+		obs, err = collectCodex(verifyCtx, binary, stage)
+	}
 	cancel()
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

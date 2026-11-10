@@ -183,6 +183,9 @@ func (s *Service) pollManaged(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !s.managedDue(x.space, x.id) {
+			continue
+		}
 		// The legacy collector owns its configured source, even after configuration changes.
 		if s.C.Enabled && x.space == s.C.CodexSpace && x.id == s.C.CodexSource {
 			s.managedFailure(x, errors.New("source conflicts with legacy collector"))
@@ -216,7 +219,11 @@ func (s *Service) collectManaged(ctx context.Context, x managedSource) {
 	}
 	defer unlock()
 	cctx, cancel := context.WithTimeout(ctx, s.C.Timeout)
-	obs, err := collectCodex(cctx, s.C.CodexBinary, home)
+	binary, err := s.providerExecutable("codex")
+	var obs Observation
+	if err == nil {
+		obs, err = collectCodex(cctx, binary, home)
+	}
 	cancel()
 	if ctx.Err() != nil {
 		return

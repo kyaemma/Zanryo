@@ -1,9 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="branding/banner/Zanryo_Transparent_2048x682.png">
-    <source media="(prefers-color-scheme: light)" srcset="branding/banner/Zanryo_Transparent_Light_2048x682.png">
-    <img src="branding/banner/Zanryo_Transparent_Light_2048x682.png" alt="Zanryo" width="720">
-  </picture>
+  <img src="branding/banner/Zanryo_Transparent_2048x682.png#gh-dark-mode-only" alt="Zanryo" width="720">
+  <img src="branding/banner/Zanryo_Transparent_Light_2048x682.png#gh-light-mode-only" alt="Zanryo" width="720">
 </p>
 
 <p align="center">

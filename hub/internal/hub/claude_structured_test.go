@@ -25,6 +25,19 @@ func claudeStructuredFrame(body string) string {
 		`{"type":"control_response","response":{"request_id":"quota","subtype":"success","response":` + strings.ReplaceAll(body, "\n", " ") + "}}\n"
 }
 
+func TestStructuredClaudeCommandKeepsUsageFetch(t *testing.T) {
+	cmd := claudeStructuredCommand(context.Background(), "claude", "/profile", "/work")
+	env := strings.Join(cmd.Env, "\n")
+	if strings.Contains(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") {
+		t.Fatal("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC blocks get_usage rate limits")
+	}
+	for _, want := range []string{"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CONFIG_DIR=/profile"} {
+		if !strings.Contains(env, want) {
+			t.Fatalf("missing %s in Claude subprocess environment", want)
+		}
+	}
+}
+
 func TestStructuredClaudeWindows(t *testing.T) {
 	now := time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC)
 	rows, err := parseClaudeUsageStream(strings.NewReader(claudeStructuredFrame(claudeStructuredRows)), now)

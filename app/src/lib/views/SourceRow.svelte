@@ -6,15 +6,18 @@
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import ProviderMark from '$lib/ui/ProviderMark.svelte';
-  import StatusChip from '$lib/ui/StatusChip.svelte';
+  import StageChip from '$lib/ui/StageChip.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
-  import SourceIssue from '$lib/ui/SourceIssue.svelte';
+  import SourceStatus from '$lib/ui/SourceStatus.svelte';
+  import { providerOf } from '$lib/providers';
+  import { stageOf } from '$lib/sourceState';
 
   let { view }: { view: SourceView } = $props();
 
   const id = $derived(view.source.id);
   const readOnly = $derived(app.snapshot!.read_only);
   const info = $derived(localSources({ ...app.snapshot!, sources: [view] })[0]);
+  const stage = $derived(stageOf(info));
   const hubSources = $derived(app.snapshot!.remote.sources.filter((s) => s.origin === 'hub' && s.provider === (view.source.provider ?? 'codex')));
 
   let label = $state('');
@@ -86,7 +89,7 @@
         }}
       />
       <p class="faint small">
-        <StatusChip health={info.health} />
+        <StageChip {stage} />
         <span aria-hidden="true">·</span>
         {#if view.collecting}Collecte en cours…{:else}dernier essai {ago(view.last_attempt, app.now)}{/if}
         {#if view.latest}<span aria-hidden="true">·</span> mesure du {clock(view.latest.observed_at)}{/if}
@@ -99,17 +102,17 @@
     </div>
   </div>
 
-  {#if view.error}
-    <SourceIssue error={view.error} />
-  {/if}
+  <SourceStatus source={info} {stage} />
 
   <div class="row spread wrap">
     <Toggle
       checked={view.source.enabled}
-      label="Collecte activée"
-      hint={view.source.enabled ? 'Relevée selon l’intervalle des réglages.' : 'En pause : la dernière mesure est conservée, signalée comme ancienne.'}
+      label="Surveiller cette source"
+      hint={view.source.enabled
+        ? 'Zanryo tente une lecture selon l’intervalle des réglages. Une source surveillée peut quand même échouer.'
+        : 'En pause : la dernière mesure est conservée, signalée comme ancienne.'}
       disabled={readOnly || app.busy[`source:${id}`]}
-      onchange={(value) => patch((s) => (s.enabled = value), value ? 'Source activée.' : 'Source désactivée.')}
+      onchange={(value) => patch((s) => (s.enabled = value), value ? 'Surveillance reprise.' : 'Surveillance en pause.')}
     />
     <div class="row">
       <button class="btn quiet small" type="button" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
@@ -182,7 +185,7 @@
 <ConfirmDialog bind:open={confirmRemove} title="Retirer cette source ?" confirmLabel="Retirer la source" danger onconfirm={remove}>
   <p>
     <strong>{view.source.label}</strong> ne sera plus collectée et sa dernière mesure disparaîtra de l’écran. L’historique local déjà
-    enregistré et votre session Codex ne sont pas touchés.
+    enregistré et votre session {providerOf(info.provider).name} ne sont pas touchés.
   </p>
 </ConfirmDialog>
 

@@ -10,20 +10,24 @@
   type Path = 'choose' | 'local' | 'hub';
   let path = $state<Path>('choose');
 
-  const choices: { path: Path; icon: IconName; title: string; tag: string; text: string }[] = [
+  // Deux façons de faire de même valeur : les deux collectent et alertent. Seule différence réelle,
+  // ce qui se passe quand ce PC est éteint. Aucune n’est présentée comme une version réduite.
+  const choices: { path: Path; icon: IconName; title: string; text: string; gets: string[]; needs: string }[] = [
     {
       path: 'local',
-      icon: 'sources',
-      title: 'Zanryo Lite',
-      tag: 'Sur cet ordinateur',
-      text: 'Suivez vos quotas depuis les CLI connectées sur cet ordinateur. Vos relevés restent ici.',
+      icon: 'desktop',
+      title: 'Sur cet ordinateur',
+      text: 'Zanryo lit les CLI connectées ici et vous alerte tant qu’il tourne, même réduit dans la zone de notification.',
+      gets: ['Alertes', 'Collecte automatique'],
+      needs: 'Rien à installer',
     },
     {
       path: 'hub',
       icon: 'hub',
-      title: 'Zanryo Complete',
-      tag: 'Collecte continue et alertes',
-      text: 'Votre Hub auto-hébergé prépare les CLI, relève vos quotas et vous alerte même lorsque cet ordinateur est éteint.',
+      title: 'Avec un Hub',
+      text: 'Votre Hub auto-hébergé collecte aussi lorsque ce PC est éteint, et prépare les CLI pour vous.',
+      gets: ['Alertes', 'Collecte même PC éteint'],
+      needs: 'Serveur requis',
     },
   ];
 </script>
@@ -40,17 +44,20 @@
         {#if path === 'choose'}
           <section class="choose" aria-labelledby="ob-choose">
             <div class="title">
-              <h1 id="ob-choose">Comment voulez-vous utiliser Zanryo&nbsp;?</h1>
-              <p class="muted">Vous pourrez ajouter un Hub ou des sources locales plus tard.</p>
+              <h1 id="ob-choose">Comment voulez-vous suivre vos quotas&nbsp;?</h1>
+              <p class="muted">Les deux surveillent vos quotas et vous alertent. Vous pourrez passer de l’un à l’autre, ou combiner les deux, à tout moment.</p>
             </div>
 
             <div class="choices">
               {#each choices as choice (choice.path)}
                 <button type="button" class="choice" onclick={() => (path = choice.path)}>
                   <span class="ico"><Icon name={choice.icon} size={22} /></span>
-                  <span class="tag">{choice.tag}</span>
                   <strong>{choice.title}</strong>
                   <span class="text">{choice.text}</span>
+                  <span class="pills">
+                    {#each choice.gets as get (get)}<span class="pill yes"><Icon name="check" size={12} />{get}</span>{/each}
+                    <span class="pill">{choice.needs}</span>
+                  </span>
                   <span class="go" aria-hidden="true"><Icon name="chevron" size={16} /></span>
                 </button>
               {/each}
@@ -208,12 +215,26 @@
     background: var(--field);
     box-shadow: inset 0 0 0 1px var(--line);
   }
-  .tag {
-    font-size: 10.5px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--text-3);
+  .pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+    padding-right: 30px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--line-2);
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+  .pill.yes {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
   }
   strong {
     font: 600 20px/1.25 var(--font-display);

@@ -4,7 +4,7 @@
   import { percent } from '$lib/format';
   import Icon from './Icon.svelte';
 
-  let { gauge, health, now, emptyText = 'Aucun quota reçu pour l’instant' }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string } = $props();
+  let { gauge, health, now, emptyText = 'Aucun quota reçu pour l’instant', detail = false }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string; detail?: boolean } = $props();
 
   const v = $derived(describeGauge(gauge, health, now));
 </script>
@@ -14,7 +14,7 @@
     <div class="id">
       {#if gauge}
         <strong>{v.length}</strong>
-        <span class="cap mono">{gauge.bucket} · {gauge.window}</span>
+        {#if detail}<span class="cap mono">{gauge.bucket}</span>{/if}
       {:else}
         <strong>Aucune fenêtre</strong>
       {/if}

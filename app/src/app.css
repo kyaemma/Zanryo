@@ -33,6 +33,8 @@
   --warn: #e2a53b;
   --bad: #f0555e;
   --idle: #77747f;
+  /* Information neutre : le fournisseur répond sans donnée exploitable, ce n’est pas une panne. */
+  --info: #8fb4e8;
 
   --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;
   --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;

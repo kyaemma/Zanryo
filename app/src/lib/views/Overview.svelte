@@ -63,13 +63,13 @@
       <div class="stack" style="gap: 10px">
         <h2 class="big">Rien n’est encore configuré</h2>
         <p class="muted">
-          Zanryo lit les quotas de votre abonnement Codex <strong>depuis cet ordinateur</strong>, sans rien envoyer
-          ailleurs. Un Hub est facultatif.
+          Zanryo lit les quotas de vos abonnements (Codex, Claude Code, Antigravity, Grok Build) <strong>depuis cet ordinateur</strong>
+          et vous alerte tant qu’il tourne. Un Hub peut prendre le relais quand ce PC est éteint.
         </p>
       </div>
       <div class="row wrap">
-        <button class="btn primary" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />Ajouter une source locale</button>
-        <button class="btn quiet" type="button" onclick={() => go('hub')}>Connecter un Hub (facultatif)</button>
+        <button class="btn primary" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />Ajouter une source</button>
+        <button class="btn quiet" type="button" onclick={() => go('hub')}>Connecter un Hub</button>
       </div>
     </section>
   {/if}
@@ -79,7 +79,8 @@
       <div class="group-head">
         <h2 id="g-local">Sur cet ordinateur</h2>
         <p class="faint small grow">Quotas relevés via vos CLI locales · {plural(snapshot.history_count, 'mesure conservée', 'mesures conservées')}</p>
-        {#if local.length > 0}
+        <!-- Sans Hub, « Tout actualiser » fait exactement la même chose : un seul bouton. -->
+        {#if local.length > 0 && hubReady}
           <RefreshButton
             quiet
             small
@@ -89,7 +90,7 @@
             busy={!!app.busy[refreshing.local]}
             flash={app.flash[refreshing.local]}
             disabled={busy || !canCollect}
-            hint="Lance une nouvelle lecture de votre session Codex sur cet ordinateur."
+            hint="Lance une nouvelle lecture des sources de cet ordinateur."
             onclick={refreshLocal}
           />
         {/if}
@@ -122,9 +123,11 @@
     </section>
   {/if}
 
-  <section class="group" aria-labelledby="g-hub">
-    <div class="group-head">
-      <h2 id="g-hub">Via le Hub</h2>
+  {#if hubReady || hubUrlSet || total > 0}
+  <section class="group" aria-label="Hub">
+    <!-- Sans Hub, une seule ligne suffit : pas de titre de section pour un groupe vide. -->
+    <div class="group-head" class:sr-only={!hubReady}>
+      <h2>Via le Hub</h2>
       {#if hubReady}
         <p class="faint small grow">Consulté {ago(snapshot.remote.checked_at, app.now)} · relit ce que le Hub a déjà collecté</p>
         <RefreshButton
@@ -145,17 +148,17 @@
     {#if !hubReady}
       <div class="hub-off">
         <Icon name="hub" size={18} />
-        <p class="small grow">
-          <strong>Hub facultatif.</strong>
-          <span class="muted">
-            {#if !hubUrlSet}
-              Un Hub auto-hébergé collecte vos quotas en continu et alerte même PC éteint ; Zanryo fonctionne très bien sans lui.
-            {:else if !snapshot.config.hub.enabled}
-              Configuré mais désactivé : ses sources n’apparaissent pas ici.
-            {:else}
-              Activé, mais aucune clé n’est enregistrée pour cette session.
-            {/if}
-          </span>
+        <p class="small grow stack hub-text">
+          {#if !hubUrlSet}
+            <strong>Hub non connecté</strong>
+            <span class="muted">Ajoutez un Hub pour une collecte continue, même lorsque ce PC est éteint.</span>
+          {:else if !snapshot.config.hub.enabled}
+            <strong>Hub désactivé</strong>
+            <span class="muted">Ses sources n’apparaissent pas ici tant qu’il est désactivé.</span>
+          {:else}
+            <strong>Hub sans clé</strong>
+            <span class="muted">Aucune clé n’est enregistrée pour cette session.</span>
+          {/if}
         </p>
         <button class="btn small" type="button" onclick={() => go('hub')}>{hubUrlSet ? 'Ouvrir le Hub' : 'Configurer'}</button>
       </div>
@@ -201,6 +204,7 @@
       {/if}
     {/if}
   </section>
+  {/if}
 </div>
 
 <style>
@@ -279,6 +283,17 @@
   .hub-off p strong {
     color: var(--text);
     font-weight: 600;
+  }
+  .hub-text {
+    gap: 2px;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .hub-off :global(svg) {
     flex: none;

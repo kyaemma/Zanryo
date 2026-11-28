@@ -8,8 +8,9 @@
   import Gauge from './Gauge.svelte';
   import Icon from './Icon.svelte';
   import ProviderMark from './ProviderMark.svelte';
-  import StatusChip from './StatusChip.svelte';
-  import SourceIssue from './SourceIssue.svelte';
+  import StageChip from './StageChip.svelte';
+  import SourceStatus from './SourceStatus.svelte';
+  import { stageOf } from '$lib/sourceState';
 
   let {
     source,
@@ -26,6 +27,13 @@
         : 'Synchronisée depuis un Desktop',
   );
   const provider = $derived(providerOf(source.provider));
+  const stage = $derived(stageOf(source));
+  // L’identifiant d’une fenêtre n’est montré que s’il distingue deux fenêtres de même durée.
+  const shared = $derived.by(() => {
+    const seen = new Map<number, number>();
+    for (const g of source.gauges) seen.set(g.minutes, (seen.get(g.minutes) ?? 0) + 1);
+    return new Set([...seen].filter(([, n]) => n > 1).map(([m]) => m));
+  });
 </script>
 
 <section class="panel source" class:dim={source.health === 'disabled'} aria-label={source.label}>
@@ -45,6 +53,8 @@
         </button>
       </h3>
       <p class="meta">
+        <!-- Un statut n’apparaît que lorsqu’il y a quelque chose à signaler ; l’aperçu résume la fraîcheur globale. -->
+        {#if stage.kind !== 'ok'}<StageChip {stage} />{/if}
         <span>{originNote}</span>
         {#if source.hubLabel}
           <span aria-hidden="true">·</span>
@@ -61,33 +71,18 @@
       </p>
     </div>
     <div class="row">
-      {#if source.collecting}<span class="busy"><Icon name="refresh" size={14} />Collecte…</span>{/if}
-      <!-- Un statut n’apparaît que lorsqu’il y a quelque chose à signaler ; l’aperçu résume la fraîcheur globale. -->
-      {#if source.health !== 'fresh'}<StatusChip health={source.health} />{/if}
+      {#if source.collecting && stage.kind !== 'reading'}<span class="busy"><Icon name="refresh" size={14} />Collecte…</span>{/if}
       {@render actions?.()}
     </div>
   </header>
 
-  {#if source.error}
-    <SourceIssue error={source.error} />
-  {/if}
+  <SourceStatus {source} {stage} />
 
   {#if source.gauges.length > 0}
-    <div class="gauges" class:bars={prefs.gauge === 'bars'} style:--tone={provider.tone}>
+    <div class="gauges" class:bars={prefs.gauge === 'bars'} class:kept={stage.kept && !!source.error} style:--tone={provider.tone}>
       {#each source.gauges as gauge (gauge.key)}
-        <Gauge {gauge} health={source.health} {now} />
+        <Gauge {gauge} health={source.health} {now} detail={shared.has(gauge.minutes)} />
       {/each}
-    </div>
-  {:else if source.health === 'disabled'}
-    <p class="empty muted small">Source désactivée et sans mesure conservée.</p>
-  {:else if !source.error}
-    <div class="gauges" class:bars={prefs.gauge === 'bars'} style:--tone={provider.tone}>
-      <Gauge
-        gauge={null}
-        health={source.health}
-        {now}
-        emptyText={source.origin === 'local' ? 'Aucun quota lu : rien n’est affiché plutôt qu’un faux 0 %.' : 'Le Hub n’a pas encore reçu de mesure.'}
-      />
     </div>
   {/if}
 
@@ -136,9 +131,19 @@
     grid-row: 1;
     justify-content: flex-end;
   }
+  /* Le crayon reste collé au nom : une pastille d’état large ne doit pas le renvoyer à la ligne. */
   h3 {
+    display: flex;
+    align-items: center;
+    min-width: 0;
     font: 600 16px/1.3 var(--font-display);
+  }
+  h3 > span {
+    min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .rename {
+    flex: none;
   }
   /* Le crayon n'apparaît qu'au survol de la carte ou au focus clavier, mais reste toujours atteignable. */
   .rename {
@@ -171,6 +176,7 @@
   .meta {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
     font-size: 12px;
     color: var(--text-3);
@@ -191,6 +197,10 @@
     gap: 18px 34px;
     padding-top: 14px;
     border-top: 1px solid var(--line);
+  }
+  /* Ancienne mesure conservée après un échec : visible, mais en retrait. */
+  .gauges.kept {
+    opacity: 0.72;
   }
   .gauges.bars {
     flex-direction: column;

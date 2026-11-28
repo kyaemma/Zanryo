@@ -4,7 +4,7 @@
   import { percent } from '$lib/format';
   import Icon from './Icon.svelte';
 
-  let { gauge, health, now, emptyText = 'Aucun quota reçu pour l’instant' }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string } = $props();
+  let { gauge, health, now, emptyText = 'Aucun quota reçu pour l’instant', detail = false }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string; detail?: boolean } = $props();
 
   const R = 45;
   const C = 2 * Math.PI * R;
@@ -37,7 +37,7 @@
   <figcaption>
     {#if gauge}
       <strong>{v.length}</strong>
-      <span class="cap mono">{gauge.bucket} · {gauge.window}</span>
+      {#if detail}<span class="cap mono">{gauge.bucket}</span>{/if}
       <span class="reset" class:past={v.reset?.past}>{v.reset?.text}</span>
       {#if v.reset?.at}<span class="at">{v.reset.at}</span>{/if}
       {#if v.staleNote}<span class="warn">{v.staleNote}</span>{/if}

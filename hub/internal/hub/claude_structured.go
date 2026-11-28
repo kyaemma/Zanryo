@@ -34,7 +34,10 @@ func claudeStructuredCommand(ctx context.Context, binary, profile, work string, 
 	cmd.Dir = work
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + profile, "CLAUDE_CONFIG_DIR=" + profile,
-		"LANG=C.UTF-8", "TZ=UTC", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1",
+		"LANG=C.UTF-8", "TZ=UTC", "DISABLE_AUTOUPDATER=1",
+		// Targeted opt-outs only: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC also
+		// blocks the usage fetch, so get_usage returns `rate_limits: null`.
+		"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1",
 	}
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 200 * time.Millisecond

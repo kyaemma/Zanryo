@@ -116,7 +116,10 @@ impl ClaudeCli<'_> {
         command
             .args(args)
             .env_clear()
-            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            // Targeted opt-outs only: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC also blocks
+            // the usage fetch, so get_usage returns `rate_limits: null`.
+            .env("DISABLE_TELEMETRY", "1")
+            .env("DISABLE_ERROR_REPORTING", "1")
             .env("DISABLE_AUTOUPDATER", "1")
             .current_dir(self.work.path())
             .stdin(if input.is_some() {

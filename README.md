@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="branding/banner/Zanryo_Outline_2048x682.png" alt="Zanryo" width="720">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/banner/Zanryo_Transparent_2048x682.png">
+    <source media="(prefers-color-scheme: light)" srcset="branding/banner/Zanryo_Transparent_Light_2048x682.png">
+    <img src="branding/banner/Zanryo_Transparent_Light_2048x682.png" alt="Zanryo" width="720">
+  </picture>
 </p>
 
 <p align="center">

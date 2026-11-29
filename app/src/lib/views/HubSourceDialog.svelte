@@ -4,6 +4,7 @@
   import { providerOf } from '$lib/providers';
   import { ago, countdown } from '$lib/format';
   import Dialog from '$lib/ui/Dialog.svelte';
+  import CopyCode from '$lib/ui/CopyCode.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
   let { open = $bindable(false), source }: { open?: boolean; source: { id: string; label: string; provider: ProviderId } | null } = $props();
@@ -137,7 +138,7 @@
         {:else if login?.state === 'cancelling'}<p class="muted" role="status">Annulation en cours…</p>
         {:else}
           <p class="muted small">Autorisez la CLI officielle dans votre navigateur sur <strong>{browserHost}</strong>.</p>
-          {#if login?.user_code}<p class="device-code mono selectable">{login.user_code}</p><p class="hint">Saisissez ce code dans le navigateur.</p>{/if}
+          {#if login?.user_code}<div><CopyCode code={login.user_code} /></div>{/if}
           <div><button class="btn primary" onclick={browser} disabled={busy}><Icon name="link" size={15} />Ouvrir le navigateur</button></div>
           {#if login?.state === 'awaiting_code'}
             <form class="stack" onsubmit={(e) => { e.preventDefault(); void auth('complete'); }}>
@@ -195,6 +196,5 @@
 
 <style>
   .section { border-top: 1px solid var(--line); padding-top: 16px; gap: 12px; }
-  .device-code { font-size: 25px; letter-spacing: .12em; margin: 0; }
   .row { align-items: end; }
 </style>

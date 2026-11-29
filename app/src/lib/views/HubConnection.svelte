@@ -2,6 +2,7 @@
   import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { ago, plural } from '$lib/format';
+  import { normalizeHubUrl } from '$lib/hubUrl';
   import Icon from '$lib/ui/Icon.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
 
@@ -41,6 +42,11 @@
 
   async function saveSettings(event: SubmitEvent) {
     event.preventDefault();
+    url = normalizeHubUrl(url);
+    if (/^http:\/\//i.test(url) && !insecure) {
+      app.fail('Adresse en HTTP : cochez « J’accepte d’utiliser HTTP sur mon réseau local » pour l’enregistrer.');
+      return;
+    }
     await app.saveConfig(
       'hub-config',
       (config) => {
@@ -95,7 +101,7 @@
         </div>
         <label class="field">
           <span class="label">URL</span>
-          <input class="input" type="url" bind:value={url} placeholder="https://hub.exemple.fr" spellcheck="false" autocomplete="off" disabled={readOnly} />
+          <input class="input" type="text" inputmode="url" bind:value={url} onblur={() => (url = normalizeHubUrl(url))} placeholder="hub.exemple.fr ou 192.168.1.10:7007" spellcheck="false" autocomplete="off" disabled={readOnly} />
         </label>
         {#if plainHttp}
           <div class="callout warn">

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { normalizeHubUrl } from '$lib/hubUrl';
   import { backend, type Config } from '$lib/backend';
   import { app, errorMessage } from '$lib/store.svelte';
   import { plural } from '$lib/format';
@@ -56,9 +57,10 @@
 
   async function saveAddress(event: SubmitEvent) {
     event.preventDefault();
-    const value = url.trim();
+    url = normalizeHubUrl(url);
+    const value = url;
     if (!/^https?:\/\/\S+$/i.test(value)) {
-      error = 'Saisissez l’adresse complète du Hub, par exemple https://hub.exemple.fr.';
+      error = 'Saisissez l’adresse du Hub, par exemple hub.exemple.fr ou 192.168.1.10:7007.';
       return;
     }
     if (plainHttp && !insecure) {
@@ -126,10 +128,12 @@
         <span class="label">Adresse du Hub</span>
         <input
           class="input"
-          type="url"
+          type="text"
+          inputmode="url"
           bind:this={field}
           bind:value={url}
-          placeholder="https://hub.exemple.fr"
+          onblur={() => (url = normalizeHubUrl(url))}
+          placeholder="hub.exemple.fr ou 192.168.1.10:7007"
           spellcheck="false"
           autocomplete="off"
           disabled={busy}

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { backend, type Config } from '$lib/backend';
+  import { backend, type Config, type ExportedFile } from '$lib/backend';
   import { app } from '$lib/store.svelte';
-  import { plural } from '$lib/format';
+  import { ago, plural } from '$lib/format';
   import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -57,16 +57,39 @@
   let preview = $state<Config | null>(null);
   let confirmImport = $state(false);
 
+  // Dernier export, gardé sur cet ordinateur pour retrouver le fichier.
+  const LAST_EXPORT = 'zanryo.ui.last-export';
+  type LastExport = ExportedFile & { at: string };
+  function readLast(): LastExport | null {
+    try {
+      const value = JSON.parse(localStorage.getItem(LAST_EXPORT) ?? 'null');
+      return value && typeof value.path === 'string' && typeof value.name === 'string' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  let last = $state<LastExport | null>(readLast());
+
   async function doExport() {
-    const result = await app.run('export', () => backend.exportConfig());
+    const result = await app.run('export', () => backend.exportConfigFile());
     if (!result) return;
-    const url = URL.createObjectURL(new Blob([result.value], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'zanryo-config-v1.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    app.notify('Configuration exportée, sans aucun secret.');
+    last = { ...result.value, at: new Date().toISOString() };
+    try {
+      localStorage.setItem(LAST_EXPORT, JSON.stringify(last));
+    } catch {
+      /* le bloc reste affiché jusqu’à la fermeture */
+    }
+    app.notify(`Exporté dans ${result.value.folder}`);
+  }
+  const reveal = () => last && app.run('reveal', () => backend.revealExport(last!.path));
+  async function copyPath() {
+    if (!last) return;
+    try {
+      await navigator.clipboard.writeText(last.path);
+      app.notify('Chemin copié.');
+    } catch {
+      app.fail('Copie impossible : sélectionnez le chemin à la main.');
+    }
   }
   async function pickFile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -170,13 +193,28 @@
   <section class="panel group" aria-labelledby="st-data">
     <h2 id="st-data">Configuration</h2>
     <div class="line">
-      <span class="what"><strong>Sauvegarder ou transférer</strong><span class="faint small">Sources, réglages et adresse du Hub. Jamais de clé ni d’historique.</span></span>
+      <span class="what"><strong>Sauvegarder ou transférer</strong><span class="faint small">Sources, réglages et adresse du Hub, dans un fichier JSON. Jamais de clé ni d’historique.</span></span>
       <div class="row">
-        <button class="btn small" type="button" disabled={app.busy['export']} onclick={doExport}>Exporter</button>
+        <button class="btn small" type="button" disabled={app.busy['export']} onclick={doExport}><Icon name="download" size={14} />Exporter</button>
         <input bind:this={fileInput} type="file" accept=".json,application/json" hidden onchange={pickFile} />
         <button class="btn small" type="button" disabled={readOnly || app.busy['preview']} onclick={() => fileInput?.click()}>Importer…</button>
       </div>
     </div>
+    {#if last}
+      <!-- N’existe qu’après un premier export : où est parti le fichier, et comment le retrouver. -->
+      <div class="export">
+        <span class="file" aria-hidden="true"><Icon name="file" size={18} /></span>
+        <div class="what">
+          <span class="faint small">Dernier export · {ago(last.at, app.now)}</span>
+          <strong class="mono selectable name">{last.name}</strong>
+          <span class="faint small mono selectable path" title={last.path}>{last.folder}</span>
+        </div>
+        <div class="row">
+          <button class="btn small" type="button" onclick={reveal}><Icon name="folder" size={14} />Afficher dans le dossier</button>
+          <button class="btn quiet small" type="button" aria-label="Copier le chemin du fichier" title="Copier le chemin" onclick={copyPath}><Icon name="copy" size={14} /></button>
+        </div>
+      </div>
+    {/if}
   </section>
 
   <p class="faint small about">Zanryo Desktop{version ? ` v${version}` : ''} · open source</p>
@@ -313,6 +351,46 @@
     border: 3px solid var(--line-2);
     border-top-color: var(--accent);
     border-right-color: var(--accent);
+  }
+  .export {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--field);
+    flex-wrap: wrap;
+    animation: rise 0.3s var(--ease);
+  }
+  .export .file {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--accent-hi);
+    background: var(--accent-wash);
+  }
+  .export .what {
+    flex: 1 1 220px;
+  }
+  .export .name {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .export .path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
   }
   .queue {
     display: flex;

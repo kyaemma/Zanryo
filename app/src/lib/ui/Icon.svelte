@@ -24,7 +24,10 @@
     | 'desktop'
     | 'discord'
     | 'telegram'
-    | 'send';
+    | 'send'
+    | 'download'
+    | 'file'
+    | 'folder';
 </script>
 
 <script lang="ts">
@@ -109,5 +112,12 @@
     <circle cx="12" cy="12" r="2.8" />
   {:else if name === 'edit'}
     <path d="M4.5 19.5l1-4.2L16.8 4a1.9 1.9 0 0 1 2.7 2.7L8.2 18z" />
+  {:else if name === 'download'}
+    <path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" />
+  {:else if name === 'file'}
+    <path d="M14 3.5H7a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8z" />
+    <path d="M14 3.5V8h4.5M9 12.5h6M9 16h4" />
+  {:else if name === 'folder'}
+    <path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19A1.5 1.5 0 0 1 20.5 9.2V17.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" />
   {/if}
 </svg>

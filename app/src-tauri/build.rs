@@ -30,6 +30,8 @@ const COMMANDS: &[&str] = &[
     "test_hub",
     "clear_pending",
     "export_config",
+    "export_config_file",
+    "reveal_export",
     "preview_import",
     "import_config",
     "get_local_history",

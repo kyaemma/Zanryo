@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 /** All dates are RFC3339 UTC strings. Missing percentages never become zero. */
 export type ProviderId = 'codex' | 'claude' | 'antigravity' | 'grok';
+export interface ExportedFile { name: string; path: string; folder: string }
 export interface ProviderInstallation { provider: ProviderId; status: 'absent' | 'ready' | 'installing' | 'failed' | 'unsupported'; version?: string; installable: boolean; error_code?: string }
 export interface ProviderLogin { state: 'idle' | 'starting' | 'pending' | 'awaiting_code' | 'finalizing' | 'succeeded' | 'expired' | 'failed' | 'cancelling' | 'cancelled' | 'unsupported'; flow?: 'device' | 'browser' | 'code'; verification_url?: string; user_code?: string; expires_at?: string; error_code?: string }
 export interface ManagedDetail { id: string; label: string; provider: ProviderId; enabled: boolean; ready: boolean; paused?: boolean; interval_minutes: number; last_observed?: string; last_attempt?: string; error?: string }
@@ -209,6 +210,9 @@ export const backend = {
   testHub: () => invoke<Snapshot>('test_hub'),
   clearPending: () => invoke<Snapshot>('clear_pending'),
   exportConfig: () => invoke<string>('export_config'),
+  /** Écrit l’export dans Téléchargements et dit où. */
+  exportConfigFile: () => invoke<ExportedFile>('export_config_file'),
+  revealExport: (path: string) => invoke<void>('reveal_export', { path }),
   previewImport: (text: string) => invoke<Config>('preview_import', { text }),
   importConfig: (text: string, confirmed: boolean) => invoke<Snapshot>('import_config', { text, confirmed }),
   createHubCodexSource: (id: string, label: string) => invoke<HubCodexSource>('create_hub_codex_source', { id, label }),

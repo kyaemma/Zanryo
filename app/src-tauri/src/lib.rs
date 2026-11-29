@@ -327,6 +327,79 @@ async fn export_config(runtime: State<'_, Arc<Runtime>>) -> Result<String> {
     serde_json::to_string_pretty(&runtime.state.lock().await.data.config)
         .map_err(|_| "Export impossible.".into())
 }
+/// Fichier d’export écrit dans le dossier Téléchargements : l’interface sait où il est parti.
+#[derive(serde::Serialize)]
+struct ExportedFile {
+    name: String,
+    path: String,
+    folder: String,
+}
+
+fn export_folder(app: &AppHandle) -> Result<std::path::PathBuf> {
+    app.path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .map_err(|_| "Dossier Téléchargements introuvable.".into())
+}
+
+#[tauri::command]
+async fn export_config_file(app: AppHandle, runtime: State<'_, Arc<Runtime>>) -> Result<ExportedFile> {
+    let text = serde_json::to_string_pretty(&runtime.state.lock().await.data.config)
+        .map_err(|_| "Export impossible.")?;
+    let folder = export_folder(&app)?;
+    let stem = format!("zanryo-config-{}", chrono::Local::now().format("%Y-%m-%d-%H%M%S"));
+    let mut name = format!("{stem}.json");
+    let mut n = 2;
+    while folder.join(&name).exists() {
+        name = format!("{stem}-{n}.json");
+        n += 1;
+    }
+    let path = folder.join(&name);
+    std::fs::write(&path, text).map_err(|_| "Écriture de l’export impossible dans Téléchargements.")?;
+    Ok(ExportedFile {
+        name,
+        path: path.to_string_lossy().into_owned(),
+        folder: folder.to_string_lossy().into_owned(),
+    })
+}
+
+/// Montre un export de Zanryo dans l’explorateur. Seuls les fichiers `zanryo-config-*.json` du dossier
+/// d’export sont acceptés : la commande ne sert pas à ouvrir n’importe quel chemin.
+#[tauri::command]
+fn reveal_export(app: AppHandle, path: String) -> Result<()> {
+    let folder = export_folder(&app)?
+        .canonicalize()
+        .map_err(|_| "Dossier Téléchargements introuvable.")?;
+    let file = std::path::Path::new(&path)
+        .canonicalize()
+        .map_err(|_| "Cet export n’existe plus : il a été déplacé ou supprimé.")?;
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if file.parent() != Some(folder.as_path()) || !name.starts_with("zanryo-config-") || !name.ends_with(".json") {
+        return Err("Fichier d’export inconnu.".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // canonicalize renvoie un chemin `\\?\` que l’explorateur ne sait pas sélectionner.
+        let shown = file.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{shown}\""))
+            .spawn()
+            .map_err(|_| "Impossible d’ouvrir l’explorateur.")?;
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&folder)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|_| "Impossible d’ouvrir le dossier.")?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn preview_import(text: String) -> Result<Config> {
     runtime::preview_import(&text)
@@ -545,6 +618,8 @@ pub fn run() {
             test_hub,
             clear_pending,
             export_config,
+            export_config_file,
+            reveal_export,
             preview_import,
             import_config,
             get_local_history,

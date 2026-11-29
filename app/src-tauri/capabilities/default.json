@@ -39,6 +39,8 @@
     "allow-test-hub",
     "allow-clear-pending",
     "allow-export-config",
+    "allow-export-config-file",
+    "allow-reveal-export",
     "allow-preview-import",
     "allow-import-config",
     "allow-get-local-history",

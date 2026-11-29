@@ -2,10 +2,9 @@
   import { backend } from '$lib/backend';
   import { app, errorMessage } from '$lib/store.svelte';
   import { localSources } from '$lib/model';
-  import { providerOf } from '$lib/providers';
   import { stageOf, type StageKind } from '$lib/sourceState';
-  import Icon from '$lib/ui/Icon.svelte';
   import SourcePanel from '$lib/ui/SourcePanel.svelte';
+  import ReadingPreview from '$lib/ui/ReadingPreview.svelte';
   import SourceStatus from '$lib/ui/SourceStatus.svelte';
   import StepFrame from '$lib/ui/StepFrame.svelte';
   import SourceSetup from './SourceSetup.svelte';
@@ -20,7 +19,6 @@
   const reading = $derived(!!source && (source.collecting || (source.health === 'missing' && !source.error)));
   const failed = $derived(!!source && !reading && (!!source.error || source.gauges.length === 0));
   const ready = $derived(!!source && !reading && !failed);
-  const name = $derived(source ? providerOf(source.provider).name : '');
 
   // Le titre de l’échec dit ce qui bloque ; le détail technique reste replié.
   const failTitle: Partial<Record<StageKind, string>> = {
@@ -46,14 +44,8 @@
     {#snippet actions()}<button class="btn quiet" type="button" onclick={finish}>Terminer</button>{/snippet}
   </StepFrame>
 {:else if reading}
-  <StepFrame {steps} current={1} title="Première lecture" lead="Zanryo interroge le fournisseur, quelques secondes tout au plus." {error} back={{ label: 'Continuer sans attendre', run: finish, disabled: busy }}>
-    <div class="reading" role="status">
-      <span class="spin"><Icon name="refresh" size={22} /></span>
-      <div class="stack" style="gap: 3px">
-        <strong>Lecture de « {source?.label} »…</strong>
-        <span class="faint small">Votre session {name} est consultée en lecture seule.</span>
-      </div>
-    </div>
+  <StepFrame {steps} current={1} title="Première lecture" lead="Zanryo interroge le fournisseur, quelques secondes tout au plus." plain {error} back={{ label: 'Continuer sans attendre', run: finish, disabled: busy }}>
+    {#if source}<ReadingPreview {source} />{/if}
     {#snippet actions()}
       <button class="btn" type="button" disabled={busy || source?.collecting} onclick={retry}>Lire maintenant</button>
     {/snippet}
@@ -94,7 +86,6 @@
 {/if}
 
 <style>
-  .reading { display: flex; align-items: center; gap: 16px; padding: 20px 0; }
   .centered { text-align: center; }
   .fail { padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--line); border-left: 3px solid var(--text-3); background: var(--field); }
   .fail.warn { border-left-color: var(--warn); }

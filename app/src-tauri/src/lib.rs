@@ -88,6 +88,15 @@ async fn hub_managed_source(
     Ok(result)
 }
 #[tauri::command]
+async fn delete_hub_source(id: String, runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
+    let (hub, key, revision) = runtime.hub_context().await?;
+    hub.delete_source(&key, &id, &runtime.cancel).await?;
+    runtime.check_hub_revision(revision).await?;
+    runtime.forget_hub_source(&id).await?;
+    runtime.hub_cycle(true).await?;
+    Ok(runtime.snapshot().await)
+}
+#[tauri::command]
 async fn open_provider_login(
     id: String,
     provider: String,
@@ -550,6 +559,7 @@ pub fn run() {
             create_hub_codex_source,
             get_hub_codex_source,
             start_hub_codex_login,
+            delete_hub_source,
             get_hub_codex_login,
             cancel_hub_codex_login,
             get_hub_alert_settings,

@@ -55,6 +55,7 @@
     "allow-start-hub-codex-login",
     "allow-get-hub-codex-login",
     "allow-cancel-hub-codex-login",
+    "allow-delete-hub-source",
     "allow-get-hub-alert-settings",
     "allow-patch-hub-alert-settings"
   ]

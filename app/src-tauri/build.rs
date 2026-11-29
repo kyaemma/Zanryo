@@ -44,6 +44,7 @@ const COMMANDS: &[&str] = &[
     "create_hub_codex_source",
     "get_hub_codex_source",
     "start_hub_codex_login",
+    "delete_hub_source",
     "get_hub_codex_login",
     "cancel_hub_codex_login",
     "get_hub_alert_settings",

@@ -216,6 +216,8 @@ export const backend = {
   startHubCodexLogin: (id: string) => invoke<HubLoginState>('start_hub_codex_login', { id }),
   getHubCodexLogin: (id: string) => invoke<HubLoginState>('get_hub_codex_login', { id }),
   cancelHubCodexLogin: (id: string) => invoke<HubLoginState>('cancel_hub_codex_login', { id }),
+  /** Supprime une source du Hub (historique, réglages, profil d’une source gérée), puis relit le Hub. */
+  deleteHubSource: (id: string) => invoke<Snapshot>('delete_hub_source', { id }),
   getHubAlertSettings: () => invoke<HubAlertSettings>('get_hub_alert_settings'),
   patchHubAlertSettings: (patch: HubAlertPatch) => invoke<HubAlertSettings>('patch_hub_alert_settings', { patch }),
   /** Explicit test only. No automatic retry, even after a timeout. */

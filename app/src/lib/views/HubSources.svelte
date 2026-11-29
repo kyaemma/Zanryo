@@ -13,6 +13,7 @@
   import FillRing from '$lib/ui/FillRing.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import ProviderMark from '$lib/ui/ProviderMark.svelte';
+  import RemoveSource from '$lib/ui/RemoveSource.svelte';
   import StatusChip from '$lib/ui/StatusChip.svelte';
   import DeviceCode from './DeviceCode.svelte';
   import HubFlowCard from './HubFlowCard.svelte';
@@ -157,6 +158,7 @@
               <StatusChip health={source.health} />
               <div class="acts">
                 <button class="btn quiet small" type="button" aria-label={`Renommer ${source.label}`} title="Renommer" onclick={() => renamer.start(source)}><Icon name="edit" size={14} /></button>
+                <RemoveSource {source} />
                 {#if integrated}
                   <button class="btn small" type="button" onclick={() => manage(source)}>Gérer</button>
                 {:else if legacy.includes(source.id)}

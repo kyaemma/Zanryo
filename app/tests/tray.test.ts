@@ -127,4 +127,21 @@ describe('mini-fenêtre de la zone de notification', () => {
     const broken = trayView(snapshot({ storage_error: 'Fichier illisible' }), NOW);
     assert.equal(broken.notice?.kind, 'bad');
   });
+
+  test('reprend l’état honnête de l’application : un quota absent n’est pas une panne', () => {
+    const view = trayView(
+      snapshot({
+        sources: [
+          local('q', 'Grok', { latest: null, error: 'Quota Grok indisponible.', freshness: 'stale' }),
+          local('c', 'Agy', { latest: null, error: 'Exécutable agy indisponible.', freshness: 'stale' }),
+        ],
+      }),
+      NOW,
+    );
+    const stages = view.rows.filter((r) => r.origin === 'local').map((r) => [r.stage.label, r.stage.tone]);
+    assert.deepEqual(stages, [
+      ['Quotas indisponibles', 'info'],
+      ['CLI introuvable', 'warn'],
+    ]);
+  });
 });

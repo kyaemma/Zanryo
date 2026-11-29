@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { railStatus } from '$lib/model';
   import { onboarding } from '$lib/onboarding.svelte';
@@ -74,7 +75,19 @@
   onMount(() => {
     const stopIntro = intro.arm();
     const stopApp = app.start();
+    // « Tous les réglages » depuis la zone de notification : la fenêtre s’ouvre sur la bonne page.
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    backend
+      .onNavigate((next) => {
+        intro.skip();
+        if (!onboarding.active) go(next);
+      })
+      .then((off) => (disposed ? off() : (unlisten = off)))
+      .catch(() => {});
     return () => {
+      disposed = true;
+      unlisten?.();
       stopIntro();
       stopApp();
     };

@@ -234,7 +234,10 @@ export const backend = {
   confirmCloseToTray: () => invoke<Snapshot>('confirm_close_to_tray'),
   /** Arrête réellement Zanryo : collectes annulées, processus enfants terminés. */
   quitApp: () => invoke<void>('quit_app'),
-  showMain: () => invoke<void>('show_main'),
+  /** Affiche la fenêtre principale, éventuellement sur une page précise (réglages ou notifications). */
+  showMain: (view?: 'settings' | 'notifications') => invoke<void>('show_main', { view: view ?? null }),
+  onNavigate: (open: (view: 'settings' | 'notifications') => void): Promise<UnlistenFn> =>
+    listen<'settings' | 'notifications'>('zanryo:navigate', (event) => open(event.payload)),
   hideTray: () => invoke<void>('hide_tray'),
   trayReady: () => invoke<void>('tray_ready'),
   trayResize: (height: number) => invoke<void>('tray_resize', { height }),

@@ -338,8 +338,12 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 #[tauri::command]
-fn show_main(app: AppHandle) {
+fn show_main(app: AppHandle, view: Option<String>) {
     tray::show_main(&app);
+    // Only known pages: the popover cannot steer the main window anywhere else.
+    if let Some(view) = view.filter(|v| matches!(v.as_str(), "settings" | "notifications")) {
+        let _ = tauri::Emitter::emit_to(&app, "main", "zanryo:navigate", view);
+    }
 }
 #[tauri::command]
 fn hide_tray(app: AppHandle) {

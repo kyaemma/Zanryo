@@ -30,6 +30,18 @@ class Prefs {
     this.gauge = style;
     write(GAUGE_KEY, style);
   }
+
+  constructor() {
+    // La fenêtre principale et la zone de notification partagent ce stockage : un choix fait
+    // dans l’une s’applique tout de suite dans l’autre.
+    try {
+      addEventListener('storage', (event) => {
+        if (event.key === GAUGE_KEY) this.gauge = event.newValue === 'rings' ? 'rings' : 'bars';
+      });
+    } catch {
+      /* hors navigateur : pas de synchronisation, sans conséquence */
+    }
+  }
 }
 
 export const prefs = new Prefs();

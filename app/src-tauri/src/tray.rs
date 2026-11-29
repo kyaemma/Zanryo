@@ -170,12 +170,46 @@ fn toggle(app: &AppHandle, icon: Rect) {
         .skip_taskbar(true)
         .shadow(true)
         .visible(false)
-        .background_color(tauri::window::Color(11, 12, 16, 255))
+        .background_color(tauri::window::Color(16, 17, 22, 255))
         .build();
-    if built.is_err() {
-        state.lock().pending = false;
+    match built {
+        Ok(window) => round_corners(&window),
+        Err(_) => state.lock().pending = false,
     }
 }
+
+/// Windows 11 rounds the popover like its own flyouts and drops the grey 1 px frame it draws
+/// around undecorated windows; the native shadow stays. Older Windows ignores both attributes.
+#[cfg(windows)]
+fn round_corners(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmSetWindowAttribute,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let corner = DWMWCP_ROUND;
+    let border = DWMWA_COLOR_NONE;
+    // SAFETY: the handle belongs to a live window and each value outlives its call.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd.0 as _,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const corner).cast(),
+            size_of_val(&corner) as u32,
+        );
+        DwmSetWindowAttribute(
+            hwnd.0 as _,
+            DWMWA_BORDER_COLOR as u32,
+            (&raw const border).cast(),
+            size_of_val(&border) as u32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn round_corners(_: &tauri::WebviewWindow) {}
 
 /// The popover page calls this once mounted: the window is then shown with its content ready.
 pub fn ready(app: &AppHandle) {

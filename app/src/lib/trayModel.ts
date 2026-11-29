@@ -2,6 +2,7 @@ import type { Snapshot } from './backend';
 import { collectionIssue } from './diagnostics';
 import { ago, windowLength } from './format';
 import { describeGauge, type Level } from './gauge';
+import { stageOf, type StageKind, type StageTone } from './sourceState';
 import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
 
 /**
@@ -32,6 +33,8 @@ export interface TrayRow {
   /** Fenêtres non affichées faute de place. */
   more: number;
   error: string | null;
+  /** État court et honnête (« CLI introuvable », « Quotas indisponibles »…), le même que dans l’application. */
+  stage: { label: string; tone: StageTone; kind: StageKind };
 }
 
 export const MAX_TRAY_GAUGES = 3;
@@ -61,6 +64,7 @@ export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_G
     gauges,
     more: Math.max(0, sorted.length - gauges.length),
     error: source.error ? collectionIssue(source.error).title : null,
+    stage: (({ label, tone, kind }) => ({ label, tone, kind }))(stageOf(source)),
   };
 }
 

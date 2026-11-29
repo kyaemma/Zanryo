@@ -207,6 +207,14 @@
     flex-wrap: nowrap;
     gap: 16px;
   }
+  .gauges:not(.bars) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 18px 0;
+    margin-left: -25px;
+    padding-left: 0;
+    clip-path: inset(0 0 0 25px);
+  }
   @keyframes spin {
     to {
       transform: rotate(360deg);

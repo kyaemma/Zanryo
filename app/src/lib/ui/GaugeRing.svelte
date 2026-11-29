@@ -16,6 +16,7 @@
   <div class="ring">
     <svg viewBox="0 0 108 108" aria-hidden="true">
       <circle class="track" cx="54" cy="54" r={R} />
+      {#if v.left !== null}<circle class="inner" cx="54" cy="54" r={R - 9} />{/if}
       {#if v.left !== null && v.left > 0}
         <circle class="arc" cx="54" cy="54" r={R} stroke-dasharray="{(v.left / 100) * C} {C}" transform="rotate(-90 54 54)" />
       {/if}
@@ -51,13 +52,16 @@
 
 <style>
   /* Mêmes teintes que les barres : celles du fournisseur, puis les couleurs d’état. */
+  /* Occupe toute sa colonne : filet à gauche (rogné en début de ligne par la grille), anneau puis légende. */
   .gauge {
     --fill: var(--tone, var(--text-2));
     margin: 0;
-    width: 282px;
+    min-width: 0;
     display: flex;
     align-items: center;
-    gap: 18px;
+    gap: 20px;
+    padding: 2px 20px 2px 24px;
+    border-left: 1px solid var(--line);
   }
   .gauge.low {
     --fill: var(--warn);
@@ -81,10 +85,15 @@
   }
   circle {
     fill: none;
-    stroke-width: 7;
+    stroke-width: 6;
   }
   .track {
     stroke: var(--field);
+  }
+  /* Repère fin à l’intérieur de l’anneau : donne du relief sans effet lumineux. */
+  .inner {
+    stroke: var(--line);
+    stroke-width: 1;
   }
   .empty .track {
     stroke: var(--line-2);
@@ -93,7 +102,7 @@
   }
   .arc {
     stroke: var(--fill);
-    stroke-linecap: butt;
+    stroke-linecap: round;
     animation: sweep 0.7s var(--ease) both;
   }
   .stale .arc {
@@ -151,18 +160,21 @@
     border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   }
   figcaption {
+    flex: 1;
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--text-2);
   }
   figcaption strong {
-    font-size: 16px;
-    font-weight: 600;
-    font-family: var(--font-display);
+    font: 600 17px/1.2 var(--font-display);
+    letter-spacing: -0.01em;
     color: var(--text);
+    padding-bottom: 6px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--line);
   }
   .cap {
     color: var(--text-3);

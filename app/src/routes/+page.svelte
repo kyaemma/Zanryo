@@ -136,7 +136,7 @@
         </ul>
       {#if status}
         <div class="status" aria-label="Sources suivies et connexion">
-          <p title={status.local}><Icon name="sources" size={14} /><span>{status.local}</span></p>
+          {#if status.local}<p title={status.local}><Icon name="sources" size={14} /><span>{status.local}</span></p>{/if}
           <p class={status.hubState} title={status.hub}><Icon name="hub" size={14} /><span>{status.hub}</span></p>
         </div>
       {/if}

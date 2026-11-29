@@ -224,7 +224,7 @@ export function railStatus(snapshot: Snapshot): { local: string; hub: string; hu
   const local =
     enabled === 0
       ? snapshot.sources.length === 0
-        ? 'Aucune source locale'
+        ? '' // Rien à dire : la ligne disparaît du pied de navigation.
         : count(paused, 'source locale en pause', 'sources locales en pause')
       : count(enabled, 'source locale', 'sources locales') + (paused ? ` · ${paused} en pause` : '');
   const state = hubState(snapshot);

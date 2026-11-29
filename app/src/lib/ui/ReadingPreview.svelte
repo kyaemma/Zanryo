@@ -37,7 +37,7 @@
             <circle cx="54" cy="54" r="45" class="track" />
             <circle cx="54" cy="54" r="45" class="arc" />
           </svg>
-          <div class="lines"><i style:width="38%"></i><i style:width="80%"></i><i style:width="55%"></i></div>
+          <div class="lines"><i class="title" style:width="38%"></i><i style:width="80%"></i><i style:width="55%"></i></div>
         </div>
       {:else}
         <div class="ghost-bar">
@@ -117,6 +117,14 @@
     padding-top: 14px;
     border-top: 1px solid var(--line);
   }
+  /* Même grille que les anneaux de SourcePanel : chaque fenêtre prend sa part de la carte, filet entre colonnes. */
+  .gauges:not(.bars) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 18px 0;
+    margin-left: -25px;
+    clip-path: inset(0 0 0 25px);
+  }
   .gauges.bars {
     flex-direction: column;
     gap: 16px;
@@ -128,11 +136,12 @@
     background: color-mix(in srgb, var(--line) 80%, transparent);
   }
   .ghost-ring {
-    width: 282px;
-    max-width: 100%;
+    min-width: 0;
     display: flex;
     align-items: center;
-    gap: 18px;
+    gap: 20px;
+    padding: 2px 20px 2px 24px;
+    border-left: 1px solid var(--line);
   }
   .ghost-ring svg {
     flex: none;
@@ -142,7 +151,7 @@
   }
   .ghost-ring circle {
     fill: none;
-    stroke-width: 7;
+    stroke-width: 6;
   }
   .ghost-ring .track {
     stroke: color-mix(in srgb, var(--line) 75%, transparent);
@@ -151,6 +160,10 @@
     stroke: color-mix(in srgb, var(--accent) 35%, var(--line));
     stroke-linecap: round;
     stroke-dasharray: 50 233;
+  }
+  .lines .title {
+    height: 14px;
+    margin-bottom: 4px;
   }
   .lines {
     flex: 1;

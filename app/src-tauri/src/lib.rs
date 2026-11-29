@@ -475,6 +475,8 @@ async fn patch_hub_alert_settings(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    tray::prefer_x11();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -497,9 +499,10 @@ pub fn run() {
             app.manage(runtime.clone());
             // A tray failure must never prevent the app from starting: without the icon the window
             // simply keeps its plain close-quits behaviour.
-            let tray_ok = tray::init(app.handle()).is_ok();
+            let tray = tray::init(app.handle());
+            let tray_ok = tray.is_ok();
             tauri::async_runtime::block_on(
-                runtime.set_tray_status(tray_ok, tray_ok && tray::popover_supported()),
+                runtime.set_tray_status(tray_ok, tray.unwrap_or(false)),
             );
             if tray_ok {
                 tray::watch_tooltip(app.handle(), runtime.clone());

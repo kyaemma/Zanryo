@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -222,7 +223,9 @@ func (s *Service) StopProviderLogins() {
 
 func (s *Service) runProviderLogin(ctx context.Context, x providerSource, home, binary string, a *providerLoginAttempt, unlock func()) {
 	defer s.providerLoginWG.Done()
-	defer unlock()
+	// The first quota read takes the same profile lock: release it once, early.
+	release := sync.OnceFunc(unlock)
+	defer release()
 	finish := func(state, code, msg string) { s.finishProviderLogin(a, state, code, msg) }
 	var args []string
 	switch x.Provider {
@@ -360,7 +363,28 @@ func (s *Service) runProviderLogin(ctx context.Context, x providerSource, home, 
 			return
 		}
 	}
+	s.firstProviderRead(x, a, release)
 	finish("succeeded", "", "")
+}
+
+// firstProviderRead reads the quotas right after a successful login, like the
+// Codex device flow, so collection never waits for a click in Desktop. The
+// attempt stays "finalizing" (not cancellable) until the read is recorded; a
+// failed read keeps the login successful and leaves its error on the source.
+func (s *Service) firstProviderRead(x providerSource, a *providerLoginAttempt, release func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	s.providerLoginMu.Lock()
+	if s.providerLoginClosed || a.view.State == "cancelling" {
+		s.providerLoginMu.Unlock()
+		return
+	}
+	a.view = providerLoginView{State: "finalizing", Flow: a.view.Flow}
+	stop := a.cancel
+	a.cancel = func() { stop(); cancel() }
+	s.providerLoginMu.Unlock()
+	release()
+	_ = s.collectProvider(ctx, x)
 }
 
 // Query only the CLI's own cached identity. No model session or quota call.
@@ -514,7 +538,7 @@ func (s *Service) providerLoginRoutes(mux *http.ServeMux) {
 		}
 		s.providerLoginMu.Lock()
 		a := s.providerLogins[x.space+"/"+x.ID]
-		if a == nil || !a.active {
+		if a == nil || !a.active || a.view.State == "finalizing" {
 			s.providerLoginMu.Unlock()
 			http.Error(w, "no login in progress", 409)
 			return

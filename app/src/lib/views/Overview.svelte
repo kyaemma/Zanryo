@@ -8,6 +8,7 @@
   import Icon from '$lib/ui/Icon.svelte';
   import RefreshButton from '$lib/ui/RefreshButton.svelte';
   import SourcePanel from '$lib/ui/SourcePanel.svelte';
+  import { masonry } from '$lib/masonry';
   import type { View } from '$lib/nav';
 
   let { go }: { go: (view: View) => void } = $props();
@@ -95,7 +96,7 @@
           />
         {/if}
       </div>
-      <div class="cards">
+      <div class="cards" use:masonry>
       {#each local as source (source.key)}
         <SourcePanel {source} now={app.now}>
           {#snippet actions()}
@@ -172,7 +173,7 @@
 
       {#if managed.length > 0}
         <h3 class="sub">Collectes autonomes du Hub</h3>
-        <div class="cards">
+        <div class="cards" use:masonry>
           {#each managed as source (source.key)}
             <SourcePanel {source} now={app.now} />
           {/each}
@@ -186,7 +187,7 @@
           autonomes et Zanryo ne les fusionne pas avec vos sources locales : sans identité vérifiée, un même compte peut
           apparaître deux fois.
         </p>
-        <div class="cards">
+        <div class="cards" use:masonry>
           {#each synced as source (source.key)}
             <SourcePanel {source} now={app.now} />
           {/each}

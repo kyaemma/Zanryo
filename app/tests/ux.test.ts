@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkLabel, defaultLabel } from '../src/lib/labels';
 import { describeGauge } from '../src/lib/gauge';
+import { rowSpan } from '../src/lib/masonry';
 import { healthLabel, hubState, localSources, railStatus, remoteSources, summaryLine, tally, type Health, type QuotaGauge, type QuotaSource } from '../src/lib/model';
 import type { RemoteWindow, Snapshot, SourceView } from '../src/lib/backend';
 
@@ -213,5 +214,13 @@ describe('réinitialisation prévue', () => {
     const future = describeGauge(gauge('2026-01-01T14:00:00Z'), 'fresh', NOW);
     assert.match(future.reset!.text, /dans 2 h/);
     assert.equal(future.reset!.past, false);
+  });
+});
+
+describe('cartes en colonnes sans trou', () => {
+  test('une carte occupe sa hauteur plus l’écart, arrondie vers le haut, jamais zéro', () => {
+    assert.equal(rowSpan(256, 14), 135);
+    assert.equal(rowSpan(255, 14, 2), 135);
+    assert.equal(rowSpan(0, 0), 1);
   });
 });

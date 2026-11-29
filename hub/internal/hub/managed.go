@@ -188,18 +188,18 @@ func (s *Service) pollManaged(ctx context.Context) {
 		}
 		// The legacy collector owns its configured source, even after configuration changes.
 		if s.C.Enabled && x.space == s.C.CodexSpace && x.id == s.C.CodexSource {
-			s.managedFailure(x, errors.New("source conflicts with legacy collector"))
+			s.managedFailure(ctx, x, errors.New("source conflicts with legacy collector"))
 			continue
 		}
-		s.collectManaged(ctx, x)
+		s.collectManaged(scheduled(ctx), x)
 	}
 }
 
 func logManagedFailure() { log.Print("managed Codex source listing failed") }
 
-func (s *Service) managedFailure(x managedSource, err error) {
+func (s *Service) managedFailure(ctx context.Context, x managedSource, err error) {
 	s.setManagedVerified(x.space, x.id, false)
-	_ = s.Store.Failure(x.space, x.id, x.label, "codex", "hub", err.Error())
+	_ = s.reportFailure(ctx, x.space, x.id, x.label, "codex", err.Error())
 }
 
 func (s *Service) collectManaged(ctx context.Context, x managedSource) {
@@ -209,12 +209,12 @@ func (s *Service) collectManaged(ctx context.Context, x managedSource) {
 	}
 	home, err := managedHome(s.C, x)
 	if err != nil {
-		s.managedFailure(x, errors.New("Codex home unavailable or insecure"))
+		s.managedFailure(ctx, x, errors.New("Codex home unavailable or insecure"))
 		return
 	}
 	unlock, err := lockManagedHome(home)
 	if err != nil {
-		s.managedFailure(x, errors.New("Codex home busy"))
+		s.managedFailure(ctx, x, errors.New("Codex home busy"))
 		return
 	}
 	defer unlock()
@@ -229,20 +229,20 @@ func (s *Service) collectManaged(ctx context.Context, x managedSource) {
 		return
 	}
 	if err != nil || obs.identity == "" || len(obs.Measurements) == 0 {
-		s.managedFailure(x, errors.New("Codex collection failed"))
+		s.managedFailure(ctx, x, errors.New("Codex collection failed"))
 		return
 	}
 	alias, err := s.Store.IdentityAlias(x.space, obs.identity)
 	if err != nil {
-		s.managedFailure(x, errors.New("identity storage error"))
+		s.managedFailure(ctx, x, errors.New("identity storage error"))
 		return
 	}
 	if err = s.Store.pinManagedIdentity(x, alias); err != nil {
-		s.managedFailure(x, errors.New("Codex identity changed or unavailable; create a new source"))
+		s.managedFailure(ctx, x, errors.New("Codex identity changed or unavailable; create a new source"))
 		return
 	}
 	if err = s.saveCollected(ctx, x.space, x.id, x.label, alias, obs); err != nil {
-		s.managedFailure(x, errors.New("Codex storage failed"))
+		s.managedFailure(ctx, x, errors.New("Codex storage failed"))
 		return
 	}
 	s.setManagedVerified(x.space, x.id, true)

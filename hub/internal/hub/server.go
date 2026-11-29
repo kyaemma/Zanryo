@@ -185,6 +185,9 @@ type Service struct {
 	managedMu                     sync.RWMutex
 	managedVerified               map[string]bool
 	managedPolled                 map[string]bool
+	managedUnverified             map[string]time.Time
+	managedTried                  map[string]time.Time
+	started                       time.Time
 	deviceMu                      sync.Mutex
 	devices                       map[string]*deviceAttempt
 	deviceStarts                  map[string][]time.Time
@@ -198,8 +201,20 @@ func (s *Service) setManagedVerified(space, id string, verified bool) {
 	defer s.managedMu.Unlock()
 	if s.managedVerified == nil {
 		s.managedVerified = make(map[string]bool)
+		s.managedUnverified = make(map[string]time.Time)
+		s.managedTried = make(map[string]time.Time)
 	}
-	s.managedVerified[space+"/"+id] = verified
+	key := space + "/" + id
+	s.managedVerified[key] = verified
+	if verified {
+		delete(s.managedUnverified, key)
+		return
+	}
+	// A read starts or fails: keep the time it first stopped being verified.
+	s.managedTried[key] = time.Now()
+	if _, ok := s.managedUnverified[key]; !ok {
+		s.managedUnverified[key] = time.Now()
+	}
 }
 func (s *Service) isVerified(space, id string) bool {
 	if s.C.Enabled && space == s.C.CodexSpace && id == s.C.CodexSource && !s.Store.IsManaged(space, id) {
@@ -258,7 +273,7 @@ func (s *Service) Handler() http.Handler {
 			return
 		}
 		for i := range v {
-			if v[i].Origin == "hub" && !s.isVerified(space(r), v[i].Source) {
+			if v[i].Origin == "hub" && !s.isVerified(space(r), v[i].Source) && !s.inGrace(space(r), v[i].Source) {
 				v[i].Status = "stale"
 			}
 		}
@@ -389,6 +404,11 @@ func (o InputObservation) Measurements(now time.Time) ([]Measurement, error) {
 	return out, nil
 }
 func (s *Service) Run(ctx context.Context) {
+	s.managedMu.Lock()
+	if s.started.IsZero() {
+		s.started = time.Now()
+	}
+	s.managedMu.Unlock()
 	var nextLegacy time.Time
 	for {
 		if !time.Now().Before(nextLegacy) {

@@ -511,17 +511,28 @@ func (s *Store) Latest(space, source string, stale time.Duration) ([]Status, err
 			return nil, e
 		}
 		status := "ok"
+		// A reset just passed is read again by the Hub within a minute: the old
+		// value only turns stale if that new read has not come back in time.
 		freshFor := stale
 		if interval > 0 {
 			freshFor = 2 * time.Duration(interval) * time.Minute
 		}
-		if !enabled || problem != "" || event != lastEvent || time.Since(m.CollectedAt) > freshFor || !m.CollectedAt.Equal(mustTime(last)) || (m.ResetsAt != nil && !time.Now().Before(*m.ResetsAt)) {
+		if !enabled || problem != "" || event != lastEvent || time.Since(m.CollectedAt) > freshFor || !m.CollectedAt.Equal(mustTime(last)) || resetStale(m) {
 			status = "stale"
 		}
 		out = append(out, Status{m, status, problem, at})
 	}
 	return out, rows.Err()
 }
+// A window whose reset passed before its read is unreliable at once; one whose
+// reset passed after its read waits staleGrace for the Hub to read it again.
+func resetStale(m Measurement) bool {
+	if m.ResetsAt == nil || time.Now().Before(*m.ResetsAt) {
+		return false
+	}
+	return !m.CollectedAt.Before(*m.ResetsAt) || time.Since(*m.ResetsAt) >= staleGrace
+}
+
 func (s *Store) History(space, source string, limit int) ([]json.RawMessage, error) {
 	rows, e := s.db.Query("SELECT data FROM measurements WHERE space=? AND (?='' OR source=?) ORDER BY observed_at DESC,id DESC LIMIT ?", space, source, source, limit)
 	if e != nil {

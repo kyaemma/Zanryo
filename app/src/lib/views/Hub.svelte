@@ -1,20 +1,22 @@
 <script lang="ts">
   import { app } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
-  import type { HubTab } from '$lib/nav';
+  import type { HubTab, View } from '$lib/nav';
+  import Icon from '$lib/ui/Icon.svelte';
   import HubAlerts from './HubAlerts.svelte';
   import HubConnection from './HubConnection.svelte';
-  import HubSources from './HubSources.svelte';
+
+  let { go }: { go: (view: View) => void } = $props();
 
   const snapshot = $derived(app.snapshot!);
   const ready = $derived(hubConfigured(snapshot));
   const down = $derived(ready && !!snapshot.remote.error);
 
-  let tab = $state<HubTab>('connection');
+  // Un Hub qui répond n’a plus besoin de sa connexion en premier : on ouvre sur ses alertes.
+  let tab = $state<HubTab>(hubConfigured(app.snapshot!) ? 'alerts' : 'connection');
   const tabs: { id: HubTab; label: string }[] = [
-    { id: 'connection', label: 'Connexion' },
-    { id: 'sources', label: 'Sources du Hub' },
     { id: 'alerts', label: 'Alertes' },
+    { id: 'connection', label: 'Connexion' },
   ];
 
   function onkey(event: KeyboardEvent) {
@@ -35,6 +37,9 @@
       Un Hub auto-hébergé collecte de son côté et vous alerte même PC éteint. Zanryo Desktop reste pleinement utilisable sans lui.
       <span class="state" class:on={ready && !down} class:down>{down ? 'Hub injoignable' : ready ? 'Hub connecté' : 'Hub non connecté'}</span>
     </p>
+    {#if ready}
+      <div class="row"><button class="btn small" type="button" onclick={() => go('sources')}><Icon name="sources" size={14} />Sources du Hub</button></div>
+    {/if}
   </header>
 
   <div class="tabs" role="tablist" aria-label="Sections du Hub" tabindex="-1" onkeydown={onkey}>
@@ -55,8 +60,6 @@
   <div id="hub-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
     {#if tab === 'connection'}
       <HubConnection />
-    {:else if tab === 'sources'}
-      <HubSources goto={(t) => (tab = t)} />
     {:else}
       <HubAlerts goto={(t) => (tab = t)} />
     {/if}

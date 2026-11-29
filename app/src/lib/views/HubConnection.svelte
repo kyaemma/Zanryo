@@ -84,7 +84,7 @@
     <div class="mode">
       <h3><Icon name="cloud" size={16} /> Collecte autonome sur le Hub</h3>
       <p class="faint small">
-        Ajoutez Codex, Claude Code, Antigravity ou Grok Build dans l’onglet « Sources du Hub ».
+        Ajoutez Codex, Claude Code, Antigravity ou Grok Build dans Sources → Mon Hub.
         Le Hub conserve leurs sessions et relève les quotas même lorsque ce PC est éteint.
       </p>
     </div>

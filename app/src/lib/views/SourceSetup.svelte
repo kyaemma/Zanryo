@@ -14,7 +14,7 @@
    * détection native) ; le compte et les quotas ne peuvent être prouvés que par une lecture, et le
    * formulaire le dit. `embedded` : parcours d’accueil « Sur cet ordinateur », sans titre ni choix du Hub.
    */
-  let { target = 'local', added, embedded = false }: { target?: 'local' | 'hub'; added?: (id: string, target: 'local' | 'hub') => void; embedded?: boolean } = $props();
+  let { target = 'local', added, embedded = false, toHub }: { target?: 'local' | 'hub'; added?: (id: string, target: 'local' | 'hub') => void; embedded?: boolean; toHub?: () => void } = $props();
   let location = $state<'local' | 'hub'>('local');
   onMount(() => {
     location = target;
@@ -173,7 +173,7 @@
     <div class="row spread wrap head">
       <h2 id="setup-title">Ajouter une source</h2>
       {#if location === 'local'}
-        <button class="btn quiet small" type="button" disabled={busy} onclick={() => (location = 'hub')}>Collecter plutôt avec un Hub<Icon name="chevron" size={14} /></button>
+        <button class="btn quiet small" type="button" disabled={busy} onclick={() => (toHub ? toHub() : (location = 'hub'))}>Collecter plutôt avec le Hub<Icon name="chevron" size={14} /></button>
       {:else}
         <button class="btn quiet small" type="button" disabled={busy} onclick={() => (location = 'local')}>Collecter sur cet ordinateur<Icon name="chevron" size={14} /></button>
       {/if}

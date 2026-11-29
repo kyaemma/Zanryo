@@ -200,7 +200,7 @@
             <h3>Le Hub ne connaît encore aucune source</h3>
             <p class="muted small">Ajoutez une source gérée par le Hub ou activez la synchronisation de vos relevés locaux.</p>
           </div>
-          <button class="btn" type="button" onclick={() => go('hub')}>Ouvrir le Hub</button>
+          <button class="btn" type="button" onclick={() => go('sources')}>Ajouter une source</button>
         </div>
       {/if}
     {/if}

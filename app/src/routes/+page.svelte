@@ -28,7 +28,7 @@
     { id: 'overview', label: 'Aperçu', icon: 'overview', group: 'Quotas' },
     { id: 'stats', label: 'Statistiques', icon: 'chart' },
     { id: 'activity', label: 'Activité', icon: 'activity' },
-    { id: 'sources', label: 'Sources locales', icon: 'sources' },
+    { id: 'sources', label: 'Sources', icon: 'sources' },
     { id: 'hub', label: 'Hub', icon: 'hub', group: 'Connexion' },
     { id: 'notifications', label: 'Notifications', icon: 'bell' },
     { id: 'settings', label: 'Réglages', icon: 'settings' },
@@ -160,9 +160,9 @@
               {:else if view === 'stats'}
                 <Stats {go} />
               {:else if view === 'sources'}
-                <Sources />
+                <Sources {go} />
               {:else if view === 'hub'}
-                <Hub />
+                <Hub {go} />
               {:else if view === 'notifications'}
                 <Notifications {go} />
               {:else if view === 'activity'}

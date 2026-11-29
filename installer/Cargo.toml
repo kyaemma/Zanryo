@@ -8,7 +8,7 @@ description = "Zanryo setup: downloads the latest signed release and installs it
 [dependencies]
 gpui = "=0.2.2"
 anyhow = "1"
-lyon = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.release]
 opt-level = "z"

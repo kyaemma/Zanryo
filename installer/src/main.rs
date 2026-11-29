@@ -5,16 +5,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod flow;
+mod screen;
 mod theme;
-mod variants;
 mod widgets;
 
 use flow::Stage;
 use gpui::{
-    App, Application, AssetSource, Bounds, Context, SharedString, Task,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, Application, AssetSource, Bounds, Context, SharedString, Task, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
-use std::{borrow::Cow, time::{Duration, Instant}};
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 use theme::*;
 
 struct Assets;
@@ -22,15 +25,11 @@ struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let bytes: &'static [u8] = match path {
-            "zanryo-mark.png" => include_bytes!("../assets/zanryo-mark.png"),
-            "icons/spinner.svg" => include_bytes!("../assets/icons/spinner.svg"),
             "icons/check.svg" => include_bytes!("../assets/icons/check.svg"),
             "icons/close.svg" => include_bytes!("../assets/icons/close.svg"),
             "icons/min.svg" => include_bytes!("../assets/icons/min.svg"),
             "icons/folder.svg" => include_bytes!("../assets/icons/folder.svg"),
-            "icons/shield.svg" => include_bytes!("../assets/icons/shield.svg"),
             "icons/alert.svg" => include_bytes!("../assets/icons/alert.svg"),
-            "icons/github.svg" => include_bytes!("../assets/icons/github.svg"),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(bytes)))
@@ -41,26 +40,7 @@ impl AssetSource for Assets {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Variant {
-    Card,
-    Ring,
-    Panel,
-}
-
-impl Variant {
-    const ALL: [Variant; 3] = [Variant::Card, Variant::Ring, Variant::Panel];
-    fn label(self) -> &'static str {
-        match self {
-            Variant::Card => "A · Carte",
-            Variant::Ring => "B · Anneau",
-            Variant::Panel => "C · Volet",
-        }
-    }
-}
-
 pub struct Installer {
-    pub variant: Variant,
     pub stage: Stage,
     /// Avancement de l’étape en cours, de 0 à 1.
     pub progress: f32,
@@ -74,7 +54,6 @@ pub struct Installer {
 impl Installer {
     fn new() -> Self {
         Self {
-            variant: Variant::Card,
             stage: Stage::Welcome,
             progress: 0.0,
             launch_at_startup: true,
@@ -97,7 +76,9 @@ impl Installer {
         }
         self._ticker = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(16)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
                 let keep = this.update(cx, |this, cx| this.tick(cx)).unwrap_or(false);
                 if !keep {
                     break;
@@ -121,18 +102,16 @@ impl Installer {
         self.stage.busy()
     }
 
-    /// `--variant a|b|c` et `--stage accueil|telechargement|…` : ouvre directement un état, pour
+    /// `--stage download|verify|install|done|error`, `--options`, `--play` : ouvre directement un état, pour
     /// les captures d’écran des maquettes.
     fn apply_args(&mut self, cx: &mut Context<Self>) {
         let args: Vec<String> = std::env::args().collect();
-        let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
-        if let Some(v) = value("--variant") {
-            self.variant = match v.as_str() {
-                "b" => Variant::Ring,
-                "c" => Variant::Panel,
-                _ => Variant::Card,
-            };
-        }
+        let value = |flag: &str| {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
         if args.iter().any(|a| a == "--options") {
             self.show_options = true;
         }
@@ -173,59 +152,44 @@ impl Installer {
                 .text_size(px(11.5))
                 .cursor_pointer()
                 .when(on, |d| d.bg(ca(0xc68aac2e)).text_color(c(ACCENT_HI)))
-                .when(!on, |d| d.text_color(c(TEXT_3)).hover(|s| s.text_color(c(TEXT))))
+                .when(!on, |d| {
+                    d.text_color(c(TEXT_3)).hover(|s| s.text_color(c(TEXT)))
+                })
                 .child(label)
         };
-        let mut variants = div().flex().gap(px(2.));
-        for v in Variant::ALL {
-            variants = variants.child(
-                pill(format!("v-{}", v.label()).into(), v.label(), self.variant == v).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.variant = v;
-                        cx.notify();
-                    }),
-                ),
-            );
-        }
         let mut stages = div().flex().gap(px(2.));
         for s in Stage::ALL {
             stages = stages.child(
-                pill(format!("s-{}", s.short()).into(), s.short(), self.stage == s)
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(s, cx))),
+                pill(
+                    format!("s-{}", s.short()).into(),
+                    s.short(),
+                    self.stage == s,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.show(s, cx))),
             );
         }
         div()
             .flex_none()
             .px(px(10.))
-            .py(px(6.))
+            .h(px(40.))
             .flex()
-            .flex_col()
-            .gap(px(4.))
+            .items_center()
+            .justify_between()
             .border_t_1()
             .border_color(c(LINE))
             .bg(c(BG))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(variants)
-                    .child(
-                        pill("replay".into(), "▶ Rejouer l'installation", false)
-                            .on_click(cx.listener(|this, _, _, cx| this.run_from(Stage::Download, cx))),
-                    ),
-            )
             .child(stages)
+            .child(
+                pill("replay".into(), "▶ Rejouer", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.run_from(Stage::Download, cx))),
+            )
     }
 }
 
 impl Render for Installer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.variant {
-            Variant::Card => variants::card(self, window, cx),
-            Variant::Ring => variants::ring(self, window, cx),
-            Variant::Panel => variants::panel(self, window, cx),
-        };
+        widgets::set_scale(window.scale_factor());
+        let body = screen::screen(self, window, cx);
         div()
             .size_full()
             .flex()
@@ -233,14 +197,21 @@ impl Render for Installer {
             .bg(c(RAIL))
             .font_family(FONT_UI)
             .text_color(c(TEXT))
-            .child(div().flex_1().min_h_0().w_full().flex().child(div().flex_1().min_w_0().h_full().child(body)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .child(div().flex_1().min_w_0().h_full().child(body)),
+            )
             .child(self.demo_bar(cx))
     }
 }
 
 fn main() {
     Application::new().with_assets(Assets).run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(640.), px(492.)), cx);
+        let bounds = Bounds::centered(None, size(px(640.), px(460.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

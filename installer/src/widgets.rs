@@ -1,13 +1,14 @@
 //! Petits éléments partagés par les variantes : boutons, case à cocher, anneau, barre, barre de titre.
 use crate::theme::*;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, ImageSource, Resource,
-    IntoElement, PathBuilder, PathStyle, StrokeOptions, Transformation, Window, WindowControlArea,
-    canvas, div, img, percentage, point, prelude::*, px, svg,
+    Animation, AnimationExt as _, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla,
+    ImageSource, IntoElement, RenderImage, Window, WindowControlArea, div, img, prelude::*, px,
+    svg,
 };
-use lyon::tessellation::LineCap;
 use std::{
-    f32::consts::{FRAC_PI_2, TAU},
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    sync::Arc,
     time::Duration,
 };
 
@@ -21,28 +22,82 @@ pub fn icon(name: &'static str, size: f32, color: Hsla) -> impl IntoElement {
         .text_color(color)
 }
 
-pub fn logo(size: f32) -> impl IntoElement {
-    // Explicitement embarqué : sinon « zanryo-mark.png » passe pour une adresse web.
-    img(ImageSource::Resource(Resource::Embedded("zanryo-mark.png".into())))
-        .size(px(size))
-        .flex_none()
+thread_local! {
+    /// Facteur d'échelle de l'écran, relevé à chaque rendu.
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    /// Logos déjà redimensionnés, par taille en pixels physiques.
+    static LOGOS: RefCell<HashMap<u32, Arc<RenderImage>>> = RefCell::new(HashMap::new());
 }
 
-pub fn spinner(id: &'static str, size: f32, color: Hsla) -> impl IntoElement {
-    svg()
-        .path("icons/spinner.svg")
-        .size(px(size))
-        .flex_none()
-        .text_color(color)
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(900)).repeat(),
-            |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-        )
+pub fn set_scale(scale: f32) {
+    SCALE.with(|s| s.set(scale));
+}
+
+/// Le logo, net à toutes les tailles.
+///
+/// gpui 0.2.2 réduit les images sur le GPU en bilinéaire, sans mipmaps : un PNG de 640 px affiché
+/// à 72 px y perd ses courbes en escalier. On le réduit donc nous-mêmes (Lanczos, alpha prémultiplié
+/// pour éviter un liseré sombre) à la taille exacte en pixels physiques, que gpui affiche alors 1:1.
+pub fn logo(size: f32) -> impl IntoElement {
+    let physical = (size * SCALE.with(Cell::get)).round().max(1.0) as u32;
+    let image = LOGOS.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(physical)
+            .or_insert_with(|| Arc::new(resized_logo(physical)))
+            .clone()
+    });
+    img(ImageSource::Render(image)).size(px(size)).flex_none()
+}
+
+fn resized_logo(physical: u32) -> RenderImage {
+    let source = image::load_from_memory_with_format(
+        include_bytes!("../assets/zanryo-mark.png"),
+        image::ImageFormat::Png,
+    )
+    .expect("logo embarqué valide")
+    .into_rgba32f();
+    // Prémultiplier avant de filtrer : les pixels transparents n'assombrissent plus les bords.
+    let mut pre = source;
+    for p in pre.pixels_mut() {
+        let a = p[3];
+        p[0] *= a;
+        p[1] *= a;
+        p[2] *= a;
+    }
+    let small = image::imageops::resize(
+        &pre,
+        physical,
+        physical,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let mut out = image::RgbaImage::new(physical, physical);
+    for (o, p) in out.pixels_mut().zip(small.pixels()) {
+        let a = p[3].clamp(0.0, 1.0);
+        let un = |v: f32| {
+            if a > 0.0 {
+                (v / a).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        // gpui attend du BGRA.
+        *o = image::Rgba([
+            (un(p[2]) * 255.0).round() as u8,
+            (un(p[1]) * 255.0).round() as u8,
+            (un(p[0]) * 255.0).round() as u8,
+            (a * 255.0).round() as u8,
+        ]);
+    }
+    RenderImage::new(vec![image::Frame::new(out)])
 }
 
 /// Bouton principal rose, comme `.btn.primary` de l’application.
-pub fn primary(id: impl Into<ElementId>, label: &'static str, on_click: OnClick) -> impl IntoElement {
+pub fn primary(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    on_click: OnClick,
+) -> impl IntoElement {
     div()
         .id(id)
         .h(px(38.))
@@ -164,43 +219,6 @@ pub fn bar(id: &'static str, progress: Option<f32>, height: f32, track: Hsla) ->
     }
 }
 
-/// Anneau dessiné comme les jauges de l’application : piste sombre, arc à bouts ronds depuis midi.
-pub fn gauge_ring(progress: f32, size: f32, stroke: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let r = (size - stroke) / 2.0;
-            let radii = point(px(r), px(r));
-            let top = point(center.x, center.y - px(r));
-            let bottom = point(center.x, center.y + px(r));
-            let mut t = PathBuilder::stroke(px(stroke));
-            t.move_to(top);
-            t.arc_to(radii, px(0.), false, true, bottom);
-            t.arc_to(radii, px(0.), false, true, top);
-            if let Ok(path) = t.build() {
-                window.paint_path(path, track);
-            }
-            let p = progress.clamp(0.0, 0.9999);
-            if p > 0.002 {
-                let a = p * TAU - FRAC_PI_2;
-                let end = point(center.x + px(r * a.cos()), center.y + px(r * a.sin()));
-                let style = StrokeOptions::default()
-                    .with_line_width(stroke)
-                    .with_line_cap(LineCap::Round);
-                let mut f = PathBuilder::stroke(px(stroke)).with_style(PathStyle::Stroke(style));
-                f.move_to(top);
-                f.arc_to(radii, px(0.), p > 0.5, true, end);
-                if let Ok(path) = f.build() {
-                    window.paint_path(path, fill);
-                }
-            }
-        },
-    )
-    .size(px(size))
-    .flex_none()
-}
-
 /// Barre de titre maison : zone de déplacement, réduire et fermer gérés par Windows.
 pub fn titlebar(title: Option<&'static str>) -> impl IntoElement {
     let control = |id: &'static str, name: &'static str, area: WindowControlArea, danger: bool| {
@@ -212,7 +230,13 @@ pub fn titlebar(title: Option<&'static str>) -> impl IntoElement {
             .items_center()
             .justify_center()
             .window_control_area(area)
-            .hover(move |s| if danger { s.bg(c(0xc42b1c)) } else { s.bg(ca(0xffffff14)) })
+            .hover(move |s| {
+                if danger {
+                    s.bg(c(0xc42b1c))
+                } else {
+                    s.bg(ca(0xffffff14))
+                }
+            })
             .child(icon(name, 16., c(TEXT_2)))
     };
     div()
@@ -232,12 +256,8 @@ pub fn titlebar(title: Option<&'static str>) -> impl IntoElement {
                 .gap(px(8.))
                 .window_control_area(WindowControlArea::Drag)
                 .when_some(title, |d, t| {
-                    d.child(logo(16.)).child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(c(TEXT_2))
-                            .child(t),
-                    )
+                    d.child(logo(16.))
+                        .child(div().text_size(px(12.)).text_color(c(TEXT_2)).child(t))
                 }),
         )
         .child(control("min", "min", WindowControlArea::Min, false))

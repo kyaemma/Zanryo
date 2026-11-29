@@ -72,11 +72,7 @@ impl Stage {
 pub const PACKAGE_MB: f32 = 3.3;
 
 pub fn downloaded_label(progress: f32) -> String {
-    format!(
-        "{} Mo sur {} Mo",
-        fr(PACKAGE_MB * progress),
-        fr(PACKAGE_MB)
-    )
+    format!("{} Mo sur {} Mo", fr(PACKAGE_MB * progress), fr(PACKAGE_MB))
 }
 
 /// Nombre à une décimale, virgule française.

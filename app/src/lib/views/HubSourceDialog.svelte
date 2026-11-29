@@ -80,6 +80,8 @@
         const d = await backend.managedSource(source.id);
         if (mine !== generation || revision !== pollRevision) return;
         detail = d;
+        // Le Hub lit les quotas dès la connexion ; un Hub plus ancien attend cette première lecture.
+        if (!d.ready && !d.last_attempt) { await readQuota(); return; }
         await refresh();
       }
     } catch (e) {
@@ -131,7 +133,7 @@
       <h3>1. Connecter le compte</h3>
       {#if active}
         {#if login?.state === 'starting'}<p class="muted" role="status">Le Hub lance la connexion officielle…</p>
-        {:else if login?.state === 'finalizing'}<p class="muted" role="status">Le fournisseur vérifie l’autorisation…</p>
+        {:else if login?.state === 'finalizing'}<p class="muted" role="status">Compte autorisé · première lecture des quotas…</p>
         {:else if login?.state === 'cancelling'}<p class="muted" role="status">Annulation en cours…</p>
         {:else}
           <p class="muted small">Autorisez la CLI officielle dans votre navigateur sur <strong>{browserHost}</strong>.</p>
@@ -148,9 +150,9 @@
           {/if}
         {/if}
         {#if login?.expires_at}<p class="faint small">Délai maximal du Hub : {countdown(Math.max(0, Date.parse(login.expires_at) - now))}. Le fournisseur peut expirer plus tôt.</p>{/if}
-        <div><button class="btn quiet small" onclick={() => auth('cancel')} disabled={busy || login?.state === 'cancelling'}>Annuler la connexion</button></div>
+        {#if login?.state !== 'finalizing'}<div><button class="btn quiet small" onclick={() => auth('cancel')} disabled={busy || login?.state === 'cancelling'}>Annuler la connexion</button></div>{/if}
       {:else}
-        {#if login?.state === 'succeeded'}<p class="callout ok small">Connexion fournisseur terminée. La lecture des quotas confirme les données disponibles.</p>
+        {#if login?.state === 'succeeded'}<p class="callout ok small">{detail.ready ? 'Compte connecté. Le Hub a reçu ses premières mesures.' : 'Compte connecté.'}</p>
         {:else if login?.state === 'expired'}<p class="callout warn small">Cette autorisation a expiré. Vous pouvez relancer la connexion.</p>
         {:else if login?.state === 'failed' || login?.state === 'unsupported'}
           <p class="callout warn small">{login.error_code === 'reauth_requires_new_source' ? 'Ce fournisseur ne permet pas de vérifier le compte d’un profil existant. Mettez cette source en pause puis créez un nouveau profil.' : 'La connexion n’a pas abouti. Vérifiez le compte et relancez le parcours officiel.'}</p>
@@ -168,7 +170,8 @@
       {#if detail.error}<p class="callout warn small">{detail.error}</p>
       {:else if detail.last_observed}<p class="faint small">Dernière mesure : {ago(detail.last_observed, now)}. Les fenêtres reçues sont disponibles dans l’aperçu et l’historique.</p>
       {:else}<p class="faint small">Aucune mesure reçue. Une connexion réussie ne garantit pas que le fournisseur expose ses quotas.</p>{/if}
-      <div><button class="btn primary" onclick={readQuota} disabled={busy || active || now < retryAt}>{now < retryAt ? `Nouvelle lecture dans ${Math.ceil((retryAt-now)/1000)} s` : detail.ready || detail.paused ? 'Tester la connexion et les quotas' : 'Lire les quotas et activer la collecte'}</button></div>
+      <!-- La lecture est automatique après la connexion : ce bouton ne sert qu’à relancer. -->
+      <div><button class="btn" class:primary={!detail.ready && !!detail.error} class:quiet={detail.ready} onclick={readQuota} disabled={busy || active || now < retryAt}>{now < retryAt ? `Relire dans ${Math.ceil((retryAt-now)/1000)} s` : detail.ready ? 'Relire' : 'Lire les quotas'}</button></div>
     </section>
     <section class="stack section">
       <h3>3. Collecte autonome</h3>

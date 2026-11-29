@@ -1954,7 +1954,8 @@ fn every_handler_is_declared_in_the_build_manifest_and_granted_to_main() {
     for name in &handlers {
         assert!(main.contains(&permission(name)), "main lacks {name}");
     }
-    // The tray popover reads the snapshot and can only open or quit the app: no config, key or Hub command.
+    // The tray popover reads the snapshot, opens or quits the app, and drives its quick settings
+    // (alerts on/off, keep in tray, refresh). No config, source, key or destination command.
     let tray = capability("tray.json");
     let commands: Vec<&String> = tray.iter().filter(|p| p.starts_with("allow-")).collect();
     assert_eq!(
@@ -1965,7 +1966,11 @@ fn every_handler_is_declared_in_the_build_manifest_and_granted_to_main() {
             "allow-tray-resize",
             "allow-hide-tray",
             "allow-show-main",
-            "allow-quit-app"
+            "allow-quit-app",
+            "allow-save-notifications",
+            "allow-set-close-to-tray",
+            "allow-refresh-source",
+            "allow-test-hub"
         ]
     );
     assert!(tray.iter().all(|p| !p.starts_with("core:default")));

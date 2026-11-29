@@ -7,6 +7,7 @@
   import Icon from '$lib/ui/Icon.svelte';
   import StepFrame from '$lib/ui/StepFrame.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
+  import { prefs } from '$lib/prefs.svelte';
 
   let { back, finish, other }: { back: () => void; finish: () => void; other: () => void } = $props();
 
@@ -15,6 +16,7 @@
   let phase = $state<Phase>('address');
 
   const snapshot = $derived(app.snapshot!);
+  const otherSources = $derived(snapshot.remote.sources.filter((src) => src.origin === 'client' && !snapshot.sources.some((v) => v.identity === src.id)).length);
 
   // Valeurs de départ : ce que la configuration contient déjà (adresse déjà saisie, si l’on revient).
   let url = $state('');
@@ -219,10 +221,16 @@
         <span class="mono">{snapshot.config.hub.url}</span>
       </span>
     </p>
-    <p class="faint small">
-      Pour envoyer aussi vos mesures locales au Hub, activez la synchronisation dans Hub → Connexion. Vous pourrez ajouter des
-      sources du Hub ou des sources locales à tout moment.
-    </p>
+    {#if otherSources > 0}
+      <!-- Ce Hub connaît déjà des relevés d’un autre Desktop : c’est le moment de choisir s’ils s’affichent ici. -->
+      <Toggle
+        checked={prefs.otherDesktops}
+        onchange={(on: boolean) => prefs.setOtherDesktops(on)}
+        label="Afficher les relevés de mes autres ordinateurs"
+        hint={`${plural(otherSources, 'source envoyée', 'sources envoyées')} par un autre Zanryo Desktop. Modifiable dans Hub → Connexion.`}
+      />
+    {/if}
+    <p class="faint small">Ajoutez des sources du Hub ou de ce PC à tout moment depuis Sources.</p>
     {#snippet actions()}
       <button class="btn quiet" type="button" onclick={other}>Ajouter aussi une source locale</button>
       <button class="btn primary" type="button" onclick={finish}>Ouvrir mon tableau de bord</button>

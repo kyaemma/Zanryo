@@ -3,7 +3,8 @@
   import { app } from '$lib/store.svelte';
   import { clock, percent, plural, span, windowLength, ago } from '$lib/format';
   import { remaining } from '$lib/gauge';
-  import { hubConfigured, localSources, remoteSources, type QuotaSource } from '$lib/model';
+  import { hubConfigured, localSources, shownRemote, type QuotaSource } from '$lib/model';
+  import { prefs } from '$lib/prefs.svelte';
   import { providerOf } from '$lib/providers';
   import { stats } from '$lib/stats.svelte';
   import {
@@ -31,7 +32,7 @@
 
   const snapshot = $derived(app.snapshot!);
   const hubReady = $derived(hubConfigured(snapshot));
-  const sources = $derived<QuotaSource[]>([...localSources(snapshot), ...(hubReady ? remoteSources(snapshot) : [])]);
+  const sources = $derived<QuotaSource[]>([...localSources(snapshot), ...(hubReady ? shownRemote(snapshot, prefs.otherDesktops) : [])]);
   const selected = $derived(sources.find((s) => s.key === stats.sourceKey) ?? sources[0] ?? null);
   const selectedKey = $derived(selected?.key ?? null);
   // Une nouvelle mesure de la source déclenche une relecture ; le simple passage du temps, non.

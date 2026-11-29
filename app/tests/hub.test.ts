@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 // @ts-ignore Node's test runner types are not part of the frontend build.
 import assert from 'node:assert/strict';
 import { supportedCodexSources } from '../src/lib/hubCapabilities';
-import { localSources, remoteSources } from '../src/lib/model';
+import { localSources, remoteSources, shownRemote } from '../src/lib/model';
 import type { HubCodexSourceDetail, RemoteWindow, Snapshot } from '../src/lib/backend';
 
 const detail = (id: string): HubCodexSourceDetail => ({ id, label: id, provider: 'codex', origin: 'hub', login: { state: 'idle' } });
@@ -51,4 +51,15 @@ test('historical accounts retain every gauge with distinct collision-safe keys',
   assert.deepEqual(remote.gauges.map((g) => g.used), [25, 40, 25, 25]);
   assert.equal(new Set(remote.gauges.map((g) => g.key)).size, 4);
   assert.equal(remote.health, 'stale');
+});
+
+test('les relevés envoyés par ce PC ne doublent pas ses cartes, ceux des autres sur demande', () => {
+  const src = (id: string, origin: string) => ({ id, label: id, provider: 'codex', origin, last_observed: null, last_attempt: null, error: null });
+  const snapshot = {
+    hub_aliases: [],
+    sources: [{ identity: 'mine' }, { identity: null }],
+    remote: { sources: [src('managed', 'hub'), src('mine', 'client'), src('other', 'client')], latest: [], checked_at: null, error: null },
+  } as unknown as Snapshot;
+  assert.deepEqual(shownRemote(snapshot, false).map((s) => s.id), ['managed']);
+  assert.deepEqual(shownRemote(snapshot, true).map((s) => s.id), ['managed', 'other']);
 });

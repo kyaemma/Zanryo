@@ -3,6 +3,8 @@
   import { app } from '$lib/store.svelte';
   import { ago, plural } from '$lib/format';
   import { normalizeHubUrl } from '$lib/hubUrl';
+  import { prefs } from '$lib/prefs.svelte';
+  import { remoteSources } from '$lib/model';
   import Icon from '$lib/ui/Icon.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
 
@@ -34,6 +36,11 @@
   const dirty = $derived(url.trim() !== savedUrl || enabled !== savedEnabled || sync !== savedSync || insecure !== savedInsecure);
   const urlChanges = $derived(url.trim() !== savedUrl && snapshot.has_hub_key);
   const plainHttp = $derived(/^http:\/\//i.test(url.trim()));
+  // Relevés poussés au Hub par d’autres ordinateurs (ceux de ce PC ont la même identité qu’une source locale).
+  const others = $derived.by(() => {
+    const own = new Set(snapshot.sources.map((v) => v.identity).filter(Boolean));
+    return remoteSources(snapshot).filter((s) => s.origin === 'client' && !own.has(s.id)).length;
+  });
   const keyShapeOk = $derived(key.startsWith('zry_') && key.length === 47);
 
   const step1 = $derived(savedUrl !== '' && savedEnabled);
@@ -119,6 +126,15 @@
             label="Envoyer mes futures mesures locales au Hub"
             hint="Seules les prochaines collectes sont transmises, jamais l’historique. Aucun secret fournisseur ne quitte ce PC."
             disabled={readOnly || !enabled}
+          />
+          <!-- Préférence d’affichage, appliquée tout de suite : hors du bouton « Enregistrer ». -->
+          <Toggle
+            checked={prefs.otherDesktops}
+            onchange={(on: boolean) => prefs.setOtherDesktops(on)}
+            label="Afficher les relevés de mes autres ordinateurs"
+            hint={others > 0
+              ? `${plural(others, 'source reçue', 'sources reçues')} d’un autre Zanryo Desktop. Les relevés de ce PC restent sur leurs cartes locales.`
+              : 'Mesures envoyées au Hub par un autre Zanryo Desktop. Les relevés de ce PC restent sur leurs cartes locales.'}
           />
         </div>
         {#if urlChanges}

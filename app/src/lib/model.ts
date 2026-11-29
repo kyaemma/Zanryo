@@ -138,6 +138,16 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
   });
 }
 
+/**
+ * Sources du Hub montrées dans Zanryo. Les relevés que ce Desktop envoie au Hub (même identité qu’une
+ * source locale) doublent ses cartes locales : jamais montrés. Ceux d’autres ordinateurs ne le sont
+ * que si l’utilisatrice l’a demandé.
+ */
+export function shownRemote(snapshot: Snapshot, otherDesktops: boolean): QuotaSource[] {
+  const own = new Set(snapshot.sources.map((view) => view.identity).filter((id): id is string => !!id));
+  return remoteSources(snapshot).filter((s) => s.origin === 'hub' || (otherDesktops && !own.has(s.id)));
+}
+
 export function hubConfigured(snapshot: Snapshot): boolean {
   return snapshot.config.hub.enabled && snapshot.config.hub.url !== '' && snapshot.has_hub_key;
 }

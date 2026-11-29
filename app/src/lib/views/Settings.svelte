@@ -9,14 +9,14 @@
   import Toggle from '$lib/ui/Toggle.svelte';
   import ProviderMark from '$lib/ui/ProviderMark.svelte';
   import WindowPicker from '$lib/ui/WindowPicker.svelte';
-  import { hubConfigured, localSources, remoteSources } from '$lib/model';
+  import { hubConfigured, localSources, shownRemote } from '$lib/model';
   import { hiddenCount } from '$lib/visibility';
 
   const snapshot = $derived(app.snapshot!);
   const readOnly = $derived(snapshot.read_only);
   // Sources qui ont déjà des fenêtres mesurées : les autres n’ont encore rien à trier.
   const measured = $derived(
-    [...localSources(snapshot), ...(hubConfigured(snapshot) ? remoteSources(snapshot) : [])].filter((s) => s.gauges.length > 0),
+    [...localSources(snapshot), ...(hubConfigured(snapshot) ? shownRemote(snapshot, prefs.otherDesktops) : [])].filter((s) => s.gauges.length > 0),
   );
 
   const savedInterval = $derived(snapshot.config.interval_minutes);

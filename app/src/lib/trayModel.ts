@@ -4,7 +4,7 @@ import { ago, windowLength } from './format';
 import { describeGauge, type Level } from './gauge';
 import { stageOf, type StageKind, type StageTone } from './sourceState';
 import { allHidden, withVisibleGauges } from './visibility';
-import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
+import { hubConfigured, localSources, shownRemote, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
 
 /**
  * Vue compacte pour la mini-fenêtre de la zone de notification. Elle lit le même snapshot que
@@ -81,10 +81,10 @@ export interface TrayView {
  * `hidden` : fenêtres masquées dans l’application. Une source dont toutes les fenêtres mesurées sont
  * masquées n’a plus de ligne ; le résumé, lui, compte toujours toutes les sources.
  */
-export function trayView(snapshot: Snapshot, now: number, hidden: ReadonlySet<string> = new Set()): TrayView {
+export function trayView(snapshot: Snapshot, now: number, hidden: ReadonlySet<string> = new Set(), otherDesktops = false): TrayView {
   const local = localSources(snapshot);
   // Sans Hub activé et clé en mémoire, ses sources ne sont pas montrées : même règle que l’aperçu.
-  const remote = hubConfigured(snapshot) ? remoteSources(snapshot) : [];
+  const remote = hubConfigured(snapshot) ? shownRemote(snapshot, otherDesktops) : [];
   const all = [...local, ...remote];
   const line = summaryLine(tally(all), true);
   let notice: TrayView['notice'] = null;

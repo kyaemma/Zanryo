@@ -8,6 +8,7 @@
   import Gauge from './Gauge.svelte';
   import Icon from './Icon.svelte';
   import ProviderMark from './ProviderMark.svelte';
+  import RemoveSource from './RemoveSource.svelte';
   import StageChip from './StageChip.svelte';
   import SourceStatus from './SourceStatus.svelte';
   import { stageOf } from '$lib/sourceState';
@@ -22,12 +23,13 @@
     footer,
   }: { source: QuotaSource; now: number; actions?: Snippet; footer?: Snippet } = $props();
 
+  // L’origine se lit sur l’icône posée contre le logo ; le texte reste pour l’infobulle et les lecteurs d’écran.
   const originNote = $derived(
     source.origin === 'local'
       ? 'Cet ordinateur'
       : source.origin === 'hub'
         ? 'Collectée par le Hub'
-        : 'Synchronisée depuis un Desktop',
+        : 'Autre ordinateur, via le Hub',
   );
   const provider = $derived(providerOf(source.provider));
   const stage = $derived(stageOf(source));
@@ -45,7 +47,12 @@
 
 <section class="panel source" class:dim={source.health === 'disabled'} aria-label={source.label}>
   <header>
-    <ProviderMark provider={source.provider} size={34} />
+    <span class="markwrap" title={originNote}>
+      <ProviderMark provider={source.provider} size={34} />
+      <span class="origin" class:hub={source.origin !== 'local'} aria-hidden="true">
+        <Icon name={source.origin === 'local' ? 'desktop' : 'hub'} size={11} />
+      </span>
+    </span>
     <div class="grow">
       <h3>
         <span class="selectable">{source.label}</span>
@@ -62,15 +69,12 @@
       <p class="meta">
         <!-- Un statut n’apparaît que lorsqu’il y a quelque chose à signaler ; l’aperçu résume la fraîcheur globale. -->
         {#if stage.kind !== 'ok'}<StageChip {stage} />{/if}
-        <span>{originNote}</span>
+        {#if source.origin === 'client'}<span>Autre ordinateur</span><span aria-hidden="true">·</span>{:else}<span class="sr-only">{originNote}</span>{/if}
         {#if source.hubLabel}
-          <span aria-hidden="true">·</span>
           <span title="Libellé d’origine sur le Hub">Hub : « {source.hubLabel} »</span>
-        {/if}
-        {#if source.observedAt}
           <span aria-hidden="true">·</span>
-          <span>mesure {ago(source.observedAt, now)}</span>
         {/if}
+        <span>{source.observedAt ? `mesure ${ago(source.observedAt, now)}` : 'aucune mesure'}</span>
         {#if footer}
           <span aria-hidden="true">·</span>
           {@render footer()}
@@ -92,6 +96,7 @@
         </button>
       {/if}
       {@render actions?.()}
+      <RemoveSource {source} />
     </div>
   </header>
 
@@ -151,8 +156,41 @@
     row-gap: 1px;
     align-items: center;
   }
-  header > :global(.mark) {
+  .markwrap {
     grid-row: 1 / span 2;
+    position: relative;
+    display: grid;
+  }
+  /* Origine de la source : un petit écusson contre le logo, ordinateur ou Hub. */
+  .origin {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    width: 19px;
+    height: 19px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--surface-2);
+    color: var(--text-2);
+    box-shadow:
+      0 0 0 2px var(--surface),
+      inset 0 0 0 1px var(--line-2);
+  }
+  .origin.hub {
+    color: var(--accent-hi);
+    background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+    box-shadow:
+      0 0 0 2px var(--surface),
+      inset 0 0 0 1px var(--accent-line);
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   header > .grow {
     display: contents;

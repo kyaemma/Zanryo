@@ -6,6 +6,16 @@
 export type GaugeStyle = 'bars' | 'rings';
 
 const GAUGE_KEY = 'zanryo.ui.gauge-style';
+const HIDDEN_KEY = 'zanryo.ui.hidden-windows';
+
+function readHidden(raw: string | null): string[] {
+  try {
+    const list: unknown = JSON.parse(raw ?? '[]');
+    return Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function read(key: string): string | null {
   try {
@@ -26,9 +36,25 @@ function write(key: string, value: string): void {
 class Prefs {
   gauge = $state<GaugeStyle>(read(GAUGE_KEY) === 'rings' ? 'rings' : 'bars');
 
+  /** Fenêtres masquées à l’affichage (voir `visibility.ts`). */
+  hidden = $state<string[]>(readHidden(read(HIDDEN_KEY)));
+  hiddenSet = $derived(new Set(this.hidden));
+
   setGauge(style: GaugeStyle): void {
     this.gauge = style;
     write(GAUGE_KEY, style);
+  }
+
+  setWindowShown(id: string, shown: boolean): void {
+    const rest = this.hidden.filter((h) => h !== id);
+    this.hidden = shown ? rest : [...rest, id];
+    write(HIDDEN_KEY, JSON.stringify(this.hidden));
+  }
+
+  /** Réaffiche toutes les fenêtres d’une source. */
+  showAllWindows(sourceKey: string): void {
+    this.hidden = this.hidden.filter((h) => !h.startsWith(`${sourceKey}|`));
+    write(HIDDEN_KEY, JSON.stringify(this.hidden));
   }
 
   constructor() {
@@ -37,6 +63,7 @@ class Prefs {
     try {
       addEventListener('storage', (event) => {
         if (event.key === GAUGE_KEY) this.gauge = event.newValue === 'rings' ? 'rings' : 'bars';
+        if (event.key === HIDDEN_KEY) this.hidden = readHidden(event.newValue);
       });
     } catch {
       /* hors navigateur : pas de synchronisation, sans conséquence */

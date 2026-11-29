@@ -3,6 +3,7 @@ import { collectionIssue } from './diagnostics';
 import { ago, windowLength } from './format';
 import { describeGauge, type Level } from './gauge';
 import { stageOf, type StageKind, type StageTone } from './sourceState';
+import { allHidden, withVisibleGauges } from './visibility';
 import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
 
 /**
@@ -76,7 +77,11 @@ export interface TrayView {
   notice: { kind: 'warn' | 'bad'; text: string } | null;
 }
 
-export function trayView(snapshot: Snapshot, now: number): TrayView {
+/**
+ * `hidden` : fenêtres masquées dans l’application. Une source dont toutes les fenêtres mesurées sont
+ * masquées n’a plus de ligne ; le résumé, lui, compte toujours toutes les sources.
+ */
+export function trayView(snapshot: Snapshot, now: number, hidden: ReadonlySet<string> = new Set()): TrayView {
   const local = localSources(snapshot);
   // Sans Hub activé et clé en mémoire, ses sources ne sont pas montrées : même règle que l’aperçu.
   const remote = hubConfigured(snapshot) ? remoteSources(snapshot) : [];
@@ -86,5 +91,6 @@ export function trayView(snapshot: Snapshot, now: number): TrayView {
   if (snapshot.storage_error) notice = { kind: 'bad', text: 'Stockage en erreur : les données existantes sont conservées.' };
   else if (remote.length > 0 && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable : dernières valeurs connues.' };
   else if (hubConfigured(snapshot) && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable.' };
-  return { summary: line, rows: all.map((s) => trayRow(s, now)), notice };
+  const rows = all.filter((s) => !allHidden(s, hidden)).map((s) => trayRow(withVisibleGauges(s, hidden), now));
+  return { summary: line, rows, notice };
 }

@@ -7,9 +7,17 @@
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
+  import ProviderMark from '$lib/ui/ProviderMark.svelte';
+  import WindowPicker from '$lib/ui/WindowPicker.svelte';
+  import { hubConfigured, localSources, remoteSources } from '$lib/model';
+  import { hiddenCount } from '$lib/visibility';
 
   const snapshot = $derived(app.snapshot!);
   const readOnly = $derived(snapshot.read_only);
+  // Sources qui ont déjà des fenêtres mesurées : les autres n’ont encore rien à trier.
+  const measured = $derived(
+    [...localSources(snapshot), ...(hubConfigured(snapshot) ? remoteSources(snapshot) : [])].filter((s) => s.gauges.length > 0),
+  );
 
   const savedInterval = $derived(snapshot.config.interval_minutes);
   const savedTimeout = $derived(snapshot.config.timeout_seconds);
@@ -146,6 +154,36 @@
         </label>
       {/each}
     </div>
+  </section>
+
+  <section class="panel stack" aria-labelledby="st-windows">
+    <div class="stack" style="gap: 3px">
+      <h2 id="st-windows">Fenêtres affichées</h2>
+      <p class="faint small">
+        Gardez seulement les quotas qui vous intéressent, dans l’aperçu comme dans la zone de notification. Réglage
+        visuel, conservé sur cet ordinateur : la collecte, les statistiques et les alertes ne changent pas.
+      </p>
+    </div>
+    {#if measured.length === 0}
+      <p class="faint small">Aucune fenêtre mesurée pour l’instant : elles apparaîtront ici après une première lecture.</p>
+    {:else}
+      <ul class="win-sources">
+        {#each measured as source (source.key)}
+          <li>
+            <div class="win-head">
+              <ProviderMark provider={source.provider} size={26} />
+              <strong>{source.label}</strong>
+              {#if source.origin !== 'local'}<span class="faint small">Hub</span>{/if}
+              <span class="grow"></span>
+              {#if hiddenCount(source, prefs.hiddenSet) > 0}
+                <button class="btn quiet small" type="button" onclick={() => prefs.showAllWindows(source.key)}>Tout afficher</button>
+              {/if}
+            </div>
+            <WindowPicker {source} />
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </section>
 
   <section class="panel stack" aria-labelledby="st-tray">
@@ -301,6 +339,30 @@
 </ConfirmDialog>
 
 <style>
+  .win-sources {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .win-sources li {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+  }
+  .win-sources li:first-child {
+    border-top: 0;
+    padding-top: 4px;
+  }
+  .win-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 30px;
+  }
   .page {
     gap: 22px;
   }

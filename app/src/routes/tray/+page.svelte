@@ -17,7 +17,7 @@
    * backend natif quand elle devient visible, puis à chaque changement signalé par Rust.
    * Deux onglets : les quotas (le plus serré en tête) et quelques réglages déjà présents dans l’application.
    */
-  const view = $derived(app.snapshot ? trayView(app.snapshot, app.now) : null);
+  const view = $derived(app.snapshot ? trayView(app.snapshot, app.now, prefs.hiddenSet) : null);
   const snapshot = $derived(app.snapshot);
 
   type Tab = 'quotas' | 'settings';

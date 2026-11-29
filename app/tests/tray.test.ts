@@ -3,6 +3,8 @@ import { describe, test } from 'node:test';
 // @ts-ignore Node's test runner types are not part of the frontend build.
 import assert from 'node:assert/strict';
 import { MAX_TRAY_GAUGES, trayView } from '../src/lib/trayModel';
+import { localSources, remoteSources } from '../src/lib/model';
+import { hiddenCount, visibleGauges, windowChoices, windowId } from '../src/lib/visibility';
 import type { RemoteWindow, Snapshot, SourceView } from '../src/lib/backend';
 
 const NOW = Date.parse('2026-01-01T12:00:00Z');
@@ -142,6 +144,37 @@ describe('mini-fenêtre de la zone de notification', () => {
     assert.deepEqual(stages, [
       ['Quotas indisponibles', 'info'],
       ['CLI introuvable', 'warn'],
+    ]);
+  });
+
+  test('fenêtres masquées : retirées de la ligne, la source disparaît si tout est masqué, le résumé reste complet', () => {
+    const snap = snapshot();
+    const codex = localSources(snap)[0];
+    const claude = remoteSources(snap)[0];
+    const fiveHour = codex.gauges.find((g) => g.minutes === 300)!;
+    // Codex : seule la fenêtre de 5 h masquée.
+    const one = new Set([windowId(codex.key, fiveHour.key)]);
+    assert.deepEqual(visibleGauges(codex, one).map((g) => g.minutes), [10080]);
+    assert.equal(hiddenCount(codex, one), 1);
+    const view = trayView(snap, NOW, one);
+    assert.deepEqual(view.rows[0].gauges.map((g) => g.window), ['7 jours']);
+    assert.equal(view.rows[0].more, 0);
+    // La même durée reste visible sur une autre source.
+    assert.ok(view.rows[1].gauges.some((g) => g.window === '5 h'));
+    // Claude entièrement masqué : plus de ligne, mais toujours compté dans le résumé.
+    const all = new Set(claude.gauges.map((g) => windowId(claude.key, g.key)));
+    const without = trayView(snap, NOW, all);
+    assert.deepEqual(without.rows.map((r) => r.label), ['Codex Windows', 'Codex VM']);
+    assert.equal(without.summary.headline, trayView(snap, NOW).summary.headline);
+  });
+
+  test('libellés du choix : la durée, et ce qui distingue deux fenêtres de même durée', () => {
+    const claude = remoteSources(snapshot())[0];
+    assert.deepEqual(windowChoices(claude).map((c) => [c.label, c.detail]), [
+      ['7 jours', 'seven_day'],
+      ['5 h', null],
+      ['7 jours', 'opus'],
+      ['7 jours', 'sonnet'],
     ]);
   });
 });

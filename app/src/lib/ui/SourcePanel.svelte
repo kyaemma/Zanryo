@@ -11,6 +11,9 @@
   import StageChip from './StageChip.svelte';
   import SourceStatus from './SourceStatus.svelte';
   import { stageOf } from '$lib/sourceState';
+  import { visibleGauges } from '$lib/visibility';
+  import Dialog from './Dialog.svelte';
+  import WindowPicker from './WindowPicker.svelte';
 
   let {
     source,
@@ -28,10 +31,14 @@
   );
   const provider = $derived(providerOf(source.provider));
   const stage = $derived(stageOf(source));
+  // Fenêtres choisies dans « Fenêtres affichées » : un tri visuel, la collecte et les alertes n’en savent rien.
+  const shown = $derived(visibleGauges(source, prefs.hiddenSet));
+  const hiddenN = $derived(source.gauges.length - shown.length);
+  let picking = $state(false);
   // L’identifiant d’une fenêtre n’est montré que s’il distingue deux fenêtres de même durée.
   const shared = $derived.by(() => {
     const seen = new Map<number, number>();
-    for (const g of source.gauges) seen.set(g.minutes, (seen.get(g.minutes) ?? 0) + 1);
+    for (const g of shown) seen.set(g.minutes, (seen.get(g.minutes) ?? 0) + 1);
     return new Set([...seen].filter(([, n]) => n > 1).map(([m]) => m));
   });
 </script>
@@ -72,19 +79,52 @@
     </div>
     <div class="row">
       {#if source.collecting && stage.kind !== 'reading'}<span class="busy"><Icon name="refresh" size={14} />Collecte…</span>{/if}
+      {#if source.gauges.length > 0}
+        <button
+          class="btn quiet small"
+          class:filtered={hiddenN > 0}
+          type="button"
+          aria-label={`Fenêtres affichées pour ${source.label}`}
+          title="Fenêtres affichées"
+          onclick={() => (picking = true)}
+        >
+          <Icon name="eye" size={15} />
+        </button>
+      {/if}
       {@render actions?.()}
     </div>
   </header>
 
   <SourceStatus {source} {stage} />
 
-  {#if source.gauges.length > 0}
+  {#if shown.length > 0}
     <div class="gauges" class:bars={prefs.gauge === 'bars'} class:kept={stage.kept && !!source.error} style:--tone={provider.tone}>
-      {#each source.gauges as gauge (gauge.key)}
+      {#each shown as gauge (gauge.key)}
         <Gauge {gauge} health={source.health} {now} detail={shared.has(gauge.minutes)} />
       {/each}
     </div>
   {/if}
+  {#if hiddenN > 0}
+    <p class="masked" class:alone={shown.length === 0}>
+      <Icon name="eye" size={13} />
+      {shown.length === 0 ? 'Toutes les fenêtres sont masquées' : hiddenN === 1 ? '1 fenêtre masquée' : `${hiddenN} fenêtres masquées`}
+      <button class="link" type="button" onclick={() => prefs.showAllWindows(source.key)}>Tout afficher</button>
+    </p>
+  {/if}
+
+  <Dialog bind:open={picking} title="Fenêtres affichées">
+    <div class="stack">
+      <p class="faint small">
+        Choisissez les fenêtres de « {source.label} » à garder sur cet ordinateur. C’est un réglage d’affichage : la
+        collecte, les statistiques et les alertes restent inchangées.
+      </p>
+      <WindowPicker {source} />
+      <div class="row picker-actions">
+        <span class="grow"></span>
+        <button class="btn primary" type="button" onclick={() => (picking = false)}>Terminé</button>
+      </div>
+    </div>
+  </Dialog>
 
   {#if source.provenance}
     <details class="faint small"><summary>Origine de la mesure</summary><p class="selectable">{source.provenance}</p></details>
@@ -197,6 +237,36 @@
     gap: 18px 34px;
     padding-top: 14px;
     border-top: 1px solid var(--line);
+  }
+  .filtered {
+    color: var(--accent-hi);
+  }
+  .masked {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .masked.alone {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .masked .link {
+    appearance: none;
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .masked .link:hover {
+    color: var(--accent-hi);
+  }
+  .picker-actions {
+    padding-top: 4px;
   }
   /* Ancienne mesure conservée après un échec : visible, mais en retrait. */
   .gauges.kept {

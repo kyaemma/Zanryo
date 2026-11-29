@@ -1,6 +1,7 @@
 <script module lang="ts">
   export type IconName =
     | 'overview'
+    | 'eye'
     | 'sources'
     | 'hub'
     | 'settings'
@@ -103,6 +104,9 @@
   {:else if name === 'chart'}
     <path d="M4 4.5v15h16" />
     <path d="M7.5 15l3.5-4.5 3 2.5 4.5-6" />
+  {:else if name === 'eye'}
+    <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
+    <circle cx="12" cy="12" r="2.8" />
   {:else if name === 'edit'}
     <path d="M4.5 19.5l1-4.2L16.8 4a1.9 1.9 0 0 1 2.7 2.7L8.2 18z" />
   {/if}

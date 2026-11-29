@@ -1,4 +1,6 @@
 import { backend, type Config, type Snapshot } from './backend';
+import { tr } from './i18n.svelte';
+import { translateError } from './backendErrors';
 
 export interface Toast {
   id: number;
@@ -11,9 +13,9 @@ const isNative = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 
 /** Les rejets IPC sont des chaînes françaises assainies ; tout le reste reçoit un message neutre. */
 function message(e: unknown): string {
-  if (typeof e === 'string') return e;
-  if (e instanceof Error && e.message) return e.message;
-  return 'Opération impossible.';
+  if (typeof e === 'string') return translateError(e);
+  if (e instanceof Error && e.message) return translateError(e.message);
+  return tr('Opération impossible.', 'Operation failed.');
 }
 
 class App {

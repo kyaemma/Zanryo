@@ -4,6 +4,7 @@
   import { app } from '$lib/store.svelte';
   import { ago, plural } from '$lib/format';
   import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
+  import { i18n, type LocaleChoice } from '$lib/i18n.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
@@ -24,6 +25,11 @@
   const timeoutOk = $derived(Number.isInteger(timeout) && timeout >= 1 && timeout <= 60);
   const collectDirty = $derived(interval !== savedInterval || timeout !== savedTimeout);
 
+  const languages: { id: LocaleChoice; label: string }[] = [
+    { id: 'auto', label: 'Auto' },
+    { id: 'fr', label: 'Français' },
+    { id: 'en', label: 'English' },
+  ];
   const gaugeModes: { id: GaugeStyle; label: string }[] = [
     { id: 'bars', label: 'Barres' },
     { id: 'rings', label: 'Anneaux' },
@@ -147,6 +153,17 @@
 
   <section class="panel group" aria-labelledby="st-app">
     <h2 id="st-app">Application</h2>
+    <div class="line">
+      <span class="what"><strong>Langue</strong><span class="faint small">Auto suit la langue du système.</span></span>
+      <div class="seg" role="radiogroup" aria-label="Langue">
+        {#each languages as lang (lang.id)}
+          <label class:on={i18n.choice === lang.id}>
+            <input type="radio" name="ui-language" value={lang.id} checked={i18n.choice === lang.id} onchange={() => i18n.set(lang.id)} />
+            {lang.label}
+          </label>
+        {/each}
+      </div>
+    </div>
     <div class="line">
       <span class="what"><strong>Jauges</strong><span class="faint small">Forme des quotas, partout dans Zanryo.</span></span>
       <div class="seg" role="radiogroup" aria-label="Forme des jauges">

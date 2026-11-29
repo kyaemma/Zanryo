@@ -29,8 +29,14 @@ const WIDTH: f64 = 360.0;
 const MIN_HEIGHT: f64 = 170.0;
 const MAX_HEIGHT: f64 = 560.0;
 const MARGIN: f64 = 8.0;
-/// A tray click that follows a blur-hide by less than this is the click that dismissed the popover.
+/// A blur this close before the press began still counts as caused by that press: Windows may move
+/// focus away from the popover just before the tray reports the button going down.
+const PRESS_SLACK: Duration = Duration::from_millis(150);
+/// Without a recorded press, a click that follows a blur-hide by less than this is the click that
+/// dismissed the popover.
 const REOPEN_GUARD: Duration = Duration::from_millis(350);
+/// The release that ends a double click is ignored if it comes within this delay.
+const DOUBLE_TAIL: Duration = Duration::from_secs(2);
 
 /// Whether this platform gets the custom popover. Linux has no reliable tray click events.
 pub const fn popover_supported() -> bool {
@@ -42,6 +48,10 @@ struct Popover {
     anchor: Option<Rect>,
     height: f64,
     blurred_at: Option<Instant>,
+    /// Last left press on the tray icon.
+    pressed_at: Option<Instant>,
+    /// Last left double click, until the release that ends it.
+    double_at: Option<Instant>,
     /// The window was just created: it is shown once its page says it is ready.
     pending: bool,
     tooltip: String,
@@ -96,27 +106,43 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         });
     if popover {
+        // One click toggles the popover; a double click toggles the main window. Windows reports a
+        // double click as press, release, double click, release: the last release is not a click.
         builder = builder.on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                rect,
-                ..
-            } = event
-            {
-                let (position, size) = (
-                    rect.position.to_physical::<i32>(1.0),
-                    rect.size.to_physical::<i32>(1.0),
-                );
-                let icon = Rect {
-                    x: position.x,
-                    y: position.y,
-                    w: size.width,
-                    h: size.height,
-                };
-                let app = tray.app_handle().clone();
-                // Window creation waits for the main thread, which is the one running this handler.
-                tauri::async_runtime::spawn(async move { toggle(&app, icon) });
+            let app = tray.app_handle().clone();
+            match event {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Down,
+                    ..
+                } => app.state::<TrayState>().lock().pressed_at = Some(Instant::now()),
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    rect,
+                    ..
+                } => {
+                    let (position, size) = (
+                        rect.position.to_physical::<i32>(1.0),
+                        rect.size.to_physical::<i32>(1.0),
+                    );
+                    let icon = Rect {
+                        x: position.x,
+                        y: position.y,
+                        w: size.width,
+                        h: size.height,
+                    };
+                    // Window creation waits for the main thread, which is the one running this handler.
+                    tauri::async_runtime::spawn(async move { toggle(&app, icon) });
+                }
+                TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    app.state::<TrayState>().lock().double_at = Some(Instant::now());
+                    tauri::async_runtime::spawn(async move { toggle_main(&app) });
+                }
+                _ => {}
             }
         });
     }
@@ -136,18 +162,63 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Double click: opens the main window, or hides it to the tray when it is already open. The popover
+/// opened by the first click of the double click is closed, even if it is still loading.
+fn toggle_main(app: &AppHandle) {
+    app.state::<TrayState>().lock().pending = false;
+    hide_popover(app, false);
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let open = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
+    if open {
+        let _ = window.hide();
+    } else {
+        show_main(app);
+    }
+}
+
+/// The release that ends a double click belongs to it, not to a new click.
+fn ends_double_click(double_at: Option<Instant>, now: Instant) -> bool {
+    double_at.is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_TAIL)
+}
+
+/// The popover lost focus because of this very press on the tray icon: the click closed it and must
+/// not reopen it, however long the button was held.
+fn dismissed_by_press(
+    blurred_at: Option<Instant>,
+    pressed_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    let Some(blurred) = blurred_at else {
+        return false;
+    };
+    match pressed_at {
+        Some(pressed) => blurred + PRESS_SLACK >= pressed,
+        None => now.saturating_duration_since(blurred) < REOPEN_GUARD,
+    }
+}
+
 fn toggle(app: &AppHandle, icon: Rect) {
     let state = app.state::<TrayState>();
+    let now = Instant::now();
+    let (blurred_at, pressed_at, double_at) = {
+        let mut popover = state.lock();
+        (
+            popover.blurred_at,
+            popover.pressed_at,
+            popover.double_at.take(),
+        )
+    };
+    if ends_double_click(double_at, now) {
+        return;
+    }
     if let Some(window) = app.get_webview_window(POPOVER) {
         if window.is_visible().unwrap_or(false) {
             hide_popover(app, false);
             return;
         }
-        let recently_dismissed = state
-            .lock()
-            .blurred_at
-            .is_some_and(|at| at.elapsed() < REOPEN_GUARD);
-        if recently_dismissed {
+        if dismissed_by_press(blurred_at, pressed_at, now) {
             return;
         }
         state.lock().anchor = Some(icon);
@@ -346,4 +417,36 @@ pub fn watch_tooltip(app: &AppHandle, runtime: Arc<Runtime>) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_press_that_blurred_the_popover_closes_it_even_when_held() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        // Blur just before or after the press: this press dismissed the popover.
+        assert!(dismissed_by_press(Some(t + ms(10)), Some(t), t + ms(2000)));
+        assert!(dismissed_by_press(Some(t), Some(t + ms(100)), t + ms(200)));
+        // Blur from an earlier click elsewhere: this press opens the popover again.
+        assert!(!dismissed_by_press(
+            Some(t),
+            Some(t + ms(5000)),
+            t + ms(5100)
+        ));
+        assert!(!dismissed_by_press(None, Some(t), t));
+        // No press recorded: short guard only.
+        assert!(dismissed_by_press(Some(t), None, t + ms(100)));
+        assert!(!dismissed_by_press(Some(t), None, t + ms(1000)));
+    }
+
+    #[test]
+    fn the_release_ending_a_double_click_is_not_a_click() {
+        let t = Instant::now();
+        assert!(ends_double_click(Some(t), t + Duration::from_millis(300)));
+        assert!(!ends_double_click(Some(t), t + Duration::from_secs(3)));
+        assert!(!ends_double_click(None, t));
+    }
 }

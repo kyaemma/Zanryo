@@ -1,0 +1,116 @@
+# Vérifications du dépôt : app Desktop, installeur et Hub.
+#
+# Manuel pour l'instant (onglet Actions > CI > Run workflow). Pour l'automatiser plus tard,
+# décommenter `push` et `pull_request` ci-dessous.
+name: CI
+
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  # pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop (tests Rust et frontend)
+    # Le tray, la fenêtre compacte et les commandes natives visent Windows.
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Dépendances frontend
+        run: bun install --frozen-lockfile
+
+      - name: Types et Svelte
+        run: bun run check
+
+      - name: Tests frontend
+        run: bun test tests/
+
+      - name: Tests Rust
+        working-directory: app/src-tauri
+        # Les autres fichiers de tests/ sont des modules de backend.rs, pas des cibles à part.
+        run: cargo test --lib --test backend
+
+  installer:
+    name: Installeur (compilation)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: installer
+
+      - name: Compilation
+        run: cargo build --locked
+
+  hub:
+    name: Hub (tests Go et renderer)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hub
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+
+      - name: Tests Go
+        run: go test ./...
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: hub/renderer/package-lock.json
+
+      - name: Renderer (types et tests)
+        working-directory: hub/renderer
+        run: |
+          npm ci
+          npm run check
+          npm test
+
+  hub-image:
+    name: Hub (image Docker, sans publication)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Construction de l'image par défaut
+        uses: docker/build-push-action@v6
+        with:
+          context: hub
+          target: final
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

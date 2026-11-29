@@ -1,0 +1,149 @@
+# Image Docker du Hub, publiée sur GHCR et (si configuré) Docker Hub.
+#
+# Manuel : Actions > Release Hub > Run workflow, avec la version (ex. 0.3.0).
+#   docker pull ghcr.io/kyaemma/zanryo:0.3.0
+#   docker pull kyaemma/zanryo:0.3.0
+#
+# Docker Hub demande deux secrets du dépôt : DOCKERHUB_USERNAME et DOCKERHUB_TOKEN (jeton d'accès
+# créé sur hub.docker.com, droits Read & Write). Sans eux, seule l'image GHCR est publiée.
+#
+# Variantes (cibles du Dockerfile) :
+#   - texte  : Hub autonome, alertes en texte (cible `final`), tags `0.3.0` et `latest` ;
+#   - accord : avec le renderer d'images Discord (cible `image`), tags `0.3.0-accord` et `accord`.
+#
+# Plus tard : déclenchement automatique sur un tag `hub-v*` (bloc `push` ci-dessous).
+name: Release Hub
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version de l'image, sans le « v » (ex. 0.3.0)
+        required: true
+        type: string
+      variants:
+        description: Images à construire
+        required: true
+        default: texte
+        type: choice
+        options: [texte, accord, texte et accord]
+      latest:
+        description: Déplacer aussi les tags `latest` / `accord` sur cette version
+        required: false
+        default: true
+        type: boolean
+  # push:
+  #   tags: ['hub-v*']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-hub
+  cancel-in-progress: false
+
+env:
+  GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/zanryo
+
+jobs:
+  image:
+    name: Image ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: texte
+            target: final
+            suffix: ''
+            floating: latest
+          - name: accord
+            target: image
+            suffix: -accord
+            floating: accord
+    steps:
+      - name: Variante demandée ?
+        id: wanted
+        shell: bash
+        run: |
+          case "${{ inputs.variants }}" in
+            "texte et accord") echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            "${{ matrix.name }}") echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Version valide
+        if: steps.wanted.outputs.run == 'true'
+        shell: bash
+        run: |
+          [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+            || { echo "Version invalide : ${{ inputs.version }}"; exit 1; }
+
+      - uses: actions/checkout@v4
+        if: steps.wanted.outputs.run == 'true'
+
+      - uses: docker/setup-qemu-action@v3
+        if: steps.wanted.outputs.run == 'true'
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.wanted.outputs.run == 'true'
+
+      - name: Connexion à GHCR
+        if: steps.wanted.outputs.run == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Docker Hub configuré ?
+        id: dockerhub
+        if: steps.wanted.outputs.run == 'true'
+        shell: bash
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          if [ -n "$USERNAME" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "image=$USERNAME/zanryo" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Secrets Docker Hub absents : publication sur GHCR seulement."
+          fi
+
+      - name: Connexion à Docker Hub
+        if: steps.wanted.outputs.run == 'true' && steps.dockerhub.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tags et étiquettes
+        id: meta
+        if: steps.wanted.outputs.run == 'true'
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ${{ env.GHCR_IMAGE }}
+            ${{ steps.dockerhub.outputs.enabled == 'true' && steps.dockerhub.outputs.image || '' }}
+          tags: |
+            type=raw,value=${{ inputs.version }}${{ matrix.suffix }}
+            type=raw,value=${{ matrix.floating }},enable=${{ inputs.latest }}
+          labels: |
+            org.opencontainers.image.title=Zanryo Hub
+            org.opencontainers.image.description=Hub auto-hébergé de Zanryo : collecte et alertes de quotas IA
+            org.opencontainers.image.version=${{ inputs.version }}
+
+      - name: Construction et publication (amd64, arm64)
+        if: steps.wanted.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: hub
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=hub-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=hub-${{ matrix.name }}

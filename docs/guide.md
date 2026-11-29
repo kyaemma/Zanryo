@@ -47,7 +47,7 @@ On first launch, choose **Zanryo Lite** or **Zanryo Complete**. **Passer pour lâ
    | ----------- | ------------------------------------------------------------------- |
    | Codex       | `codex login`, with a ChatGPT account                               |
    | Claude Code | `claude auth login --claudeai`                                      |
-   | Antigravity | Run `agy` and follow the Google sign-in (versions 1.1.11 to 1.5.2)  |
+   | Antigravity | Run `agy` and follow the Google sign-in (versions 1.1.11 to 1.5.19) |
    | Grok Build  | `grok login --device-auth`                                          |
 
 2. In Zanryo, add a source: choose the provider, then **Cet ordinateur** (this computer).

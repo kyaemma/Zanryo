@@ -72,6 +72,11 @@ export function stageOf(source: Pick<QuotaSource, 'provider' | 'origin' | 'healt
           kind: 'quota', tone: 'info', label: 'Quotas indisponibles', kept, technical, action: 'retry',
           message: `${provider.name} a répondu, mais sans quota d’abonnement pour le moment. Zanryo réessaiera au prochain relevé.${old}`,
         };
+      case 'provider_version_unvalidated':
+        return {
+          kind: 'method', tone: 'info', label: 'Version non validée', kept, technical, action: null,
+          message: `Zanryo n’a pas encore validé cette version de la CLI ${provider.cli} : les quotas ne sont pas lus, plutôt que risquer une valeur fausse. Inutile de mettre la CLI à jour ; une prochaine version de Zanryo la prendra en charge.${old}`,
+        };
       case 'provider_method_unsupported':
         return {
           kind: 'method', tone: 'warn', label: 'Version incompatible', kept, technical, action: 'retry',

@@ -47,7 +47,7 @@ Au premier lancement, choisissez **Zanryo Lite** ou **Zanryo Complete**. **Passe
    | ----------- | ------------------------------------------------------------------ |
    | Codex       | `codex login`, avec un compte ChatGPT                              |
    | Claude Code | `claude auth login --claudeai`                                     |
-   | Antigravity | Lancez `agy` et suivez la connexion Google (versions 1.1.11 à 1.5.2) |
+   | Antigravity | Lancez `agy` et suivez la connexion Google (versions 1.1.11 à 1.5.19) |
    | Grok Build  | `grok login --device-auth`                                         |
 
 2. Dans Zanryo, ajoutez une source : choisissez le fournisseur, puis **Cet ordinateur**.

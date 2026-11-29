@@ -44,6 +44,10 @@ test('provider failures distinguish session, method and absent quota without exp
   for (const raw of ['Session d’abonnement Claude requise.', 'Session Grok.com requise ; API refusée.', 'Antigravity sign-in required'])
     assert.equal(collectionIssue(raw).code, 'provider_auth_required');
   assert.equal(collectionIssue('Version Antigravity non prise en charge.').code, 'provider_method_unsupported');
+  assert.equal(collectionIssue('Version Antigravity trop ancienne (agy 1.0.0). Zanryo exige agy 1.1.11 ou plus récent.').code, 'provider_method_unsupported');
+  const newer = collectionIssue('Version Antigravity non validée (agy 1.6.0). Zanryo a validé agy 1.1.11 à 1.5.19.');
+  assert.equal(newer.code, 'provider_version_unvalidated');
+  assert.ok(!/Mettez|mettre à jour la CLI/.test(newer.title + newer.help));
   assert.equal(collectionIssue('Quotas Claude absents.').code, 'provider_quota_unavailable');
   assert.ok(!JSON.stringify(collectionIssue('PRIVATE_TOKEN account@example.com')).includes('PRIVATE_TOKEN'));
 });

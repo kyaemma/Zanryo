@@ -70,18 +70,53 @@ fn check_settings(home: &Path) -> Result<()> {
     Ok(())
 }
 
-fn supported_version(bytes: &[u8]) -> bool {
-    let Ok(version) = std::str::from_utf8(bytes) else {
-        return false;
+/// Oldest `agy` release whose `/usage` envelope Zanryo understands.
+const OLDEST_VERSION: (u32, u32, u32) = (1, 1, 11);
+/// Newest release checked against a real `/usage` reply. Raise it only after validating a release:
+/// a later envelope could change shape, and a guessed quota is worse than none.
+const NEWEST_VALIDATED: (u32, u32, u32) = (1, 5, 19);
+
+#[derive(Debug, PartialEq)]
+enum VersionCheck {
+    Supported,
+    TooOld(String),
+    Unvalidated(Option<String>),
+}
+
+fn check_version(bytes: &[u8]) -> VersionCheck {
+    let text = std::str::from_utf8(bytes).unwrap_or("").trim();
+    let text = text.strip_prefix('v').unwrap_or(text);
+    let parts: Vec<_> = text
+        .split('.')
+        .map(|part| part.parse::<u32>().ok())
+        .collect();
+    let [Some(major), Some(minor), Some(patch)] = parts[..] else {
+        // Pre-releases and unknown formats are never trusted, and their text is not echoed.
+        return VersionCheck::Unvalidated(None);
     };
-    let version = version.trim();
-    let mut parts = version.strip_prefix('v').unwrap_or(version).split('.');
-    let mut next = || parts.next().and_then(|part| part.parse::<u32>().ok());
-    match (next(), next(), next()) {
-        (Some(major), Some(minor), Some(patch)) => {
-            parts.next().is_none() && ((1, 1, 11)..=(1, 5, 2)).contains(&(major, minor, patch))
-        }
-        _ => false,
+    let version = (major, minor, patch);
+    let shown = format!("{major}.{minor}.{patch}");
+    if version < OLDEST_VERSION {
+        VersionCheck::TooOld(shown)
+    } else if version > NEWEST_VALIDATED {
+        VersionCheck::Unvalidated(Some(shown))
+    } else {
+        VersionCheck::Supported
+    }
+}
+
+fn version_error(check: VersionCheck) -> Option<String> {
+    let (a, b, c) = OLDEST_VERSION;
+    let (x, y, z) = NEWEST_VALIDATED;
+    match check {
+        VersionCheck::Supported => None,
+        VersionCheck::TooOld(version) => Some(format!(
+            "Version Antigravity trop ancienne (agy {version}). Zanryo exige agy {a}.{b}.{c} ou plus récent."
+        )),
+        VersionCheck::Unvalidated(version) => Some(format!(
+            "Version Antigravity non validée{}. Zanryo a validé agy {a}.{b}.{c} à {x}.{y}.{z}.",
+            version.map(|v| format!(" (agy {v})")).unwrap_or_default()
+        )),
     }
 }
 
@@ -352,10 +387,8 @@ pub async fn collect(
     let cwd =
         tempfile::tempdir().map_err(|_| "Répertoire de collecte Antigravity indisponible.")?;
     let version = run(&binary, &home, cwd.path(), &["--version"], deadline, cancel).await?;
-    if !supported_version(&version) {
-        return Err(
-            "Version Antigravity non prise en charge. Zanryo accepte agy 1.1.11 à 1.5.2.".into(),
-        );
+    if let Some(error) = version_error(check_version(&version)) {
+        return Err(error);
     }
     check_settings(&home)?;
     let result = run(
@@ -479,6 +512,34 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_four_windows_of_agy_1_5_19() {
+        // Real `agy -p /usage --output-format json` reply captured from agy 1.5.19 on Windows.
+        let reply = include_bytes!("../tests/fixtures/agy-1.5.19-usage.json");
+        let now = "2026-11-29T01:00:00Z".parse().unwrap();
+        let windows = parse_usage(reply, now).unwrap();
+        let got: Vec<_> = windows
+            .iter()
+            .map(|w| (w.bucket.as_str(), w.window.as_str(), w.window_minutes))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("gemini", "weekly", Some(10080)),
+                ("gemini", "5h", Some(300)),
+                ("3p", "weekly", Some(10080)),
+                ("3p", "5h", Some(300)),
+            ]
+        );
+        assert!(
+            windows
+                .iter()
+                .all(|w| w.kind == "subscription" && w.resets_at.is_some())
+        );
+        assert!((windows[0].used_percent - 0.0678).abs() < 0.001);
+        assert_eq!(windows[2].used_percent, 0.0);
+    }
+
+    #[test]
     fn rejects_non_quota_envelopes_and_distinguishes_missing_session() {
         let now = Utc::now();
         for bad in [
@@ -500,12 +561,29 @@ mod tests {
 
     #[test]
     fn gates_old_versions_and_unsafe_preferences() {
-        assert!(!supported_version(b"1.1.10\n"));
-        assert!(!supported_version(b"1.1.11-alpha\n"));
-        assert!(supported_version(b"1.1.11\n"));
-        assert!(supported_version(b"1.4.0\r\n"));
-        assert!(supported_version(b"1.5.2\n"));
-        assert!(!supported_version(b"1.5.3\n"));
+        use VersionCheck::*;
+        assert_eq!(check_version(b"1.1.10\n"), TooOld("1.1.10".into()));
+        assert_eq!(check_version(b"1.1.11-alpha\n"), Unvalidated(None));
+        assert_eq!(check_version(b"1.5.19-beta\n"), Unvalidated(None));
+        assert_eq!(check_version(b"agy version 1.5.19\n"), Unvalidated(None));
+        assert_eq!(check_version(b"1.1.11\n"), Supported);
+        assert_eq!(check_version(b"1.4.0\r\n"), Supported);
+        assert_eq!(check_version(b"1.5.2\n"), Supported);
+        assert_eq!(check_version(b"1.5.19\n"), Supported);
+        assert_eq!(check_version(b"v1.5.19\r\n"), Supported);
+        assert_eq!(
+            check_version(b"1.5.20\n"),
+            Unvalidated(Some("1.5.20".into()))
+        );
+        assert_eq!(check_version(b"1.6.0\n"), Unvalidated(Some("1.6.0".into())));
+        assert_eq!(check_version(b"2.0.0\n"), Unvalidated(Some("2.0.0".into())));
+        // A CLI newer than validated is not "outdated": the message must not ask for an update.
+        let newer = version_error(check_version(b"1.6.0")).unwrap();
+        assert!(newer.starts_with("Version Antigravity non validée (agy 1.6.0)"));
+        assert!(!newer.contains("Mettez"));
+        let older = version_error(check_version(b"1.0.0")).unwrap();
+        assert!(older.starts_with("Version Antigravity trop ancienne (agy 1.0.0)"));
+        assert_eq!(version_error(check_version(b"1.5.19")), None);
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join(".gemini/antigravity-cli");
         std::fs::create_dir_all(&dir).unwrap();

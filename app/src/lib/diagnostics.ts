@@ -5,7 +5,10 @@ export function collectionIssue(raw: string): Diagnostic {
     return { title: 'La CLI du fournisseur est introuvable.', help: 'Installez la CLI officielle sur la machine qui collecte et vérifiez son chemin dans la source.', code: 'provider_cli_missing' };
   if (/^(Connectez agy|Connectez Claude|Session Grok|Claude subscription session|Antigravity sign-in required|Grok authentication|Session (d’abonnement )?Claude)/.test(raw))
     return { title: 'La session d’abonnement doit être connectée.', help: 'Connectez-vous directement dans la CLI officielle sur cette machine. Une clé API ne remplace pas une session d’abonnement.', code: 'provider_auth_required' };
-  if (/^(Version Antigravity non prise|Méthode (Grok|de lecture Claude)|Antigravity CLI version|Grok billing method|Réactivez les commandes slash|Antigravity slash commands)/.test(raw))
+  // Une CLI plus récente que les versions validées n’est pas « à mettre à jour » : elle attend une version de Zanryo.
+  if (/^Version Antigravity non validée/.test(raw))
+    return { title: 'Cette version de la CLI n’est pas encore validée.', help: 'Zanryo ne lit les quotas qu’avec des versions vérifiées, pour ne rien afficher de faux. La CLI n’a pas besoin d’être mise à jour.', code: 'provider_version_unvalidated' };
+  if (/^(Version Antigravity (non prise|trop ancienne)|Méthode (Grok|de lecture Claude)|Antigravity CLI version|Grok billing method|Réactivez les commandes slash|Antigravity slash commands)/.test(raw))
     return { title: 'La méthode de quotas n’est pas disponible.', help: 'Vérifiez la version et les réglages de la CLI. Aucune génération n’est utilisée pour estimer les quotas.', code: 'provider_method_unsupported' };
   if (/^(Aucun quota d’abonnement|Quota Grok indisponible|Pourcentage Grok indisponible|no (Antigravity|Grok)|Claude quota|Quotas Claude|Fenêtres Claude)/.test(raw))
     return { title: 'Aucun quota récent exploitable.', help: 'La dernière mesure valide est conservée. Les valeurs absentes, périmées ou non reconnues ne sont pas remplacées par zéro.', code: 'provider_quota_unavailable' };

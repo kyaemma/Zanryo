@@ -35,8 +35,6 @@ const PRESS_SLACK: Duration = Duration::from_millis(150);
 /// Without a recorded press, a click that follows a blur-hide by less than this is the click that
 /// dismissed the popover.
 const REOPEN_GUARD: Duration = Duration::from_millis(350);
-/// The release that ends a double click is ignored if it comes within this delay.
-const DOUBLE_TAIL: Duration = Duration::from_secs(2);
 
 /// Whether this platform gets the custom popover. Linux has no reliable tray click events.
 pub const fn popover_supported() -> bool {
@@ -50,8 +48,7 @@ struct Popover {
     blurred_at: Option<Instant>,
     /// Last left press on the tray icon.
     pressed_at: Option<Instant>,
-    /// Last left double click, until the release that ends it.
-    double_at: Option<Instant>,
+    clicks: Clicks,
     /// The window was just created: it is shown once its page says it is ready.
     pending: bool,
     tooltip: String,
@@ -106,8 +103,9 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         });
     if popover {
-        // One click toggles the popover; a double click toggles the main window. Windows reports a
-        // double click as press, release, double click, release: the last release is not a click.
+        // One click toggles the popover; a double click toggles the main window and never opens the
+        // popover. The shell sends the same release for a single click and for the first half of a
+        // double click, so a single click is only acted on once the double-click time has passed.
         builder = builder.on_tray_icon_event(|tray, event| {
             let app = tray.app_handle().clone();
             match event {
@@ -116,6 +114,11 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
                     button_state: MouseButtonState::Down,
                     ..
                 } => app.state::<TrayState>().lock().pressed_at = Some(Instant::now()),
+                TrayIconEvent::Click {
+                    button: MouseButton::Right,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } => app.state::<TrayState>().lock().clicks.cancel(),
                 TrayIconEvent::Click {
                     button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
@@ -132,15 +135,22 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
                         w: size.width,
                         h: size.height,
                     };
-                    // Window creation waits for the main thread, which is the one running this handler.
-                    tauri::async_runtime::spawn(async move { toggle(&app, icon) });
-                }
-                TrayIconEvent::DoubleClick {
-                    button: MouseButton::Left,
-                    ..
-                } => {
-                    app.state::<TrayState>().lock().double_at = Some(Instant::now());
-                    tauri::async_runtime::spawn(async move { toggle_main(&app) });
+                    keep_foreground_right();
+                    let (now, delay) = (Instant::now(), double_click_time());
+                    let verdict = app.state::<TrayState>().lock().clicks.left_up(now, delay);
+                    // Window work waits for the main thread, which is the one running this handler.
+                    tauri::async_runtime::spawn(async move {
+                        match verdict {
+                            LeftUp::Double => toggle_main(&app),
+                            LeftUp::Wait => {
+                                tokio::time::sleep(delay).await;
+                                let single = app.state::<TrayState>().lock().clicks.expired(now);
+                                if single {
+                                    toggle(&app, icon);
+                                }
+                            }
+                        }
+                    });
                 }
                 _ => {}
             }
@@ -162,8 +172,8 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-/// Double click: opens the main window, or hides it to the tray when it is already open. The popover
-/// opened by the first click of the double click is closed, even if it is still loading.
+/// Double click: opens the main window, or hides it to the tray when it is already open. A popover
+/// left open or still loading from an earlier click is closed.
 fn toggle_main(app: &AppHandle) {
     app.state::<TrayState>().lock().pending = false;
     hide_popover(app, false);
@@ -178,10 +188,74 @@ fn toggle_main(app: &AppHandle) {
     }
 }
 
-/// The release that ends a double click belongs to it, not to a new click.
-fn ends_double_click(double_at: Option<Instant>, now: Instant) -> bool {
-    double_at.is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_TAIL)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeftUp {
+    /// A first click: it becomes a single click if no second one comes within the delay.
+    Wait,
+    /// The second click of a double click. The pending click is gone.
+    Double,
 }
+
+/// Tells a single click on the tray icon from the first half of a double click. The caller owns
+/// the clock and the timer, which keeps it testable.
+#[derive(Debug, Default)]
+struct Clicks {
+    first: Option<Instant>,
+}
+
+impl Clicks {
+    /// A left release at `now`; `delay` is the system double-click time.
+    fn left_up(&mut self, now: Instant, delay: Duration) -> LeftUp {
+        match self.first.take() {
+            Some(first) if now.saturating_duration_since(first) <= delay => LeftUp::Double,
+            _ => {
+                self.first = Some(now);
+                LeftUp::Wait
+            }
+        }
+    }
+
+    /// The timer started for the click released at `at` fired: true if that click is still a
+    /// single click. A timer left over from an earlier click never claims a newer one.
+    fn expired(&mut self, at: Instant) -> bool {
+        let single = self.first == Some(at);
+        if single {
+            self.first = None;
+        }
+        single
+    }
+
+    /// Forget a pending click, for example after a right click.
+    fn cancel(&mut self) {
+        self.first = None;
+    }
+}
+
+#[cfg(windows)]
+fn double_click_time() -> Duration {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    // SAFETY: no arguments, reads a system setting.
+    Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }))
+}
+
+#[cfg(not(windows))]
+fn double_click_time() -> Duration {
+    Duration::from_millis(500)
+}
+
+/// The click gave this process the right to take the foreground. The popover only appears after the
+/// double-click time, so keep that right for later or it would open behind the focused window.
+#[cfg(windows)]
+fn keep_foreground_right() {
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::AllowSetForegroundWindow,
+    };
+    // SAFETY: plain calls on this process' own id.
+    unsafe { AllowSetForegroundWindow(GetCurrentProcessId()) };
+}
+
+#[cfg(not(windows))]
+fn keep_foreground_right() {}
 
 /// The popover lost focus because of this very press on the tray icon: the click closed it and must
 /// not reopen it, however long the button was held.
@@ -202,17 +276,10 @@ fn dismissed_by_press(
 fn toggle(app: &AppHandle, icon: Rect) {
     let state = app.state::<TrayState>();
     let now = Instant::now();
-    let (blurred_at, pressed_at, double_at) = {
-        let mut popover = state.lock();
-        (
-            popover.blurred_at,
-            popover.pressed_at,
-            popover.double_at.take(),
-        )
+    let (blurred_at, pressed_at) = {
+        let popover = state.lock();
+        (popover.blurred_at, popover.pressed_at)
     };
-    if ends_double_click(double_at, now) {
-        return;
-    }
     if let Some(window) = app.get_webview_window(POPOVER) {
         if window.is_visible().unwrap_or(false) {
             hide_popover(app, false);
@@ -442,11 +509,58 @@ mod tests {
         assert!(!dismissed_by_press(Some(t), None, t + ms(1000)));
     }
 
+    const DELAY: Duration = Duration::from_millis(500);
+
     #[test]
-    fn the_release_ending_a_double_click_is_not_a_click() {
+    fn a_lone_click_becomes_a_single_click_when_the_timer_fires() {
+        let mut clicks = Clicks::default();
         let t = Instant::now();
-        assert!(ends_double_click(Some(t), t + Duration::from_millis(300)));
-        assert!(!ends_double_click(Some(t), t + Duration::from_secs(3)));
-        assert!(!ends_double_click(None, t));
+        assert_eq!(clicks.left_up(t, DELAY), LeftUp::Wait);
+        assert!(clicks.expired(t));
+        assert!(!clicks.expired(t));
+    }
+
+    #[test]
+    fn two_clicks_inside_the_delay_are_a_double_click_and_no_single_click() {
+        let mut clicks = Clicks::default();
+        let t = Instant::now();
+        assert_eq!(clicks.left_up(t, DELAY), LeftUp::Wait);
+        assert_eq!(
+            clicks.left_up(t + Duration::from_millis(200), DELAY),
+            LeftUp::Double
+        );
+        // The first click's timer still fires and must not open the popover.
+        assert!(!clicks.expired(t));
+        // Exactly at the delay still counts as a double click.
+        clicks.left_up(t, DELAY);
+        assert_eq!(clicks.left_up(t + DELAY, DELAY), LeftUp::Double);
+    }
+
+    #[test]
+    fn a_slow_second_click_or_a_third_click_starts_a_new_single_click() {
+        let mut clicks = Clicks::default();
+        let t = Instant::now();
+        clicks.left_up(t, DELAY);
+        let late = t + DELAY + Duration::from_millis(1);
+        assert_eq!(clicks.left_up(late, DELAY), LeftUp::Wait);
+        assert!(!clicks.expired(t));
+        assert!(clicks.expired(late));
+
+        clicks.left_up(t, DELAY);
+        clicks.left_up(t + Duration::from_millis(100), DELAY);
+        let third = t + Duration::from_millis(200);
+        assert_eq!(clicks.left_up(third, DELAY), LeftUp::Wait);
+        // The stale timer of the first click does not claim the third one early.
+        assert!(!clicks.expired(t));
+        assert!(clicks.expired(third));
+    }
+
+    #[test]
+    fn a_right_click_drops_a_pending_click() {
+        let mut clicks = Clicks::default();
+        let t = Instant::now();
+        clicks.left_up(t, DELAY);
+        clicks.cancel();
+        assert!(!clicks.expired(t));
     }
 }

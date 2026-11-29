@@ -1,11 +1,12 @@
 import type { Snapshot } from './backend';
 import { localSources, remoteSources, type QuotaSource } from './model';
+import { providerOf } from './providers';
 
 /** Octets UTF-8, comme la validation native (1 à 120). */
 export const labelBytes = (label: string) => new TextEncoder().encode(label).length;
 
 /** Cible d’un renommage : une source locale, ou un nom d’affichage local pour une source du Hub. */
-export type RenameTarget = Pick<QuotaSource, 'key' | 'id' | 'label' | 'hubLabel' | 'origin'>;
+export type RenameTarget = Pick<QuotaSource, 'key' | 'id' | 'label' | 'hubLabel' | 'origin' | 'provider'>;
 
 export type LabelProblem = 'empty' | 'long' | 'control' | 'duplicate';
 
@@ -32,4 +33,18 @@ export function checkLabel(snapshot: Snapshot, target: RenameTarget, raw: string
   const family = target.origin === 'local' ? localSources(snapshot) : remoteSources(snapshot);
   if (family.some((s) => s.key !== target.key && same(s.label, label))) return 'duplicate';
   return null;
+}
+
+/**
+ * Nom repris quand le champ est vidé : le nom d’origine pour une source du Hub, sinon le nom du
+ * fournisseur, numéroté (« Codex 2 ») s’il est déjà porté par une autre source locale.
+ */
+export function defaultLabel(snapshot: Snapshot, target: RenameTarget): string {
+  if (target.origin !== 'local') return target.hubLabel ?? target.label;
+  const base = providerOf(target.provider).name;
+  for (let n = 1; n <= localSources(snapshot).length + 1; n++) {
+    const candidate = n === 1 ? base : `${base} ${n}`;
+    if (checkLabel(snapshot, target, candidate) === null) return candidate;
+  }
+  return base;
 }

@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test';
 // @ts-ignore Node's test runner types are not part of the frontend build.
 import assert from 'node:assert/strict';
-import { checkLabel } from '../src/lib/labels';
+import { checkLabel, defaultLabel } from '../src/lib/labels';
 import { describeGauge } from '../src/lib/gauge';
 import { healthLabel, hubState, localSources, railStatus, remoteSources, summaryLine, tally, type Health, type QuotaGauge, type QuotaSource } from '../src/lib/model';
 import type { RemoteWindow, Snapshot, SourceView } from '../src/lib/backend';
@@ -178,6 +178,17 @@ describe('validation des noms', () => {
     assert.equal(checkLabel(snap, hub('codex-vm'), 'Codex bureau'), null);
     assert.equal(checkLabel(snap, hub('codex-vm'), 'claude PERSO'), 'duplicate');
     assert.equal(checkLabel(snap, hub('claude-vm'), 'Claude perso'), null);
+  });
+
+  test('champ vidé : nom par défaut (fournisseur, numéroté si pris) ou nom d’origine du Hub', () => {
+    assert.equal(defaultLabel(snap, local('a')), 'Codex');
+    const taken = snapshot({ sources: [view('a', 'Codex'), view('b', 'Codex portable'), view('c', 'Codex 2')] });
+    const mine = (id: string) => localSources(taken).find((s) => s.id === id)!;
+    // La source qui porte déjà « Codex » le garde ; les autres prennent le premier numéro libre.
+    assert.equal(defaultLabel(taken, mine('a')), 'Codex');
+    assert.equal(defaultLabel(taken, mine('b')), 'Codex 3');
+    assert.equal(defaultLabel(snap, hub('claude-vm')), 'Claude VM');
+    assert.equal(defaultLabel(snap, hub('codex-vm')), 'Codex VM');
   });
 });
 

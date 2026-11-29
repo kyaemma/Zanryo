@@ -7,7 +7,7 @@ class Renamer {
   open = $state(false);
 
   start(source: RenameTarget): void {
-    this.target = { key: source.key, id: source.id, label: source.label, hubLabel: source.hubLabel, origin: source.origin };
+    this.target = { key: source.key, id: source.id, label: source.label, hubLabel: source.hubLabel, origin: source.origin, provider: source.provider };
     this.open = true;
   }
 

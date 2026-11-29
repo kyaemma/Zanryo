@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '$lib/store.svelte';
-  import { checkLabel, problemText } from '$lib/labels';
+  import { checkLabel, defaultLabel, problemText } from '$lib/labels';
   import { renamer } from '$lib/rename.svelte';
   import Dialog from './Dialog.svelte';
 
@@ -23,8 +23,12 @@
     }
   });
 
-  const problem = $derived(target && snapshot ? checkLabel(snapshot, target, value) : null);
-  const unchanged = $derived(target !== null && value.trim() === target.label);
+  // Un champ vidé n’est pas une erreur : la source reprend son nom par défaut.
+  const fallback = $derived(target && snapshot ? defaultLabel(snapshot, target) : '');
+  const empty = $derived(value.trim() === '');
+  const effective = $derived(empty ? fallback : value);
+  const problem = $derived(target && snapshot ? checkLabel(snapshot, target, effective) : null);
+  const unchanged = $derived(target !== null && effective.trim() === target.label);
   const busy = $derived(target ? !!app.busy[`rename:${target.key}`] : false);
   const readOnly = $derived(!!snapshot?.read_only);
   const canSave = $derived(!problem && !unchanged && !busy && !readOnly);
@@ -34,7 +38,8 @@
     event.preventDefault();
     touched = true;
     if (!canSave) return;
-    if (await renamer.save(value)) renamer.open = false;
+    // Source du Hub vidée : on retire l’alias plutôt que d’en enregistrer un identique à l’original.
+    if (await renamer.save(empty && isHub ? null : effective)) renamer.open = false;
   }
   async function restore() {
     if (await renamer.save(null)) renamer.open = false;
@@ -52,6 +57,7 @@
           bind:this={input}
           bind:value
           maxlength="120"
+          placeholder={fallback}
           autocomplete="off"
           spellcheck="false"
           disabled={busy || readOnly}
@@ -62,6 +68,8 @@
         <span class="hint" id={`${inputId}-hint`} class:bad={touched && !!problem} role={touched && problem ? 'alert' : undefined}>
           {#if touched && problem}
             {problemText[problem]}
+          {:else if empty && !unchanged}
+            Laissé vide, la source reprend son nom {isHub ? 'd’origine' : 'par défaut'} « {fallback} ».
           {:else if isHub}
             Ce nom n’existe que dans Zanryo, sur cet ordinateur. Le Hub et vos autres appareils gardent le libellé d’origine
             {#if target.hubLabel}« {target.hubLabel} »{:else}de la source{/if}.

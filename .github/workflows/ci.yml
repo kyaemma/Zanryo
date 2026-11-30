@@ -1,14 +1,12 @@
 # Vérifications du dépôt : app Desktop, installeur et Hub.
 #
-# Manuel pour l'instant (onglet Actions > CI > Run workflow). Pour l'automatiser plus tard,
-# décommenter `push` et `pull_request` ci-dessous.
+# Vérifications des PR vers main, également disponibles manuellement.
 name: CI
 
 on:
   workflow_dispatch:
-  # push:
-  #   branches: [main]
-  # pull_request:
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -44,6 +42,9 @@ jobs:
 
       - name: Tests frontend
         run: bun test tests/
+
+      - name: Build frontend
+        run: bun run build
 
       - name: Tests Rust
         working-directory: app/src-tauri
@@ -85,6 +86,9 @@ jobs:
       - name: Tests Go
         run: go test ./...
 
+      - name: Analyse Go
+        run: go vet ./...
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -97,6 +101,7 @@ jobs:
           npm ci
           npm run check
           npm test
+          npm run test:runtime
 
   hub-image:
     name: Hub (image Docker, sans publication)

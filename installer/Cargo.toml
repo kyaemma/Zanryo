@@ -2,8 +2,9 @@
 name = "zanryo-installer"
 version = "0.1.0"
 edition = "2024"
+license = "AGPL-3.0-only"
 publish = false
-description = "Zanryo setup: downloads the latest signed release and installs it"
+description = "Simulated Zanryo installer prototype; does not download or install the application"
 
 [dependencies]
 gpui = "=0.2.2"

@@ -1,6 +1,6 @@
 # Zanryo documentation / Documentation Zanryo
 
-[Project / Projet](../README.md)
+[Project / Projet](../README.md) · [License / Licence](../LICENSE) · [Third-party notices / Droits tiers](../THIRD_PARTY_NOTICES.md)
 
 ## English
 

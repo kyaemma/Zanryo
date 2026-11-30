@@ -88,3 +88,7 @@ npx tsx proof-runtime.ts /chemin/preuves /chemin/evidence-r2 /chemin/reproductio
 ```
 
 Le template, les marques et la composition restent Accord R2. Satori 0.33.5 corrige l'échappement SVG ; un ajustement de gap compense son traitement du letter-spacing négatif pour préserver la position R2 du signe %. `fflate` est surchargé à 0.7.5 (correctif ZIP64 compatible) ; Sharp est corrigé à 0.35.5 et exclu du runtime. Aucun `audit fix --force`. Les avis et résultats détaillés sont archivés dans PASS-HUB-004.
+
+## License
+
+Original code: **AGPL-3.0-only**, under the repository [LICENSE](../../LICENSE). Third-party dependencies and assets retain their own terms; see [third-party notices and artwork policy](../../THIRD_PARTY_NOTICES.md).

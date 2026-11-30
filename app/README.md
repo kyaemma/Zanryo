@@ -26,3 +26,7 @@ A portable configuration export excludes secrets and history; it is different fr
 ## Recommended IDE Setup
 
 [VS Code](https://code.visualstudio.com/) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer).
+
+## License
+
+Original code: **AGPL-3.0-only**, under the repository [LICENSE](../LICENSE). Third-party dependencies and assets retain their own terms; see [third-party notices and artwork policy](../THIRD_PARTY_NOTICES.md).

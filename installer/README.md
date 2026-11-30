@@ -1,7 +1,7 @@
 # Installeur Zanryo (GPUI)
 
-Petit installeur natif : il récupère la dernière version publiée de Zanryo sur GitHub, vérifie sa
-signature, puis lance l'installeur NSIS en mode silencieux. L'utilisateur ne voit que cette fenêtre.
+Prototype d’installeur natif. Le parcours prévu est de récupérer une release Zanryo, vérifier sa
+signature puis lancer NSIS ; ces opérations ne sont pas implémentées dans cette maquette.
 
 **État actuel : maquette fonctionnelle de la variante « Carte ».** Le téléchargement est simulé,
 rien n'est récupéré ni installé.
@@ -23,3 +23,7 @@ cargo run -- --stage error     # ouvre directement une étape
 
 `mockups/carte.png` : la variante retenue, étape par étape. `mockups/variantes.png` : les trois
 variantes explorées (carte, anneau, volet).
+
+## Licence
+
+Code original : **AGPL-3.0-only**, selon la [LICENSE du dépôt](../LICENSE). Les dépendances et ressources tierces conservent leurs droits et licences ; voir les [notices et la politique graphique](../THIRD_PARTY_NOTICES.md).

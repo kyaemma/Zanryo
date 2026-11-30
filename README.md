@@ -108,7 +108,7 @@ Your data stays on your computer and on the Hub you host. Provider session files
 
 ## Status
 
-Zanryo is in **early development**. To build from source, use the user guide (`bun run tauri build --bundles nsis` gives a Windows installer). Windows is the tested desktop platform. Linux implements a StatusNotifierItem tray popover with a menu fallback; compatibility depends on the desktop environment, and saved keys may not survive logout or reboot. macOS is not supported. Interfaces and storage formats may still change.
+Zanryo is in **early development**. No public release is available yet. To build from source, use the user guide (`bun run tauri build --bundles nsis` gives a Windows installer). Windows is the tested desktop platform. Linux implements a StatusNotifierItem tray popover with a menu fallback; compatibility depends on the desktop environment, and saved keys may not survive logout or reboot. macOS is not supported. Interfaces and storage formats may still change.
 
 ## Documentation
 
@@ -120,3 +120,11 @@ Zanryo is in **early development**. To build from source, use the user guide (`b
 - **Dated evidence:** [Provider checks](docs/complete-provider-proofs.md) · [November 10 validation log](docs/complete-validation.md). Historical results describe their test environment, not the current feature list.
 
 Zanryo is an independent project, not affiliated with or endorsed by OpenAI, Anthropic, Google or xAI. Their names and logos belong to their respective owners.
+
+## License
+
+Original Zanryo code is licensed under the **GNU Affero General Public License version 3 only (`AGPL-3.0-only`)**. This includes Desktop, the Hub, the GPUI installer prototype, the renderer and original tools and scripts. See [LICENSE](LICENSE) for the complete terms.
+
+Personal and commercial use, forks, modifications and redistribution are permitted under those terms. Redistribution must respect the license's copyleft obligations. If you modify the Hub and let users interact with it over a network, section 13 requires offering those users access to the Corresponding Source of that modified version. There is no requirement to share profits with Zanryo.
+
+Third-party dependencies, fonts and provider logos retain their own licenses and rights; they are not relicensed as AGPL. Original Zanryo artwork can be reused and adapted under the same AGPLv3 terms, without implying that a fork is the official project. See [third-party notices and artwork policy](THIRD_PARTY_NOTICES.md).

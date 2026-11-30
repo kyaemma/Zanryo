@@ -28,6 +28,8 @@ Zanryo answers one question: **how much of your AI subscription is left, and whe
 
 It follows your quota windows (5 hours, 7 days, and so on), keeps their history and can alert you on Discord or Telegram before you run out. An old reading is marked as stale, and a missing one is never turned into a zero.
 
+Created and maintained by [kyaemma](https://github.com/kyaemma).
+
 <p align="center">
   <img src="docs/images/overview.webp" alt="Zanryo Desktop overview: Codex and Claude read on this computer, Claude, Antigravity and Grok Build collected by a Hub" width="900">
   <br>

@@ -1,14 +1,11 @@
-//! Installeur Zanryo — maquettes GPUI.
-//!
-//! Trois variantes de la même fenêtre, à comparer avec la barre de démonstration en bas. Le
-//! téléchargement est simulé : rien n’est encore récupéré ni installé.
+//! Per-user Windows installer, GPUI card interface.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 mod flow;
+mod package;
 mod screen;
 mod theme;
 mod widgets;
-
+mod windows;
 use flow::Stage;
 use gpui::{
     App, Application, AssetSource, Bounds, Context, SharedString, Task, TitlebarOptions, Window,
@@ -16,12 +13,15 @@ use gpui::{
 };
 use std::{
     borrow::Cow,
-    time::{Duration, Instant},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
 };
 use theme::*;
-
 struct Assets;
-
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let bytes: &'static [u8] = match path {
@@ -34,52 +34,126 @@ impl AssetSource for Assets {
         };
         Ok(Some(Cow::Borrowed(bytes)))
     }
-
     fn list(&self, _path: &str) -> anyhow::Result<Vec<SharedString>> {
         Ok(Vec::new())
     }
 }
-
+enum Event {
+    Progress(u64, u64),
+    Stage(Stage),
+    Finished(Result<(), String>),
+}
 pub struct Installer {
     pub stage: Stage,
-    /// Avancement de l’étape en cours, de 0 à 1.
     pub progress: f32,
+    pub status: String,
     pub launch_at_startup: bool,
     pub open_after: bool,
     pub show_options: bool,
-    started: Instant,
+    cancel: Arc<AtomicBool>,
+    busy: Arc<AtomicBool>,
     _ticker: Option<Task<()>>,
 }
-
 impl Installer {
-    fn new() -> Self {
+    fn new(cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Self {
         Self {
             stage: Stage::Welcome,
             progress: 0.0,
-            launch_at_startup: true,
+            status: String::new(),
+            launch_at_startup: false,
             open_after: true,
             show_options: false,
-            started: Instant::now(),
+            cancel,
+            busy,
             _ticker: None,
         }
     }
-
-    /// Lance (ou relance) la simulation à partir de l’étape donnée.
-    pub fn run_from(&mut self, stage: Stage, cx: &mut Context<Self>) {
-        self.stage = stage;
-        self.progress = 0.0;
-        self.started = Instant::now();
-        if !stage.busy() {
-            self._ticker = None;
-            cx.notify();
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.status = "Annulation demandée ; attente de l'opération en cours…".into();
+        cx.notify();
+    }
+    pub fn install(&mut self, cx: &mut Context<Self>) {
+        if self.busy.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.cancel.store(false, Ordering::SeqCst);
+        self.stage = Stage::Download;
+        self.progress = 0.0;
+        self.status = "Connexion à GitHub…".into();
+        let (tx, rx) = mpsc::channel();
+        let cancel = self.cancel.clone();
+        let startup = self.launch_at_startup;
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(|| -> anyhow::Result<()> {
+                let p=package::embedded()?;
+                anyhow::ensure!(windows::webview_available(),"WebView2 Runtime requis. Installez-le depuis https://developer.microsoft.com/microsoft-edge/webview2/ puis réessayez.");
+                let paths=windows::Paths::user()?;
+                let parent=paths.root.parent().unwrap();
+                package::safe_path(parent)?; std::fs::create_dir_all(parent)?;
+                let workspace=tempfile::Builder::new().prefix(".zanryo-stage-").tempdir_in(parent)?;
+                let archive=workspace.path().join("package.zip");
+                package::download(&p,&archive,&cancel,&mut |n,total|{let _=tx.send(Event::Progress(n,total));})?;
+                let _=tx.send(Event::Stage(Stage::Verify));
+                let stage=workspace.path().join("payload"); std::fs::create_dir(&stage)?;
+                package::verify_extract(&p,&archive,&stage,&cancel)?;
+                let _=tx.send(Event::Stage(Stage::Install));
+                if let Err(e) = windows::install(&paths,&stage,workspace.path(),startup,&cancel) {
+                    if workspace.path().join("previous").exists() {
+                        let saved = workspace.keep();
+                        return Err(e.context(format!("Sauvegarde précédente conservée dans {}", saved.display())));
+                    }
+                    return Err(e);
+                }
+                Ok(())
+            }).unwrap_or_else(|_|Err(anyhow::anyhow!("Erreur interne de l'installation")));
+            let _ = tx.send(Event::Finished(result.map_err(|e| format!("{e:#}"))));
+        });
         self._ticker = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(16))
+                    .timer(Duration::from_millis(50))
                     .await;
-                let keep = this.update(cx, |this, cx| this.tick(cx)).unwrap_or(false);
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let mut keep = true;
+                        while let Ok(event) = rx.try_recv() {
+                            match event {
+                                Event::Progress(n, total) => {
+                                    this.progress = n as f32 / total as f32;
+                                    this.status = format!(
+                                        "{:.1} / {:.1} Mo",
+                                        n as f64 / 1048576.,
+                                        total as f64 / 1048576.
+                                    );
+                                }
+                                Event::Stage(stage) => {
+                                    this.stage = stage;
+                                    this.progress = 0.;
+                                    this.status = String::new();
+                                }
+                                Event::Finished(result) => {
+                                    this.busy.store(false, Ordering::SeqCst);
+                                    keep = false;
+                                    match result {
+                                        Ok(()) => {
+                                            this.stage = Stage::Done;
+                                            if this.open_after {
+                                                this.launch(cx);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            this.stage = Stage::Error;
+                                            this.status = e;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        cx.notify();
+                        keep
+                    })
+                    .unwrap_or(false);
                 if !keep {
                     break;
                 }
@@ -87,109 +161,18 @@ impl Installer {
         }));
         cx.notify();
     }
-
-    fn tick(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(total) = self.stage.duration() else {
-            return false;
-        };
-        self.progress = (self.started.elapsed().as_secs_f32() / total.as_secs_f32()).min(1.0);
-        if self.progress >= 1.0 {
-            self.stage = self.stage.next();
-            self.progress = 0.0;
-            self.started = Instant::now();
+    pub fn launch(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = windows::launch() {
+            self.status = format!("Installé, mais lancement impossible : {e:#}");
+        } else {
+            self.status = "Zanryo lancé.".into();
         }
         cx.notify();
-        self.stage.busy()
-    }
-
-    /// `--stage download|verify|install|done|error`, `--options`, `--play` : ouvre directement un état, pour
-    /// les captures d’écran des maquettes.
-    fn apply_args(&mut self, cx: &mut Context<Self>) {
-        let args: Vec<String> = std::env::args().collect();
-        let value = |flag: &str| {
-            args.iter()
-                .position(|a| a == flag)
-                .and_then(|i| args.get(i + 1))
-                .cloned()
-        };
-        if args.iter().any(|a| a == "--options") {
-            self.show_options = true;
-        }
-        if args.iter().any(|a| a == "--play") {
-            self.run_from(Stage::Download, cx);
-            return;
-        }
-        if let Some(s) = value("--stage") {
-            let stage = match s.as_str() {
-                "download" => Stage::Download,
-                "verify" => Stage::Verify,
-                "install" => Stage::Install,
-                "done" => Stage::Done,
-                "error" => Stage::Error,
-                _ => Stage::Welcome,
-            };
-            self.show(stage, cx);
-        }
-    }
-
-    /// Fige une étape pour la regarder (barre de démonstration).
-    fn show(&mut self, stage: Stage, cx: &mut Context<Self>) {
-        self._ticker = None;
-        self.stage = stage;
-        self.progress = if stage == Stage::Download { 0.55 } else { 0.5 };
-        cx.notify();
-    }
-
-    fn demo_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pill = |id: SharedString, label: &'static str, on: bool| {
-            div()
-                .id(id)
-                .h(px(24.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .rounded(px(999.))
-                .text_size(px(11.5))
-                .cursor_pointer()
-                .when(on, |d| d.bg(ca(0xc68aac2e)).text_color(c(ACCENT_HI)))
-                .when(!on, |d| {
-                    d.text_color(c(TEXT_3)).hover(|s| s.text_color(c(TEXT)))
-                })
-                .child(label)
-        };
-        let mut stages = div().flex().gap(px(2.));
-        for s in Stage::ALL {
-            stages = stages.child(
-                pill(
-                    format!("s-{}", s.short()).into(),
-                    s.short(),
-                    self.stage == s,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.show(s, cx))),
-            );
-        }
-        div()
-            .flex_none()
-            .px(px(10.))
-            .h(px(40.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .border_t_1()
-            .border_color(c(LINE))
-            .bg(c(BG))
-            .child(stages)
-            .child(
-                pill("replay".into(), "▶ Rejouer", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.run_from(Stage::Download, cx))),
-            )
     }
 }
-
 impl Render for Installer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         widgets::set_scale(window.scale_factor());
-        let body = screen::screen(self, window, cx);
         div()
             .size_full()
             .flex()
@@ -197,21 +180,33 @@ impl Render for Installer {
             .bg(c(RAIL))
             .font_family(FONT_UI)
             .text_color(c(TEXT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .child(div().flex_1().min_w_0().h_full().child(body)),
-            )
-            .child(self.demo_bar(cx))
+            .child(screen::screen(self, window, cx))
     }
 }
-
 fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|s| s == "--verify-package") {
+        let result = (|| -> anyhow::Result<()> {
+            anyhow::ensure!(args.len() == 3, "Usage: --verify-package <archive>");
+            let p = package::embedded()?;
+            let temp = tempfile::tempdir()?;
+            package::verify_extract(
+                &p,
+                std::path::Path::new(&args[2]),
+                temp.path(),
+                &AtomicBool::new(false),
+            )
+        })();
+        if let Err(e) = &result {
+            eprintln!("{e:#}");
+        }
+        std::process::exit(if result.is_ok() { 0 } else { 1 });
+    }
+    if windows::handle_uninstall_args() {
+        return;
+    }
     Application::new().with_assets(Assets).run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(640.), px(460.)), cx);
+        let bounds = Bounds::centered(None, size(px(640.), px(500.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -223,12 +218,20 @@ fn main() {
                 is_resizable: false,
                 ..Default::default()
             },
-            |_, cx| {
-                cx.new(|cx| {
-                    let mut installer = Installer::new();
-                    installer.apply_args(cx);
-                    installer
-                })
+            |window, cx| {
+                let cancel = Arc::new(AtomicBool::new(false));
+                let busy = Arc::new(AtomicBool::new(false));
+                let c = cancel.clone();
+                let b = busy.clone();
+                window.on_window_should_close(cx, move |_, _| {
+                    if b.load(Ordering::SeqCst) {
+                        c.store(true, Ordering::SeqCst);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                cx.new(|_| Installer::new(cancel, busy))
             },
         )
         .expect("ouverture de la fenêtre");

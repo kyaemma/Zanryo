@@ -10,7 +10,6 @@ pub fn ca(hex_with_alpha: u32) -> Hsla {
     color.into()
 }
 
-pub const BG: u32 = 0x0b0c10;
 pub const RAIL: u32 = 0x101116;
 pub const SURFACE: u32 = 0x191a21;
 pub const SURFACE_2: u32 = 0x20212a;

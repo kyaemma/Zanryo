@@ -10,7 +10,7 @@ Keep changes focused and describe the problem, resulting behavior and checks you
 - `hub/`: standalone Go service, SQLite and Docker configuration.
 - `hub/renderer/`: optional Node/TypeScript renderer for illustrated Discord cards.
 - `docs/`: bilingual user and contributor guides, technical references and dated evidence.
-- `installer/`: GPUI installer prototype with simulated downloads.
+- `installer/`: per-user GPUI Windows installer; see [its build and validation guide](../../installer/README.md).
 
 ## Desktop
 

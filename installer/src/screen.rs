@@ -2,12 +2,7 @@
 //!
 //! Apostrophes droites dans les textes : le retour à la ligne de gpui 0.2.2 coupe sur « ’ »
 //! (U+2019), qu'il ne compte pas comme une lettre, et écrirait « n / ’a ».
-use crate::{
-    Installer,
-    flow::{self, Stage},
-    theme::*,
-    widgets::*,
-};
+use crate::{Installer, flow::Stage, theme::*, widgets::*};
 use gpui::{
     AnyElement, BoxShadow, Context, FontWeight, IntoElement, Window, div, linear_color_stop,
     linear_gradient, point, prelude::*, px,
@@ -15,30 +10,37 @@ use gpui::{
 
 const TAGLINE: &str =
     "Ce qu'il vous reste sur Codex, Claude, Antigravity et Grok, d'un coup d'œil.";
-const META: &str = "Version 0.1.0 · 3,3 Mo · publiée sur GitHub";
-const FOLDER: &str = "%LOCALAPPDATA%\\Zanryo";
+const META: &str = concat!(
+    "Version ",
+    env!("CARGO_PKG_VERSION"),
+    " · Windows x64 · intégrité SHA-256"
+);
+const FOLDER: &str = "%LOCALAPPDATA%\\Programs\\Zanryo";
 
 fn heading(stage: Stage) -> &'static str {
     match stage {
         Stage::Welcome => "Installer Zanryo",
         Stage::Download => "Téléchargement…",
-        Stage::Verify => "Vérification de la signature…",
+        Stage::Verify => "Vérification du paquet…",
         Stage::Install => "Installation…",
         Stage::Done => "Zanryo est installé",
-        Stage::Error => "Le téléchargement n'a pas abouti",
+        Stage::Error => "Installation interrompue",
     }
 }
 
 fn detail(s: &Installer) -> String {
+    if !s.status.is_empty() {
+        return s.status.clone();
+    }
     match s.stage {
         Stage::Welcome => TAGLINE.into(),
-        Stage::Download => flow::downloaded_label(s.progress),
-        Stage::Verify => "Zanryo n'installe que des versions signées par son auteur.".into(),
-        Stage::Install => "Quelques secondes, sans redémarrage.".into(),
-        Stage::Done => "Il vous attend dans la zone de notification, près de l'horloge.".into(),
-        Stage::Error => {
-            "Vérifiez votre connexion à Internet, puis réessayez. Rien n'a été installé.".into()
+        Stage::Download => "Connexion à GitHub…".into(),
+        Stage::Verify => {
+            "Vérification SHA-256 et extraction sécurisée. Exécutables non signés.".into()
         }
+        Stage::Install => "Installation et raccourcis pour cet utilisateur…".into(),
+        Stage::Done => "Installation terminée. Vos données personnelles sont conservées.".into(),
+        Stage::Error => "Installation non terminée. Vous pouvez réessayer.".into(),
     }
 }
 
@@ -71,12 +73,12 @@ fn actions(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
             .child(primary(
                 "install",
                 "Installer",
-                Box::new(cx.listener(|this, _, _, cx| this.run_from(Stage::Download, cx))),
+                Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
             )),
         Stage::Download | Stage::Verify | Stage::Install => row.child(quiet(
             "cancel",
             "Annuler",
-            Box::new(cx.listener(|this, _, _, cx| this.run_from(Stage::Welcome, cx))),
+            Box::new(cx.listener(|this, _, _, cx| this.cancel(cx))),
         )),
         Stage::Done => row
             .child(quiet(
@@ -87,14 +89,14 @@ fn actions(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
             .child(primary(
                 "launch",
                 "Lancer Zanryo",
-                Box::new(|_, _, cx| cx.quit()),
+                Box::new(cx.listener(|this, _, _, cx| this.launch(cx))),
             )),
         Stage::Error => row
             .child(quiet("close-err", "Fermer", Box::new(|_, _, cx| cx.quit())))
             .child(primary(
                 "retry",
                 "Réessayer",
-                Box::new(cx.listener(|this, _, _, cx| this.run_from(Stage::Download, cx))),
+                Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
             )),
     }
 }
@@ -213,7 +215,11 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
                         Stage::Verify => "Étape 2 sur 3",
                         _ => "Étape 3 sur 3",
                     })
-                    .child(format!("{} %", (stage.overall(s.progress) * 100.).round())),
+                    .child(if stage == Stage::Download {
+                        format!("{} %", (s.progress * 100.).round())
+                    } else {
+                        String::new()
+                    }),
             )
             .into_any_element(),
         _ => div().into_any_element(),

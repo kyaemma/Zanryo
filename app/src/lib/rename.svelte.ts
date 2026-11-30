@@ -1,6 +1,7 @@
 import { backend } from './backend';
 import type { RenameTarget } from './labels';
 import { app } from './store.svelte';
+import { tr } from './i18n.svelte';
 
 class Renamer {
   target = $state<RenameTarget | null>(null);
@@ -18,14 +19,20 @@ class Renamer {
     const isLocal = target.origin === 'local';
     const result = await app.run(`rename:${target.key}`, async () => {
       if (isLocal) {
-        if (label === null) throw 'Une source locale garde toujours un nom.';
+        if (label === null) throw tr('Une source locale garde toujours un nom.', 'A local source always keeps a name.');
         app.snapshot = await backend.renameSource(target.id, label.trim());
       } else {
         app.snapshot = await backend.setHubAlias(target.id, label === null ? null : label.trim());
       }
     });
     if (result) {
-      app.notify(isLocal ? 'Source renommée.' : label === null ? 'Nom d’origine du Hub rétabli.' : 'Nom d’affichage enregistré sur cet ordinateur.');
+      app.notify(
+        isLocal
+          ? tr('Source renommée.', 'Source renamed.')
+          : label === null
+            ? tr('Nom d’origine du Hub rétabli.', 'Hub’s original name restored.')
+            : tr('Nom d’affichage enregistré sur cet ordinateur.', 'Display name saved on this computer.'),
+      );
     }
     return result !== null;
   }

@@ -1,5 +1,6 @@
 import { backend } from './backend';
 import { app } from './store.svelte';
+import { tr } from './i18n.svelte';
 
 /**
  * Portée des actualisations, par construction :
@@ -22,18 +23,19 @@ export async function collectLocal(ids: string[]): Promise<boolean> {
   const views = app.snapshot?.sources ?? [];
   let ok = true;
   settled.forEach((result, index) => {
-    const label = views.find((v) => v.source.id === ids[index])?.source.label ?? 'Source locale';
+    const label = views.find((v) => v.source.id === ids[index])?.source.label ?? tr('Source locale', 'Local source');
     if (result.status === 'rejected') {
       if (alreadyRunning(result.reason)) return;
       ok = false;
-      app.fail(`${label} : ${typeof result.reason === 'string' ? result.reason : 'collecte impossible.'}`);
+      const reason = typeof result.reason === 'string' ? result.reason : tr('collecte impossible.', 'collection failed.');
+      app.fail(tr(`${label} : ${reason}`, `${label}: ${reason}`));
       return;
     }
     // `refresh` aboutit même quand la lecture échoue : l’échec est porté par la source.
     const error = result.value.sources.find((v) => v.source.id === ids[index])?.error;
     if (error) {
       ok = false;
-      app.fail(`${label} : ${error}`);
+      app.fail(tr(`${label} : ${error}`, `${label}: ${error}`));
     }
   });
   return ok;
@@ -79,7 +81,7 @@ export const refreshAll = () =>
         app.snapshot = await backend.testHub();
       } catch (e) {
         hubOk = false;
-        app.fail(typeof e === 'string' ? e : 'Lecture du Hub impossible.');
+        app.fail(typeof e === 'string' ? e : tr('Lecture du Hub impossible.', 'Could not read the Hub.'));
         void app.reload();
       }
     }

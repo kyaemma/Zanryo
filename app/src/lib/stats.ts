@@ -1,5 +1,6 @@
 import type { HistoryPoint } from './backend';
 import { remaining } from './gauge';
+import { i18n, tr } from './i18n.svelte';
 
 /**
  * Calculs des statistiques : uniquement des mesures réellement relevées. Aucune interpolation, aucune
@@ -61,8 +62,21 @@ export type RangeId = '6h' | '24h' | '7d' | '30d' | 'all';
 export const RANGES: { id: Exclude<RangeId, 'all'>; ms: number; label: string }[] = [
   { id: '6h', ms: 6 * HOUR, label: '6 h' },
   { id: '24h', ms: DAY, label: '24 h' },
-  { id: '7d', ms: 7 * DAY, label: '7 j' },
-  { id: '30d', ms: 30 * DAY, label: '30 j' },
+  // Getters : le libellé suit la langue au moment où il est lu.
+  {
+    id: '7d',
+    ms: 7 * DAY,
+    get label() {
+      return tr('7 j', '7 d');
+    },
+  },
+  {
+    id: '30d',
+    ms: 30 * DAY,
+    get label() {
+      return tr('30 j', '30 d');
+    },
+  },
 ];
 
 /**
@@ -171,9 +185,9 @@ export function niceTicks(t0: number, t1: number, max = 6): number[] {
 
 export function tickLabel(t: number, span: number): string {
   const d = new Date(t);
-  if (span <= 36 * HOUR) return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  if (span <= 8 * DAY) return d.toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }).replace('.', '');
-  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  if (span <= 36 * HOUR) return d.toLocaleTimeString(i18n.intl, { hour: '2-digit', minute: '2-digit' });
+  if (span <= 8 * DAY) return d.toLocaleString(i18n.intl, { weekday: 'short', hour: '2-digit', minute: '2-digit' }).replace('.', '');
+  return d.toLocaleDateString(i18n.intl, { day: 'numeric', month: 'short' });
 }
 
 /** Index du point le plus proche de `t` ; `-1` si la série est vide. */

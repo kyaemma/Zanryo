@@ -1,5 +1,6 @@
 import type { Snapshot } from './backend';
 import { collectionIssue } from './diagnostics';
+import { tr } from './i18n.svelte';
 
 /**
  * Les cinq états visibles d’une source, qui qualifient la fraîcheur des chiffres et rien d’autre :
@@ -40,20 +41,20 @@ export interface QuotaSource {
 }
 
 export const healthLabel: Record<Health, string> = {
-  fresh: 'À jour',
-  stale: 'Données anciennes',
-  missing: 'En attente',
-  error: 'Collecte échouée',
-  disabled: 'Désactivée',
+  get fresh() { return tr('À jour', 'Up to date'); },
+  get stale() { return tr('Données anciennes', 'Stale data'); },
+  get missing() { return tr('En attente', 'Waiting'); },
+  get error() { return tr('Collecte échouée', 'Collection failed'); },
+  get disabled() { return tr('Désactivée', 'Disabled'); },
 };
 
 /** Phrase complète pour les technologies d’assistance et les info-bulles. */
 export const healthHint: Record<Health, string> = {
-  fresh: 'Mesure récente, dans les délais attendus',
-  stale: 'Dernière mesure ancienne ou non confirmée : les chiffres peuvent avoir changé',
-  missing: 'En attente d’une première mesure',
-  error: 'La dernière lecture a échoué',
-  disabled: 'Collecte désactivée',
+  get fresh() { return tr('Mesure récente, dans les délais attendus', 'Recent reading, within the expected time'); },
+  get stale() { return tr('Dernière mesure ancienne ou non confirmée : les chiffres peuvent avoir changé', 'Last reading is old or not confirmed: the figures may have changed'); },
+  get missing() { return tr('En attente d’une première mesure', 'Waiting for a first reading'); },
+  get error() { return tr('La dernière lecture a échoué', 'The last reading failed'); },
+  get disabled() { return tr('Collecte désactivée', 'Collection disabled'); },
 };
 
 /** Sources locales Desktop : lues telles quelles depuis le snapshot. */
@@ -172,6 +173,7 @@ export function tally(sources: QuotaSource[]): Tally {
   return t;
 }
 
+/** `one` et `many` sont déjà traduits par l’appelant : tr('…', '…') pour chaque forme. */
 const count = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 export interface SummaryLine {
@@ -195,18 +197,18 @@ export function summaryLine(t: Tally, short = false): SummaryLine {
   const toCheck = t.stale + t.missing + t.error;
   const headline = allFresh
     ? short
-      ? 'Tout est à jour'
-      : 'Toutes les sources sont à jour'
+      ? tr('Tout est à jour', 'All up to date')
+      : tr('Toutes les sources sont à jour', 'All sources are up to date')
     : toCheck > 0
-      ? count(toCheck, 'source à vérifier', 'sources à vérifier')
+      ? count(toCheck, tr('source à vérifier', 'source to check'), tr('sources à vérifier', 'sources to check'))
       : t.disabled > 0
-        ? 'Aucune source suivie'
-        : 'Rien à suivre pour l’instant';
+        ? tr('Aucune source suivie', 'No source tracked')
+        : tr('Rien à suivre pour l’instant', 'Nothing to track for now');
   const parts: SummaryLine['parts'] = [];
-  if (t.stale) parts.push({ health: 'stale', text: `${t.stale} avec données anciennes` });
-  if (t.missing) parts.push({ health: 'missing', text: `${t.missing} en attente` });
-  if (t.error) parts.push({ health: 'error', text: `${t.error} en erreur` });
-  if (t.disabled) parts.push({ health: 'disabled', text: count(t.disabled, 'désactivée', 'désactivées') });
+  if (t.stale) parts.push({ health: 'stale', text: tr(`${t.stale} avec données anciennes`, `${t.stale} with stale data`) });
+  if (t.missing) parts.push({ health: 'missing', text: tr(`${t.missing} en attente`, `${t.missing} waiting`) });
+  if (t.error) parts.push({ health: 'error', text: tr(`${t.error} en erreur`, `${t.error} in error`) });
+  if (t.disabled) parts.push({ health: 'disabled', text: count(t.disabled, tr('désactivée', 'disabled'), tr('désactivées', 'disabled')) });
   return { headline, tone: allFresh ? 'ok' : toCheck > 0 ? 'bad' : 'none', allFresh, parts };
 }
 
@@ -225,8 +227,12 @@ export function railStatus(snapshot: Snapshot): { local: string; hub: string; hu
     enabled === 0
       ? snapshot.sources.length === 0
         ? '' // Rien à dire : la ligne disparaît du pied de navigation.
-        : count(paused, 'source locale en pause', 'sources locales en pause')
-      : count(enabled, 'source locale', 'sources locales') + (paused ? ` · ${paused} en pause` : '');
+        : count(paused, tr('source locale en pause', 'local source paused'), tr('sources locales en pause', 'local sources paused'))
+      : count(enabled, tr('source locale', 'local source'), tr('sources locales', 'local sources')) + (paused ? tr(` · ${paused} en pause`, ` · ${paused} paused`) : '');
   const state = hubState(snapshot);
-  return { local, hub: state === 'down' ? 'Hub injoignable' : state === 'connected' ? 'Hub connecté' : 'Hub non connecté', hubState: state };
+  return {
+    local,
+    hub: state === 'down' ? tr('Hub injoignable', 'Hub unreachable') : state === 'connected' ? tr('Hub connecté', 'Hub connected') : tr('Hub non connecté', 'Hub not connected'),
+    hubState: state,
+  };
 }

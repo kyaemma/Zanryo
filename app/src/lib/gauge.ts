@@ -1,3 +1,4 @@
+import { tr } from './i18n.svelte';
 import { ago, clock, percent, span, windowLength } from './format';
 import type { Health, QuotaGauge } from './model';
 
@@ -31,22 +32,25 @@ export function describeGauge(gauge: QuotaGauge | null, health: Health, now: num
 
   let reset: GaugeView['reset'] = null;
   if (gauge) {
-    if (!gauge.resetsAt) reset = { text: 'Réinitialisation inconnue', past: false, at: null };
+    if (!gauge.resetsAt) reset = { text: tr('Réinitialisation inconnue', 'Reset time unknown'), past: false, at: null };
     else {
       const delta = Date.parse(gauge.resetsAt) - now;
       reset =
         delta <= 0
           ? // L’échéance est passée, mais seule une nouvelle mesure peut confirmer la réinitialisation.
-            { text: `Réinitialisation prévue ${ago(gauge.resetsAt, now)} · à confirmer`, past: true, at: null }
-          : { text: `Réinitialisation dans ${span(delta)}`, past: false, at: clock(gauge.resetsAt) };
+            { text: tr(`Réinitialisation prévue ${ago(gauge.resetsAt, now)} · à confirmer`, `Reset expected ${ago(gauge.resetsAt, now)} · to confirm`), past: true, at: null }
+          : { text: tr(`Réinitialisation dans ${span(delta)}`, `Resets in ${span(delta)}`), past: false, at: clock(gauge.resetsAt) };
     }
   }
 
   const length = gauge ? windowLength(gauge.minutes) : '';
   const aria =
     gauge === null || left === null
-      ? 'Aucune mesure disponible'
-      : `Fenêtre de ${length} : ${percent(left)} % restant${stale ? ', données anciennes' : ''}${reset?.past ? ', réinitialisation prévue non confirmée' : ''}`;
+      ? tr('Aucune mesure disponible', 'No reading available')
+      : tr(
+          `Fenêtre de ${length} : ${percent(left)} % restant${stale ? ', données anciennes' : ''}${reset?.past ? ', réinitialisation prévue non confirmée' : ''}`,
+          `Window of ${length}: ${percent(left)}% left${stale ? ', stale data' : ''}${reset?.past ? ', expected reset not confirmed' : ''}`,
+        );
 
   return {
     left,
@@ -54,7 +58,9 @@ export function describeGauge(gauge: QuotaGauge | null, health: Health, now: num
     stale,
     length,
     reset,
-    staleNote: stale && gauge ? `${health === 'disabled' ? 'Désactivée · ' : 'Données anciennes · '}mesurée ${ago(gauge.collectedAt, now)}` : null,
+    staleNote: stale && gauge
+      ? `${health === 'disabled' ? tr('Désactivée · ', 'Disabled · ') : tr('Données anciennes · ', 'Stale data · ')}${tr('mesurée ', 'measured ')}${ago(gauge.collectedAt, now)}`
+      : null,
     aria,
   };
 }

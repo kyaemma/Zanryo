@@ -1,5 +1,6 @@
 import { backend, type ManagedDetail, type ProviderId, type ProviderLogin } from './backend';
 import { app, errorMessage } from './store.svelte';
+import { tr } from './i18n.svelte';
 
 /**
  * Ajout d’une source au Hub, du clic « Ajouter » à la première mesure, sans fenêtre : la carte de la
@@ -62,7 +63,12 @@ export class HubFlow {
         row = (await backend.hubInstallations()).find((p) => p.provider === this.provider);
       }
       if (!this.alive) return false;
-      if (row?.status !== 'ready') throw new Error(row?.status === 'unsupported' ? 'Ce fournisseur n’est pas disponible sur l’architecture de ce Hub.' : 'La préparation a échoué. Vérifiez la connexion Internet et l’espace libre du Hub.');
+      if (row?.status !== 'ready')
+        throw new Error(
+          row?.status === 'unsupported'
+            ? tr('Ce fournisseur n’est pas disponible sur l’architecture de ce Hub.', 'This provider is not available on this Hub’s architecture.')
+            : tr('La préparation a échoué. Vérifiez la connexion Internet et l’espace libre du Hub.', 'Setup failed. Check the Internet connection and the free space on the Hub.'),
+        );
       this.version = row.version ?? null;
       return true;
     } catch (e) {
@@ -121,7 +127,11 @@ export class HubFlow {
       this.problem = 'login';
       this.stage = 'problem';
       this.error =
-        login.state === 'expired' ? 'Le délai de connexion est dépassé.' : login.state === 'cancelled' ? 'Connexion annulée.' : 'La connexion n’a pas abouti. Vérifiez le compte, puis réessayez.';
+        login.state === 'expired'
+          ? tr('Le délai de connexion est dépassé.', 'The sign-in timed out.')
+          : login.state === 'cancelled'
+            ? tr('Connexion annulée.', 'Sign-in cancelled.')
+            : tr('La connexion n’a pas abouti. Vérifiez le compte, puis réessayez.', 'Sign-in did not complete. Check the account, then try again.');
     } catch (e) {
       this.error = errorMessage(e);
       this.schedule();
@@ -148,7 +158,7 @@ export class HubFlow {
       this.doneAt = Date.now();
       this.problem = null;
       this.error = '';
-    } else this.fail('read', detail.error || 'Le fournisseur n’a renvoyé aucun quota.');
+    } else this.fail('read', detail.error || tr('Le fournisseur n’a renvoyé aucun quota.', 'The provider returned no quota.'));
   }
 
   /** Relance manuelle, seulement quand la lecture automatique n’a rien donné. */

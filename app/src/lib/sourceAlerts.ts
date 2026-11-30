@@ -1,6 +1,7 @@
 import type { Snapshot, SourceAlertRule } from './backend';
 import { localSources, remoteSources, type QuotaSource } from './model';
 import { percent, windowLength } from './format';
+import { tr } from './i18n.svelte';
 
 export type AlertMode = 'inherit' | 'custom' | 'mute';
 
@@ -16,8 +17,8 @@ export function alertSources(snapshot: Snapshot, scope: 'desktop' | 'hub'): Quot
 }
 
 export function alertOrigin(source: QuotaSource): string {
-  return source.origin === 'local' ? 'Desktop · cet ordinateur'
-    : source.origin === 'hub' ? 'Hub · collecte autonome' : 'Desktop · synchronisée au Hub';
+  return source.origin === 'local' ? tr('Desktop · cet ordinateur', 'Desktop · this computer')
+    : source.origin === 'hub' ? tr('Hub · collecte autonome', 'Hub · standalone collection') : tr('Desktop · synchronisée au Hub', 'Desktop · synced to the Hub');
 }
 
 /** Inventory only: windows are never selectable and do not become rule identifiers. */
@@ -25,7 +26,7 @@ export function alertWindows(source: QuotaSource): { key: string; label: string;
   const unique = new Map(source.gauges.map(gauge => [JSON.stringify([gauge.bucket, gauge.window, gauge.minutes]), gauge]));
   return [...unique].map(([key, gauge]) => ({
     key,
-    label: gauge.minutes > 0 && Number.isFinite(gauge.minutes) ? windowLength(gauge.minutes) : gauge.window || 'Durée inconnue',
+    label: gauge.minutes > 0 && Number.isFinite(gauge.minutes) ? windowLength(gauge.minutes) : gauge.window || tr('Durée inconnue', 'Unknown duration'),
     detail: [gauge.bucket, gauge.window].filter(Boolean).join(' · '),
   }));
 }
@@ -35,5 +36,9 @@ export function alertMode(rule?: SourceAlertRule): AlertMode {
 }
 
 export function alertPolicy(rule: SourceAlertRule | undefined, threshold: number): string {
-  return !rule ? `Global · ${percent(threshold)} %` : rule.enabled ? `Personnalisé · ${percent(rule.threshold)} %` : 'Alertes désactivées';
+  return !rule
+    ? tr(`Global · ${percent(threshold)} %`, `Global · ${percent(threshold)}%`)
+    : rule.enabled
+      ? tr(`Personnalisé · ${percent(rule.threshold)} %`, `Custom · ${percent(rule.threshold)}%`)
+      : tr('Alertes désactivées', 'Alerts off');
 }

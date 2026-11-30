@@ -38,7 +38,7 @@ class App {
    */
   start({ poll = true }: { poll?: boolean } = {}): () => void {
     if (!this.native) {
-      this.loadError = 'Le backend natif n’est pas disponible dans un navigateur.';
+      this.loadError = tr('Le backend natif n’est pas disponible dans un navigateur.', 'The native backend is not available in a browser.');
       return () => {};
     }
     let disposed = false;
@@ -117,7 +117,7 @@ class App {
       (await this.run(
         key,
         async () => {
-          if (!this.snapshot) throw 'Backend indisponible.';
+          if (!this.snapshot) throw tr('Backend indisponible.', 'Backend unavailable.');
           const config = structuredClone($state.snapshot(this.snapshot.config));
           change(config);
           this.snapshot = await backend.saveConfig(config);

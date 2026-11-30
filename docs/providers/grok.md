@@ -6,10 +6,13 @@ La mesure `creditUsagePercent` est un pourcentage utilisé. Si `isUnifiedBilling
 
 La clé technique du quota inclus reste `grok_included`, même si l'indicateur de pool partagé est absent ou change, afin de ne pas créer une nouvelle série ou une alerte artificielle. Le statut partagé n'est pas déduit lorsqu'il n'est pas fourni.
 
-La CLI utilise `GROK_HOME` pour son profil. Sur le Hub Linux, installer et authentifier la CLI séparément selon sa documentation ; sous le même utilisateur que le Hub, définir `GROK_HOME` sur le profil dédié et lancer `grok login --device-auth`, puis terminer l'autorisation soi-même sur un navigateur. Ne pas copier la session Desktop. La collecte désactive l'auto-mise à jour de la CLI pour son processus. Ce parcours et la lecture authentifiée restent à vérifier sur un compte réel autorisé.
+La CLI utilise `GROK_HOME` pour son profil. Sur le Hub, ajoutez la source depuis Desktop (**Sources → Mon Hub**) : le Hub installe la CLI si besoin, lance `grok login --device-auth` dans le profil géré et affiche le code d’appareil, à saisir sur le site officiel xAI. Le Hub lit le quota inclus dès l’autorisation. Ne copiez pas la session Desktop. La collecte désactive l’auto-mise à jour de la CLI.
 
 Références : [source officielle de facturation](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/billing.rs), [authentification CLI](https://docs.x.ai/build/cli/reference), [limites SuperGrok](https://docs.x.ai/grok/faq).
 
 Le 6 novembre 2026, une lecture autorisée sur Windows avec la CLI 1.0.41 n'a pas abouti : le profil utilisé par l'environnement courant n'annonçait pas de méthode de session en cache et la lecture de facturation était refusée. Aucun quota n'a pu être vérifié sur compte ; cela ne démontre pas l'absence d'une session dans un autre profil. Aucun parcours de connexion ni génération n'a été lancé. Le test de lecture réelle est marqué `ignored` et doit rester explicitement opt-in.
 
 Le 10 novembre 2026, la CLI 1.0.41 a répondu à l’initialisation et à la demande d’état ACP sous Linux et Windows avec des profils neufs. Elle a renvoyé `methodId: null`, aucune identité et un refus de facturation `-32000`. Le collecteur distingue ce cas d’une méthode d’authentification API ou inconnue. Il lance ACP dans un dossier de travail vide pour éviter la configuration du projet courant.
+
+
+Le 30 novembre 2026, une source Grok Build ajoutée depuis Desktop sur un Hub Docker neuf a fourni son quota hebdomadaire inclus (`grok_included/weekly`), collecté ensuite à la cadence du Hub. [Vérification](../complete-provider-proofs.md#vérification-du-30-novembre-2026)

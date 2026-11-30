@@ -19,7 +19,20 @@ Le lien Claude vient du processus CLI officiel. Pour la version 2.1.289, il poin
 
 Grok Build expose un code d’appareil sans transfert de session. L’état ACP peut refléter une identité en cache ou expirée. Le collecteur exige ensuite une réponse de facturation exploitable du même profil. Un pourcentage absent, une identité insuffisante ou une réponse de quota vide bloque l’activation. [État d’authentification ACP](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/auth.rs), [Facturation Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/billing.rs)
 
-Une CLI prête ou une connexion réussie reste distincte d’une première mesure. Les sessions des quatre fournisseurs ont persisté après recréation du conteneur. Codex et Antigravity ont repris leurs collectes ; Claude et Grok restent sans mesure et ne sont pas annoncés comme collectés avec succès.
+Une CLI prête ou une connexion réussie reste distincte d’une première mesure. Les sessions des quatre fournisseurs ont persisté après recréation du conteneur. Le 10 novembre, Codex et Antigravity ont repris leurs collectes ; Claude et Grok sont restés sans mesure. La vérification du 30 novembre ci-dessous les mesure tous les quatre.
+
+## Vérification du 30 novembre 2026
+
+Hub Docker neuf (image avec moteur de rendu, commit `3dbfb6c`) sur la VM de développement, piloté depuis Zanryo Desktop sous Windows. Les quatre sources ont été ajoutées depuis **Sources → Mon Hub** : préparation des CLI absentes, autorisation officielle de chaque compte, puis première lecture lancée par le Hub dès l’autorisation.
+
+| Fournisseur | Fenêtres reçues par le Hub |
+| --- | --- |
+| Codex | Une fenêtre de 7 jours (`codex/primary`). |
+| Claude Code | Session de 5 heures et semaine (`claude/session`, `claude/weekly`), pour deux comptes distincts. Le contrôle `get_usage` renvoie des fenêtres depuis que la collecte structurée ne coupe plus la lecture d’usage (`dfd731f`). |
+| Antigravity | Quatre fenêtres, Gemini et 3p, sur 5 heures et sur la semaine. |
+| Grok Build | Le quota hebdomadaire inclus (`grok_included/weekly`). |
+
+Toutes les fenêtres étaient à l’état `ok`. La collecte s’est ensuite poursuivie seule, à la cadence du Hub.
 
 ## Vérification du code
 

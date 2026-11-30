@@ -6,9 +6,9 @@
 
 1. Lancez le Hub Docker ou Linux et créez une clé d’espace Zanryo avec `zanryo-hub key create "mon espace"`. Avec Docker Compose, lancez cette commande dans le service `hub` avec `docker compose exec hub`. Gardez le volume de données et utilisez une adresse HTTPS pour le Hub accessible à distance. [Démarrage du Hub](../hub/README.md#démarrer-et-créer-une-clé)
 2. Dans Desktop, ouvrez **Hub → Connexion**, enregistrez l’adresse et la clé Zanryo, activez la connexion puis testez-la. Cette clé donne accès à l’espace Zanryo. Chaque compte fournisseur sera connecté séparément sur le Hub.
-3. Dans **Sources** ou **Hub → Sources**, choisissez **Mon Hub**, le fournisseur et un libellé. Si sa CLI est absente, cliquez sur **Préparer … sur le Hub**. Le Hub installe la version officielle vérifiée et conserve son binaire. **CLI prête** confirme seulement la disponibilité de l’exécutable.
-4. Cliquez sur **Ajouter et connecter le compte** pour créer le profil privé, puis sur **Connecter le fournisseur**. Ouvrez le navigateur système depuis Desktop et terminez le parcours officiel. Le consentement et les éventuels codes d’appareil se font sur le site du fournisseur.
-5. Cliquez sur **Tester la connexion et les quotas**. Une première lecture enregistrée rend la source prête pour la collecte autonome. Le premier test réussi active le suivi par défaut, sauf si la source a été mise en pause. Le parcours Codex existant peut déjà déclencher cette première lecture après l’autorisation.
+3. Dans **Sources → Mon Hub**, choisissez le fournisseur et cliquez sur **Ajouter**. Une carte apparaît en haut de la liste et suit chaque étape sur place, sans fenêtre à part. Si la CLI est absente du Hub, il installe d’abord la version officielle vérifiée et conserve son binaire.
+4. La carte lance la connexion du compte sur le Hub. Selon le fournisseur, copiez le code d’appareil et saisissez-le sur le site officiel (**Ouvrir**), ou autorisez la CLI dans le navigateur puis collez dans la carte le code à usage unique (**Valider**). Le consentement se fait sur le site du fournisseur.
+5. Dès l’autorisation, le Hub lit lui-même les quotas, avant de déclarer la connexion terminée : la carte remplit ses jauges et passe **En direct**. Cette première mesure active la collecte autonome. Si le fournisseur ne renvoie aucun quota, la carte le dit et propose **Lire les quotas** pour réessayer.
 
 | Fournisseur | Parcours Complete |
 | --- | --- |
@@ -19,11 +19,11 @@
 
 La CLI officielle écrit sa session dans le profil du Hub. Les codes à usage unique transmis à Claude ou Antigravity restent en mémoire pendant l’autorisation. Les jetons de session et fichiers d’identifiants restent sur le Hub. Desktop ne transfère aucun cookie ni aucune session locale. Les tentatives sont limitées dans le temps et annulables. Le compte à rebours affiche l’échéance de la tentative côté Hub, qui est de dix minutes pour Antigravity. Le fournisseur peut invalider l’autorisation plus tôt. La réussite d’une autorisation et l’obtention d’une mesure sont affichées séparément. [Détails des parcours d’authentification](complete-auth.md)
 
-Pour **Cet ordinateur**, connectez le compte dans la CLI locale, utilisez **Vérifier la CLI**, puis ajoutez la source. Les options avancées acceptent le chemin d’un exécutable natif et un profil absolu. Les lectures et alertes locales s’exécutent dans le moteur Rust, y compris lorsque la fenêtre est masquée dans la zone de notification.
+Pour **Sources → Cet ordinateur**, connectez le compte dans la CLI locale, vérifiez que Zanryo trouve la CLI, puis ajoutez la source. Les options avancées acceptent le chemin d’un exécutable natif et un profil absolu. Les lectures et alertes locales s’exécutent dans le moteur Rust, y compris lorsque la fenêtre est masquée dans la zone de notification.
 
 ## Gérer une source Complete
 
-- **Hub → Sources → Gérer la source** affiche le dernier essai, la dernière mesure, l’état de connexion et les erreurs. L’aperçu et l’historique exposent les fenêtres, pools et resets effectivement reçus.
+- **Sources → Mon Hub → Gérer** affiche le dernier essai, la dernière mesure, l’état de connexion et les erreurs. L’aperçu et l’historique exposent les fenêtres, pools et resets effectivement reçus.
 - L’intervalle se règle par source, de **5 à 1 440 minutes**. Sans réglage individuel, la source utilise `HUB_INTERVAL` (15 minutes par défaut). Le Hub vérifie les échéances par cycles d’environ 30 secondes, auxquels peut s’ajouter la durée des collectes en cours. Une lecture manuelle est limitée à une par minute et par source.
 - **Mettre en pause** demande confirmation. Cette action suspend les lectures automatiques et les alertes de la source, tout en conservant le profil et l’historique. La reprise exige une première mesure enregistrée. Le parcours de gestion prend en charge la pause et la reprise.
 - **Reconnecter le fournisseur** convient au même compte. Pour Claude et Grok, la CLI peut remplacer la session du profil avant la vérification d’identité. Le Hub refuse un autre compte et conserve les anciennes mesures. Une source Antigravity déjà identifiée par son profil doit être mise en pause et remplacée par une nouvelle source si elle nécessite une reconnexion. [Limites de la reconnexion](complete-auth.md)

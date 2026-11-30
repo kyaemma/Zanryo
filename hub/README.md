@@ -43,9 +43,9 @@ Le Hub accepte les bases v3 à v10 et migre les bases v3 à v9 vers v10 par migr
 
 ## Zanryo Complete depuis Desktop
 
-Après le démarrage et la création de la clé, connectez Desktop dans **Hub → Connexion**. Ouvrez **Sources du Hub**, choisissez Codex, Claude Code, Antigravity ou Grok Build, puis préparez la CLI si elle est absente. Sur Linux x86-64, le Hub télécharge une version épinglée, vérifie l’artefact et conserve le binaire dans son stockage. Une CLI compatible configurée par l’opérateur est prioritaire.
+Après le démarrage et la création de la clé, connectez Desktop dans **Hub → Connexion**. Dans **Sources → Mon Hub**, choisissez Codex, Claude Code, Antigravity ou Grok Build et cliquez sur **Ajouter**. Si la CLI est absente, le Hub la prépare d’abord : sur Linux x86-64, il télécharge une version épinglée, vérifie l’artefact et conserve le binaire dans son stockage. Une CLI compatible configurée par l’opérateur est prioritaire.
 
-Créez la source, autorisez le compte via le parcours officiel ouvert depuis Desktop, puis testez les quotas. Une première mesure valide permet la collecte autonome. **Gérer la source** permet de régler la fréquence de 5 à 1 440 minutes et de mettre la collecte et les alertes en pause en conservant le profil et l’historique. Les règles et destinations se règlent dans **Alertes → Mon Hub**. [Parcours Complete](../docs/multi-providers.md) · [Provisionnement](../docs/complete-provisioning.md) · [Journal de validation](../docs/complete-validation.md)
+Autorisez ensuite le compte via le parcours officiel ouvert depuis Desktop. Le Hub lit les quotas dès l’autorisation, sans attendre d’action dans Desktop ; cette première mesure valide active la collecte autonome. **Gérer** permet de régler la fréquence de 5 à 1 440 minutes et de mettre la collecte et les alertes en pause en conservant le profil et l’historique. Les règles et destinations se règlent dans **Alertes → Mon Hub**. [Parcours Complete](../docs/multi-providers.md) · [Provisionnement](../docs/complete-provisioning.md) · [Journal de validation](../docs/complete-validation.md)
 
 ## Configurations Codex avancées
 
@@ -129,7 +129,7 @@ Autres variables : `HUB_LISTEN`, `HUB_DB`, `HUB_INTERVAL` (15m, entre 5m et 24h)
 
 ## Expérience Claude Linux
 
-Le collecteur Claude expérimental utilise un profil Claude Code dédié et un processus interactif éphémère ; il ne lit pas les credentials. Il est limité à un espace et une source par instance. Sa configuration, ses limites (notamment Max non validé), la preuve de collecte et le contrat HTTP figurent dans [le rapport d'expérience](../audits/experiments/claude-linux/rapport.md).
+Le collecteur Claude expérimental utilise un profil Claude Code dédié et un processus interactif éphémère ; il ne lit pas les credentials. Il est limité à un espace et une source par instance. Sa configuration, ses limites (notamment Max non validé), la preuve de collecte et le contrat HTTP figurent dans le rapport d'expérience (rapport interne, hors dépôt public).
 
 Chaque collecte Claude Linux s’exécute dans une réexécution privée du Hub, marquée `PR_SET_CHILD_SUBREAPER` avant de lancer la CLI ou tmux. Les descendants détachés restent ainsi récupérables après la sortie de leur parent. Le Hub principal garde son comportement de gestion des processus Codex. La collecte ne publie ses mesures qu’après la récolte de tous les enfants du superviseur ; une erreur, un arrêt ambigu ou un nettoyage non confirmé rend la collecte échouée.
 

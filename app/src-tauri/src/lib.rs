@@ -579,6 +579,10 @@ pub fn run() {
             app.manage(runtime.clone());
             // A tray failure must never prevent the app from starting: without the icon the window
             // simply keeps its plain close-quits behaviour.
+            // Same frame as the popover: no grey 1 px border around the undecorated main window.
+            if let Some(window) = app.get_webview_window("main") {
+                tray::round_corners(&window);
+            }
             let tray_ok = tray::init(app.handle()).is_ok();
             tauri::async_runtime::block_on(
                 runtime.set_tray_status(tray_ok, tray_ok && tray::popover_supported()),

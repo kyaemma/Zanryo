@@ -24,9 +24,9 @@ impl Paths {
         let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA absent")?);
         let roaming = PathBuf::from(std::env::var_os("APPDATA").context("APPDATA absent")?);
         Ok(Self {
-            root: local.join("Programs/Zanryo"),
-            menu: roaming.join("Microsoft/Windows/Start Menu/Programs/Zanryo.lnk"),
-            startup: roaming.join("Microsoft/Windows/Start Menu/Programs/Startup/Zanryo.lnk"),
+            root: local.join(r"Programs\Zanryo"),
+            menu: roaming.join(r"Microsoft\Windows\Start Menu\Programs\Zanryo.lnk"),
+            startup: roaming.join(r"Microsoft\Windows\Start Menu\Programs\Startup\Zanryo.lnk"),
             registry: UNINSTALL_KEY.into(),
         })
     }
@@ -70,7 +70,7 @@ fn shortcut(path: &Path, root: &Path, create: bool) -> Result<()> {
     }
     fs::create_dir_all(path.parent().context("Chemin de raccourci invalide")?)?;
     ps(
-        r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK); if ((Test-Path -LiteralPath $env:Z_LINK) -and $l.TargetPath -ne $env:Z_EXE) { throw 'Raccourci existant non géré' }; if ($env:Z_CREATE -eq 'yes') { $l.TargetPath=$env:Z_EXE; $l.WorkingDirectory=$env:Z_ROOT; $l.IconLocation=$env:Z_ICON; $l.Save() } else { Remove-Item -LiteralPath $env:Z_LINK }"#,
+        r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK); if ((Test-Path -LiteralPath $env:Z_LINK) -and [IO.Path]::GetFullPath($l.TargetPath) -ne [IO.Path]::GetFullPath($env:Z_EXE)) { throw 'Raccourci existant non géré' }; if ($env:Z_CREATE -eq 'yes') { $l.TargetPath=$env:Z_EXE; $l.WorkingDirectory=$env:Z_ROOT; $l.IconLocation=$env:Z_ICON; $l.Save() } else { Remove-Item -LiteralPath $env:Z_LINK }"#,
         &[
             ("Z_LINK", path.as_os_str()),
             ("Z_ROOT", root.as_os_str()),
@@ -394,8 +394,12 @@ mod tests {
     }
     #[test]
     fn full_isolated_install_reinstall_and_uninstall() {
-        let d = tempfile::tempdir().unwrap();
-        let paths = isolated_paths(&d);
+        let d = tempfile::Builder::new()
+            .prefix("zanryo test-é-")
+            .tempdir()
+            .unwrap();
+        let mut paths = isolated_paths(&d);
+        paths.root = d.path().join("Programs/Zanryo");
         let personal = d.path().join("personal.json");
         fs::write(&personal, b"keep").unwrap();
         install(

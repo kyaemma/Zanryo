@@ -2,6 +2,8 @@
 
 ## Scope
 
+Copyright (C) 2026 kyaemma and Zanryo contributors.
+
 The original code in this version of Zanryo is licensed under **AGPL-3.0-only**: `app/`, `hub/`, `installer/`, the renderer, and original supporting tools and scripts. The complete, unmodified GNU license text is in [LICENSE](LICENSE). Copyright remains with the respective contributors; no copyright assignment is implied.
 
 This grant does not replace the licenses or ownership of third-party code, fonts, names or logos. Keep upstream notices when redistributing those materials. The dependency manifests and lockfiles record the versions used; they do not relicense dependencies as AGPL.

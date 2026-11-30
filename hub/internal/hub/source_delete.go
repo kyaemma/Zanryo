@@ -30,7 +30,8 @@ func (s *Service) deleteSource(space, id string) error {
 		return errSourceBusy
 	}
 	// Hold the profile lock so no collection, test or login runs during deletion.
-	// A profile already missing or unsafe is not removed, only forgotten.
+	// A missing profile needs no cleanup. An unsafe or inaccessible profile
+	// must be repaired before deletion, rather than silently orphaned.
 	home := ""
 	if x, err := s.Store.managedSource(space, id); err == nil {
 		if dir, e := managedHome(s.C, x); e == nil {
@@ -40,6 +41,8 @@ func (s *Service) deleteSource(space, id string) error {
 			}
 			defer unlock()
 			home = dir
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return errors.New("provider profile unavailable or insecure")
 		}
 	} else if x, err := s.Store.providerSource(space, id); err == nil {
 		if dir, e := providerHome(s.C, x); e == nil {
@@ -49,6 +52,8 @@ func (s *Service) deleteSource(space, id string) error {
 			}
 			defer unlock()
 			home = dir
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return errors.New("provider profile unavailable or insecure")
 		}
 	}
 	if s.loginActive(key) {
@@ -56,13 +61,10 @@ func (s *Service) deleteSource(space, id string) error {
 	}
 
 	s.notifyMu.Lock()
-	err := s.Store.removeSource(space, id)
+	err := s.Store.removeSource(space, id, home)
 	s.notifyMu.Unlock()
 	if err != nil {
 		return err
-	}
-	if home != "" {
-		_ = os.RemoveAll(home)
 	}
 	s.managedMu.Lock()
 	delete(s.managedVerified, key)
@@ -87,7 +89,7 @@ func (s *Service) loginActive(key string) bool {
 	return provider || device
 }
 
-func (s *Store) removeSource(space, id string) error {
+func (s *Store) removeSource(space, id, home string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -117,6 +119,15 @@ func (s *Store) removeSource(space, id string) error {
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return sql.ErrNoRows
+	}
+	// Keep the source and its profile reference if cleanup fails, so the
+	// operator can repair permissions and retry. Never report a kept session
+	// as deleted. The transaction prevents collection from reading this source
+	// while its profile lock file is being removed.
+	if home != "" {
+		if err = os.RemoveAll(home); err != nil {
+			return errors.New("cannot remove provider profile")
+		}
 	}
 	return tx.Commit()
 }

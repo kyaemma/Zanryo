@@ -136,7 +136,10 @@ func providerHome(c Config, x providerSource) (string, error) {
 		return "", errors.New("invalid provider profile")
 	}
 	dir := filepath.Join(root, x.homeID)
-	if privateDir(dir, false) != nil {
+	if err := privateDir(dir, false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", os.ErrNotExist
+		}
 		return "", errors.New("provider profile unavailable or insecure")
 	}
 	return dir, nil

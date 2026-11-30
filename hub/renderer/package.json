@@ -1,6 +1,7 @@
 {
   "name": "zanryo-hub-renderer",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "render": "tsx render.tsx",

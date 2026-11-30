@@ -174,3 +174,7 @@ docker build --target image -t zanryo-hub:accord hub/
 ```
 
 La cible `image` configure les chemins runtime. Chaque espace choisit son format d’alerte. Les modules natifs sont installés pour la plateforme cible. Le rendu resvg de l’image Debian amd64 a été vérifié sous le compte non privilégié du Hub. Arm64 reste à qualifier. [Journal de validation](../docs/complete-validation.md)
+
+## License
+
+Original code: **AGPL-3.0-only**, under the repository [LICENSE](../LICENSE). Third-party dependencies and assets retain their own terms; see [third-party notices and artwork policy](../THIRD_PARTY_NOTICES.md).

@@ -1,12 +1,15 @@
 //! Tray icon, native menu, compact popover and the close-window behaviour.
 //!
 //! The popover is a second webview of the same app that only reads the snapshot the Rust runtime
-//! already keeps: there is no second collection loop and no secret in it. Windows gets the popover;
-//! elsewhere (Linux) tray click events are not reliably delivered, so the native menu is the only
-//! entry point and no custom window is created.
+//! already keeps: there is no second collection loop and no secret in it.
+//!
+//! Windows uses the Tauri tray icon. On Linux the Tauri icon goes through libappindicator, which
+//! never reports a left click, so the icon is a StatusNotifierItem of our own (ksni) whose
+//! `Activate` drives the same popover. Without a StatusNotifierItem host, Linux falls back to the
+//! Tauri icon with its menu only.
 use crate::{
     model::{CloseAction, UiPrefs, close_action},
-    placement::{Rect, popover_position},
+    placement::{Rect, clear_of, popover_position},
     runtime::Runtime,
 };
 use std::{
@@ -33,13 +36,9 @@ const MARGIN: f64 = 8.0;
 /// focus away from the popover just before the tray reports the button going down.
 const PRESS_SLACK: Duration = Duration::from_millis(150);
 /// Without a recorded press, a click that follows a blur-hide by less than this is the click that
-/// dismissed the popover.
-const REOPEN_GUARD: Duration = Duration::from_millis(350);
-
-/// Whether this platform gets the custom popover. Linux has no reliable tray click events.
-pub const fn popover_supported() -> bool {
-    cfg!(windows)
-}
+/// dismissed the popover. Linux never reports the press, and the host sends `Activate` over D-Bus
+/// some time after the press that blurred the popover, so it gets more room.
+const REOPEN_GUARD: Duration = Duration::from_millis(if cfg!(windows) { 350 } else { 700 });
 
 #[derive(Default)]
 struct Popover {
@@ -79,8 +78,17 @@ impl TrayState {
     }
 }
 
-pub fn init(app: &AppHandle) -> tauri::Result<()> {
-    let popover = popover_supported();
+/// Creates the tray icon. `Ok(true)` when tray clicks open the popover, `Ok(false)` when the icon
+/// only has its menu.
+pub fn init(app: &AppHandle) -> tauri::Result<bool> {
+    #[cfg(target_os = "linux")]
+    if linux::init(app) {
+        app.state::<TrayState>()
+            .available
+            .store(true, Ordering::SeqCst);
+        return Ok(true);
+    }
+    let popover = cfg!(windows);
     let open = MenuItemBuilder::with_id("open", "Ouvrir Zanryo").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Quitter Zanryo").build(app)?;
     let menu = MenuBuilder::new(app)
@@ -103,9 +111,6 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         });
     if popover {
-        // One click toggles the popover; a double click toggles the main window and never opens the
-        // popover. The shell sends the same release for a single click and for the first half of a
-        // double click, so a single click is only acted on once the double-click time has passed.
         builder = builder.on_tray_icon_event(|tray, event| {
             let app = tray.app_handle().clone();
             match event {
@@ -135,22 +140,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
                         w: size.width,
                         h: size.height,
                     };
-                    keep_foreground_right();
-                    let (now, delay) = (Instant::now(), double_click_time());
-                    let verdict = app.state::<TrayState>().lock().clicks.left_up(now, delay);
-                    // Window work waits for the main thread, which is the one running this handler.
-                    tauri::async_runtime::spawn(async move {
-                        match verdict {
-                            LeftUp::Double => toggle_main(&app),
-                            LeftUp::Wait => {
-                                tokio::time::sleep(delay).await;
-                                let single = app.state::<TrayState>().lock().clicks.expired(now);
-                                if single {
-                                    toggle(&app, icon);
-                                }
-                            }
-                        }
-                    });
+                    left_click(&app, icon);
                 }
                 _ => {}
             }
@@ -160,7 +150,49 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     app.state::<TrayState>()
         .available
         .store(true, Ordering::SeqCst);
-    Ok(())
+    Ok(popover)
+}
+
+/// A left click on the tray icon at `icon`, in physical pixels. One click toggles the popover; a
+/// double click toggles the main window and never opens the popover. The shell sends the same
+/// release for a single click and for the first half of a double click, so a single click is only
+/// acted on once the double-click time has passed.
+///
+/// A click while the popover is open or loading, or the click whose press just closed it, only
+/// closes it. That is decided at the click itself and at once: the double-click wait never reopens
+/// it, and a second click still makes a double click.
+fn left_click(app: &AppHandle, icon: Rect) {
+    keep_foreground_right();
+    let (now, delay) = (Instant::now(), double_click_time());
+    let visible = app
+        .get_webview_window(POPOVER)
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    let (closing, verdict) = {
+        let state = app.state::<TrayState>();
+        let mut popover = state.lock();
+        let loading = std::mem::take(&mut popover.pending);
+        let closing = visible
+            || loading
+            || dismissed_by_press(popover.blurred_at, popover.pressed_at, now);
+        (closing, popover.clicks.left_up(now, delay))
+    };
+    if closing {
+        hide_popover(app, false);
+    }
+    let app = app.clone();
+    // Window work waits for the main thread, which may be the one running the caller.
+    tauri::async_runtime::spawn(async move {
+        match verdict {
+            LeftUp::Double => toggle_main(&app),
+            LeftUp::Wait => {
+                tokio::time::sleep(delay).await;
+                let single = app.state::<TrayState>().lock().clicks.expired(now);
+                if single && !closing {
+                    open_popover(&app, icon);
+                }
+            }
+        }
+    });
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -273,19 +305,11 @@ fn dismissed_by_press(
     }
 }
 
-fn toggle(app: &AppHandle, icon: Rect) {
+/// Opens the popover next to `icon`; `left_click` already ruled out a click meant to close it.
+fn open_popover(app: &AppHandle, icon: Rect) {
     let state = app.state::<TrayState>();
-    let now = Instant::now();
-    let (blurred_at, pressed_at) = {
-        let popover = state.lock();
-        (popover.blurred_at, popover.pressed_at)
-    };
     if let Some(window) = app.get_webview_window(POPOVER) {
         if window.is_visible().unwrap_or(false) {
-            hide_popover(app, false);
-            return;
-        }
-        if dismissed_by_press(blurred_at, pressed_at, now) {
             return;
         }
         state.lock().anchor = Some(icon);
@@ -395,6 +419,12 @@ fn place_and_show(app: &AppHandle) -> tauri::Result<()> {
         return window.show();
     };
     let scale = monitor.scale_factor();
+    let bounds = Rect {
+        x: monitor.position().x,
+        y: monitor.position().y,
+        w: monitor.size().width as i32,
+        h: monitor.size().height as i32,
+    };
     let work = monitor.work_area();
     let work = Rect {
         x: work.position.x,
@@ -402,6 +432,8 @@ fn place_and_show(app: &AppHandle) -> tauri::Result<()> {
         w: work.size.width as i32,
         h: work.size.height as i32,
     };
+    // Some desktops leave the panel inside the reported work area (Plasma seen from XWayland).
+    let work = anchor.map_or(work, |icon| clear_of(work, bounds, icon));
     let size = (
         (WIDTH * scale).round() as i32,
         (height * scale).round() as i32,
@@ -480,11 +512,161 @@ pub fn watch_tooltip(app: &AppHandle, runtime: Arc<Runtime>) {
                 }
                 popover.tooltip = text.clone();
             }
+            #[cfg(target_os = "linux")]
+            let text = match linux::set_tooltip(&handle, text).await {
+                None => return,
+                Some(text) => text,
+            };
             if let Some(tray) = handle.tray_by_id(TRAY_ID) {
                 let _ = tray.set_tooltip(Some(text));
             }
         });
     });
+}
+
+/// The popover has to open next to the tray icon, and Wayland does not let a client place its own
+/// windows. On a Wayland session with XWayland, Zanryo therefore runs as an X11 client, unless the
+/// person picked a GDK backend themselves. Must run before GTK starts.
+#[cfg(target_os = "linux")]
+pub fn prefer_x11() {
+    use std::env::var_os;
+    let wayland = var_os("WAYLAND_DISPLAY").is_some()
+        || var_os("XDG_SESSION_TYPE").is_some_and(|t| t == "wayland");
+    if wayland && var_os("DISPLAY").is_some() && var_os("GDK_BACKEND").is_none() {
+        // SAFETY: called first thing in `run`, before any other thread exists.
+        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{Rect, TRAY_ID, left_click, show_main};
+    use crate::placement::{Screen, panel_strip, tray_point};
+    use ksni::{MenuItem, TrayMethods, menu::StandardItem};
+    use tauri::{AppHandle, Manager};
+
+    struct Item {
+        app: AppHandle,
+        icon: ksni::Icon,
+        tooltip: String,
+    }
+
+    struct Handle(ksni::Handle<Item>);
+
+    impl ksni::Tray for Item {
+        fn id(&self) -> String {
+            TRAY_ID.into()
+        }
+        fn title(&self) -> String {
+            "Zanryo".into()
+        }
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            vec![self.icon.clone()]
+        }
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                title: self.tooltip.clone(),
+                ..Default::default()
+            }
+        }
+        /// Left click. `x`, `y` is the icon center as the host sees it (Plasma sends that): the only
+        /// hint of where the icon and its panel are.
+        fn activate(&mut self, x: i32, y: i32) {
+            let screens = screens(&self.app);
+            let point = tray_point((x, y), &screens);
+            let icon = screens
+                .iter()
+                .find(|s| {
+                    let b = s.bounds;
+                    point.0 >= b.x && point.0 < b.right() && point.1 >= b.y && point.1 < b.bottom()
+                })
+                .map_or(
+                    Rect {
+                        x: point.0,
+                        y: point.1,
+                        w: 1,
+                        h: 1,
+                    },
+                    |s| panel_strip(point, s.bounds),
+                );
+            left_click(&self.app, icon);
+        }
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            vec![
+                StandardItem {
+                    label: "Ouvrir Zanryo".into(),
+                    activate: Box::new(|tray: &mut Self| show_main(&tray.app)),
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                StandardItem {
+                    label: "Quitter Zanryo".into(),
+                    activate: Box::new(|tray: &mut Self| tray.app.exit(0)),
+                    ..Default::default()
+                }
+                .into(),
+            ]
+        }
+    }
+
+    fn screens(app: &AppHandle) -> Vec<Screen> {
+        let rect = |p: tauri::PhysicalPosition<i32>, s: tauri::PhysicalSize<u32>| Rect {
+            x: p.x,
+            y: p.y,
+            w: s.width as i32,
+            h: s.height as i32,
+        };
+        app.available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| Screen {
+                bounds: rect(*m.position(), *m.size()),
+                work: rect(m.work_area().position, m.work_area().size),
+                scale: m.scale_factor(),
+            })
+            .collect()
+    }
+
+    /// The same asset as the Tauri icon, in the ARGB32 a StatusNotifierItem carries.
+    fn icon() -> tauri::Result<ksni::Icon> {
+        let image = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+        let mut data = image.rgba().to_vec();
+        for pixel in data.chunks_exact_mut(4) {
+            pixel.rotate_right(1);
+        }
+        Ok(ksni::Icon {
+            width: image.width() as i32,
+            height: image.height() as i32,
+            data,
+        })
+    }
+
+    /// False when no StatusNotifierItem host answers: the caller falls back to the Tauri icon.
+    pub fn init(app: &AppHandle) -> bool {
+        let Ok(icon) = icon() else {
+            return false;
+        };
+        let item = Item {
+            app: app.clone(),
+            icon,
+            tooltip: "Zanryo".into(),
+        };
+        match tauri::async_runtime::block_on(item.spawn()) {
+            Ok(handle) => app.manage(Handle(handle)),
+            Err(_) => false,
+        }
+    }
+
+    /// Updates the tooltip of our item and returns `None`, or hands `text` back when the Tauri icon
+    /// is the one in use.
+    pub async fn set_tooltip(app: &AppHandle, text: String) -> Option<String> {
+        let Some(handle) = app.try_state::<Handle>() else {
+            return Some(text);
+        };
+        handle.0.update(|tray| tray.tooltip = text).await;
+        None
+    }
 }
 
 #[cfg(test)]

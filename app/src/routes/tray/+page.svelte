@@ -289,7 +289,8 @@
             <div class="hero-text">
               <div class="hero-who">
                 {#if prefs.gauge === 'bars'}{@render badge(hero.row.provider, 22)}{/if}
-                <span class="who">{tr('Le plus serré · ', 'Tightest · ')}<strong>{hero.row.label}</strong>{hero.row.label !== providerOf(hero.row.provider).name ? `, ${providerOf(hero.row.provider).name}` : ''}</span>
+                <!-- Le logo dit déjà le fournisseur : seul le nom de la source tient dans la largeur de la mini-fenêtre. -->
+                <span class="who">{tr('Le plus bas · ', 'Lowest · ')}<strong>{hero.row.label}</strong></span>
               </div>
               <p class="hero-value">
                 <span class="big" style:color={hero.ink}>{percent(hero.left!)} %</span>

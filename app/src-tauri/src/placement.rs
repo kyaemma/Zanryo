@@ -1,5 +1,7 @@
 //! Where the tray popover goes. Pure integer geometry in physical pixels so it can be tested
 //! without a window system: the shell only feeds it the tray icon rectangle and the work area.
+// The panel helpers only run on Linux; elsewhere they stay compiled for their tests.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -67,9 +69,204 @@ pub fn popover_position(icon: Rect, work: Rect, size: (i32, i32), margin: i32) -
     (clamp(x, min_x, max_x), clamp(y, min_y, max_y))
 }
 
+/// One monitor, in physical pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Screen {
+    pub bounds: Rect,
+    pub work: Rect,
+    pub scale: f64,
+}
+
+fn contains(r: &Rect, (x, y): (i32, i32)) -> bool {
+    x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+}
+
+/// The click point a StatusNotifierItem host sends with `Activate`, in physical pixels.
+///
+/// Hosts send physical coordinates or logical ones (Plasma on Wayland), without saying which. The
+/// icon sits on a panel, so the right reading is the one that lands on a screen but outside its work
+/// area; failing that, any reading that lands on a screen; failing that, the point as sent.
+pub fn tray_point(hint: (i32, i32), screens: &[Screen]) -> (i32, i32) {
+    let scaled = screens.iter().map(|s| {
+        (
+            (f64::from(hint.0) * s.scale).round() as i32,
+            (f64::from(hint.1) * s.scale).round() as i32,
+        )
+    });
+    let candidates: Vec<(i32, i32)> = std::iter::once(hint).chain(scaled).collect();
+    let on_panel = |p: &(i32, i32)| {
+        screens
+            .iter()
+            .any(|s| contains(&s.bounds, *p) && !contains(&s.work, *p))
+    };
+    let on_screen = |p: &(i32, i32)| screens.iter().any(|s| contains(&s.bounds, *p));
+    candidates
+        .iter()
+        .find(|p| on_panel(p))
+        .or_else(|| candidates.iter().find(|p| on_screen(p)))
+        .copied()
+        .unwrap_or(hint)
+}
+
+/// The strip of panel around an icon whose center is `point`, for hosts that only send that point.
+///
+/// The icon is centered across its panel, so its distance to the nearest screen edge is half the
+/// panel thickness, plus the gap of a floating panel. The strip runs along that edge, twice that
+/// deep. A point too far from every edge to be on a panel gives a bare 1 px rectangle.
+pub fn panel_strip((x, y): (i32, i32), bounds: Rect) -> Rect {
+    let point = Rect { x, y, w: 1, h: 1 };
+    if !contains(&bounds, (x, y)) {
+        return point;
+    }
+    let (left, right) = (x - bounds.x, bounds.right() - 1 - x);
+    let (top, bottom) = (y - bounds.y, bounds.bottom() - 1 - y);
+    let nearest = left.min(right).min(top).min(bottom);
+    let depth = 2 * nearest + 1;
+    let horizontal = nearest == top || nearest == bottom;
+    // A panel is never a quarter of the screen deep: that point is not on one.
+    let span = if horizontal { bounds.h } else { bounds.w };
+    if depth > span / 4 {
+        return point;
+    }
+    if nearest == bottom {
+        Rect { x, y: bounds.bottom() - depth, w: 1, h: depth }
+    } else if nearest == top {
+        Rect { x, y: bounds.y, w: 1, h: depth }
+    } else if nearest == right {
+        Rect { x: bounds.right() - depth, y, w: depth, h: 1 }
+    } else {
+        Rect { x: bounds.x, y, w: depth, h: 1 }
+    }
+}
+
+/// `work` without the side `icon` sits on, when the icon touches a screen edge yet the work area
+/// still covers it: the desktop did not report that panel (Plasma panels seen from XWayland, panels
+/// that auto-hide). An icon outside the work area, or away from every edge, leaves it unchanged.
+pub fn clear_of(work: Rect, bounds: Rect, icon: Rect) -> Rect {
+    let overlaps = icon.x < work.right()
+        && icon.right() > work.x
+        && icon.y < work.bottom()
+        && icon.bottom() > work.y;
+    if !overlaps {
+        return work;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (work.x, work.y, work.right(), work.bottom());
+    if icon.bottom() >= bounds.bottom() {
+        y1 = y1.min(icon.y);
+    } else if icon.y <= bounds.y {
+        y0 = y0.max(icon.bottom());
+    } else if icon.right() >= bounds.right() {
+        x1 = x1.min(icon.x);
+    } else if icon.x <= bounds.x {
+        x0 = x0.max(icon.right());
+    } else {
+        return work;
+    }
+    Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tray_point_is_read_as_physical_or_logical_whichever_lands_on_the_panel() {
+        let screen = |w: i32, h: i32, panel: i32, scale: f64| Screen {
+            bounds: Rect { x: 0, y: 0, w, h },
+            work: Rect {
+                x: 0,
+                y: 0,
+                w,
+                h: h - panel,
+            },
+            scale,
+        };
+        // Scale 1: the point is used as sent.
+        assert_eq!(
+            tray_point((1800, 1060), &[screen(1920, 1080, 48, 1.0)]),
+            (1800, 1060)
+        );
+        // Scale 2, logical point: inside the work area as sent, on the panel once scaled.
+        assert_eq!(
+            tray_point((1800, 1060), &[screen(3840, 2160, 96, 2.0)]),
+            (3600, 2120)
+        );
+        // Scale 2, physical point already on the panel: kept.
+        assert_eq!(
+            tray_point((3600, 2120), &[screen(3840, 2160, 96, 2.0)]),
+            (3600, 2120)
+        );
+        // Off every screen: kept, placement clamps it.
+        assert_eq!(tray_point((-50, -50), &[screen(1920, 1080, 48, 1.0)]), (-50, -50));
+    }
+
+    const SCREEN: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1200,
+    };
+
+    #[test]
+    fn a_popover_clears_a_panel_the_work_area_does_not_report() {
+        // Floating 38 px bottom panel with an 8 px gap: icon center 27 px above the edge.
+        let strip = panel_strip((1800, 1200 - 27), SCREEN);
+        assert_eq!(strip.bottom(), 1200);
+        assert!(strip.y <= 1200 - 38 - 8);
+        let work = clear_of(SCREEN, SCREEN, strip);
+        assert_eq!(work.bottom(), strip.y);
+        let (_, y) = popover_position(strip, work, (360, 300), 8);
+        assert!(y + 300 <= 1200 - 38 - 8);
+    }
+
+    #[test]
+    fn a_panel_strip_follows_the_edge_the_panel_is_on() {
+        let top = panel_strip((900, 15), SCREEN);
+        assert_eq!((top.y, top.h), (0, 31));
+        let (_, y) = popover_position(top, clear_of(SCREEN, SCREEN, top), (360, 300), 8);
+        assert_eq!(y, 31 + 8);
+
+        let left = panel_strip((20, 600), SCREEN);
+        assert_eq!((left.x, left.w), (0, 41));
+        let (x, _) = popover_position(left, clear_of(SCREEN, SCREEN, left), (360, 300), 8);
+        assert_eq!(x, 41 + 8);
+
+        let right = panel_strip((1900, 600), SCREEN);
+        assert_eq!(right.right(), 1920);
+        let (x, _) = popover_position(right, clear_of(SCREEN, SCREEN, right), (360, 300), 8);
+        assert_eq!(x + 360, right.x - 8);
+    }
+
+    #[test]
+    fn a_point_in_the_middle_of_the_screen_is_not_a_panel() {
+        assert_eq!(panel_strip((960, 600), SCREEN).h, 1);
+    }
+
+    #[test]
+    fn a_reported_work_area_is_left_alone() {
+        // Windows: taskbar icons sit below the work area, overflow icons away from every edge.
+        let work = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1032,
+        };
+        let bounds = Rect { h: 1080, ..work };
+        let taskbar = Rect {
+            x: 1700,
+            y: 1036,
+            w: 40,
+            h: 40,
+        };
+        assert_eq!(clear_of(work, bounds, taskbar), work);
+        let overflow = Rect { y: 900, ..taskbar };
+        assert_eq!(clear_of(work, bounds, overflow), work);
+    }
 
     const WORK: Rect = Rect {
         x: 0,

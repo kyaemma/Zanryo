@@ -47,11 +47,37 @@ payload override is used. The workflow refuses to overwrite an existing release.
 - Ordinary replacement errors/cancellation restore the previous tree and shortcuts/registry.
   Closing while busy requests cancellation and waits. Forced termination/power loss is not a
   crash-proof transaction: staging/previous files may remain; retain them for recovery.
-- Windows Settings → Apps → Zanryo invokes a temporary uninstaller copy, with confirmation.
-  Only known application files are removed. The worker schedules its cleanup after exit.
-  Blocked PowerShell makes integration fail explicitly; a temporary worker can remain.
-- Tauri data (`fr.kyaemma.zanryo`), sessions, credentials and Hub data are never removal targets.
-  Unknown files inside the install directory prevent removal rather than being erased.
+- English or French, following the Windows display language (`--lang en|fr` forces one).
+
+## Maintenance, reset and uninstallation
+
+Running the installer again, or **Windows Settings → Apps → Zanryo → Modify**
+(`uninstall.exe --maintenance`), opens the GPUI maintenance screen: **Reset Zanryo**,
+**Uninstall Zanryo**, or **Reinstall** (release builds only).
+
+**Settings → Uninstall** runs `uninstall.exe --uninstall`, which copies itself to
+`%TEMP%\zanryo-uninstall-*.exe` and exits; the copy waits for it, opens the GPUI confirmation,
+progress, result and errors, then schedules its own deletion once closed. Older copies are
+cleaned at the next run.
+
+Both actions refuse to start while Zanryo runs (single-instance mutex `fr.kyaemma.zanryo-sim`,
+whatever installed it) and offer **Check again**. Nothing is ever stopped forcibly.
+
+| Local data (deleted by **Reset**, or by **Also delete my local data** at uninstallation, unchecked by default) | Location |
+| --- | --- |
+| Sources, settings, local history, send queue | `%APPDATA%r.kyaemma.zanryo\zanryo-v1.json` (+ `.tmp*` from an interrupted atomic write) |
+| Interface preferences (language, gauges, hidden windows…) | `%LOCALAPPDATA%r.kyaemma.zanryo\EBWebView` (WebView2 profile) |
+| Hub key, saved alert destinations | Windows Credential Manager, targets `<32 hex>.fr.kyaemma.zanryo` only |
+
+Never touched: provider CLI sessions (`~/.codex`, `~/.claude`…), the remote Hub's data, any other
+credential, and any file or folder Zanryo did not create. Unknown entries, links and junctions
+are left in place and listed on the result screen.
+
+Uninstallation without the option keeps all of the above. It is resumable: shortcuts first, then
+program files, then the Settings registration, and only then `uninstall.exe` and `install.json`,
+so Settings can always retry an interrupted removal. A missing receipt, an already removed part,
+or a foreign shortcut with the same name no longer blocks it. Interrupted install workspaces
+(`.zanryo-stage-*`) are removed only when their structure is exactly the installer's.
 
 ## Qualification before publication
 
@@ -66,6 +92,19 @@ Tests use synthetic ZIPs, temporary directories/shortcuts and a unique
 `HKCU\Software\ZanryoInstallerTests\...` key, never a personal installation. They cover
 integrity, unsafe/unexpected entries, incomplete/oversized downloads, cancellation, rollback,
 reinstall/data preservation, limited removal and startup/registration restoration.
+Data tests use temporary folders, a unique test credential service and a unique mutex name; they
+cover deletion, credentials that are not Zanryo's, junctions, refusal while running and replays.
+`cargo test -- --ignored real_vault_read_only` only counts the real Zanryo vault entries.
+
+### Real lifecycle in an isolated profile
+
+`--features qualification` builds a variant that is never distributed: it installs under
+`ZANRYO_QUALIFY_ROOT`, takes its package from `ZANRYO_QUALIFY_ZIP` (still bound by the embedded
+SHA-256 manifest) and uses its own identity `fr.kyaemma.zanryo.qualification` (data folders,
+credentials, mutex, Settings entry **Zanryo (qualification)**). The real GUI, registry, shortcuts,
+Settings buttons and temporary uninstaller copy are exercised without touching an existing
+Zanryo or its data. A development build also accepts `--preview <screen>` to review screens
+without running any action.
 
 Before publishing:
 

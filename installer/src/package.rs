@@ -1,4 +1,5 @@
 //! A closed, versioned payload. No code from the archive runs before its digest is checked.
+use crate::lang::tr;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -43,20 +44,23 @@ impl Package {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == env!("CARGO_PKG_VERSION"),
-            "Version du paquet incompatible"
+            "{}",
+            tr("Version du paquet incompatible", "Incompatible package version")
         );
         let url = format!(
             "https://github.com/kyaemma/Zanryo/releases/download/v{0}/Zanryo-{0}-windows-x64.zip",
             self.version
         );
-        ensure!(self.url == url, "URL du paquet non officielle");
+        ensure!(self.url == url, "{}", tr("URL du paquet non officielle", "Unofficial package URL"));
         ensure!(
             self.sha256.len() == 64 && self.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
-            "Empreinte invalide"
+            "{}",
+            tr("Empreinte invalide", "Invalid checksum")
         );
         ensure!(
             self.size > 0 && self.size <= MAX_SIZE,
-            "Taille du paquet invalide"
+            "{}",
+            tr("Taille du paquet invalide", "Invalid package size")
         );
         Ok(())
     }
@@ -64,14 +68,15 @@ impl Package {
 pub fn embedded() -> Result<Package> {
     let p: Option<Package> =
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/package.json")))?;
-    let p = p.context("Build de développement : aucun paquet officiel associé. Construire via le script de distribution.")?;
+    let p = p.context(tr("Build de développement : aucun paquet officiel associé. Construire via le script de distribution.", "Development build: no official package attached. Build it with the distribution script."))?;
     p.validate()?;
     Ok(p)
 }
 pub fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     ensure!(
         !cancel.load(Ordering::Relaxed),
-        "Installation annulée ; vous pouvez réessayer."
+        "{}",
+        tr("Installation annulée ; vous pouvez réessayer.", "Installation cancelled; you can try again.")
     );
     Ok(())
 }
@@ -82,13 +87,28 @@ pub fn download(
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<()> {
     p.validate()?;
+    // Build de qualification : le paquet vient d’un fichier local fixé à la compilation, toujours
+    // vérifié ensuite contre l’empreinte embarquée. Jamais compilé dans une distribution.
+    #[cfg(feature = "qualification")]
+    {
+        let bytes = fs::read(env!("ZANRYO_QUALIFY_ZIP"))?;
+        ensure!(bytes.len() as u64 == p.size, "{}", tr("Taille du paquet invalide", "Invalid package size"));
+        for (i, chunk) in bytes.chunks(256 * 1024).enumerate() {
+            check_cancel(cancel)?;
+            std::thread::sleep(Duration::from_millis(40));
+            progress(((i * 256 * 1024 + chunk.len()) as u64).min(p.size), p.size);
+        }
+        fs::write(target, &bytes)?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
     // Cancellation drops the HTTP future even while DNS, headers or a body read stalls.
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let transfer = async {
             let client = reqwest::Client::builder().https_only(true)
                 .connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(600)).build()?;
             let mut response = client.get(&p.url).send().await?.error_for_status()
-                .context("Paquet indisponible : une release en brouillon n'est pas téléchargeable publiquement")?;
+                .context(tr("Paquet indisponible : une release en brouillon n'est pas téléchargeable publiquement", "Package unavailable: a draft release cannot be downloaded publicly"))?;
             let mut file = File::create(target)?;
             let mut sink = DownloadSink { writer: &mut file, received: 0, size: p.size };
             while let Some(chunk) = response.chunk().await? {
@@ -123,14 +143,15 @@ struct DownloadSink<W> {
 impl<W: Write> DownloadSink<W> {
     fn push(&mut self, chunk: &[u8]) -> Result<()> {
         self.received += chunk.len() as u64;
-        ensure!(self.received <= self.size, "Téléchargement trop volumineux");
+        ensure!(self.received <= self.size, "{}", tr("Téléchargement trop volumineux", "Download too large"));
         self.writer.write_all(chunk)?;
         Ok(())
     }
     fn finish(self) -> Result<()> {
         ensure!(
             self.received == self.size,
-            "Téléchargement interrompu ou incomplet"
+            "{}",
+            tr("Téléchargement interrompu ou incomplet", "Download interrupted or incomplete")
         );
         Ok(())
     }
@@ -150,10 +171,11 @@ pub fn verify_extract(p: &Package, archive: &Path, dest: &Path, cancel: &AtomicB
     }
     ensure!(
         format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&p.sha256),
-        "Empreinte SHA-256 incorrecte"
+        "{}",
+        tr("Empreinte SHA-256 incorrecte", "SHA-256 checksum mismatch")
     );
     let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
-    ensure!(zip.len() == PAYLOAD.len(), "Contenu du paquet inattendu");
+    ensure!(zip.len() == PAYLOAD.len(), "{}", tr("Contenu du paquet inattendu", "Unexpected package contents"));
     let mut seen = HashSet::new();
     let mut total: u64 = 0;
     for i in 0..zip.len() {
@@ -162,14 +184,16 @@ pub fn verify_extract(p: &Package, archive: &Path, dest: &Path, cancel: &AtomicB
         let name = entry.name().to_owned();
         ensure!(
             PAYLOAD.contains(&name.as_str()) && seen.insert(name.clone()),
-            "Fichier inattendu ou chemin dangereux : {name}"
+            "{}",
+            trf!("Fichier inattendu ou chemin dangereux : {}", "Unexpected file or unsafe path: {}", name)
         );
         ensure!(
             !entry.is_dir() && !entry.is_symlink(),
-            "Type de fichier interdit"
+            "{}",
+            tr("Type de fichier interdit", "Forbidden file type")
         );
-        total = total.checked_add(entry.size()).context("Taille invalide")?;
-        ensure!(total <= MAX_SIZE, "Archive trop volumineuse");
+        total = total.checked_add(entry.size()).context(tr("Taille invalide", "Invalid size"))?;
+        ensure!(total <= MAX_SIZE, "{}", tr("Archive trop volumineuse", "Archive too large"));
         let mut output = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -184,15 +208,15 @@ pub fn verify_extract(p: &Package, archive: &Path, dest: &Path, cancel: &AtomicB
                 break;
             }
             written += n as u64;
-            ensure!(written <= expected, "Taille extraite incohérente");
+            ensure!(written <= expected, "{}", tr("Taille extraite incohérente", "Inconsistent extracted size"));
             output.write_all(&buffer[..n])?;
         }
-        ensure!(written == expected, "Fichier extrait incomplet");
+        ensure!(written == expected, "{}", tr("Fichier extrait incomplet", "Incomplete extracted file"));
         output.sync_all()?;
     }
     let mut mz = [0; 2];
     File::open(dest.join("app.exe"))?.read_exact(&mut mz)?;
-    ensure!(mz == *b"MZ", "Exécutable Desktop invalide");
+    ensure!(mz == *b"MZ", "{}", tr("Exécutable Desktop invalide", "Invalid Desktop executable"));
     Ok(())
 }
 /// Refuse junctions/symlinks in every existing ancestor, including the install root.
@@ -202,8 +226,8 @@ pub fn safe_path(path: &Path) -> Result<()> {
             use std::os::windows::fs::MetadataExt;
             ensure!(
                 meta.file_attributes() & 0x400 == 0,
-                "Lien ou jonction interdit : {}",
-                ancestor.display()
+                "{}",
+                trf!("Lien ou jonction interdit : {}", "Links and junctions are not allowed: {}", ancestor.display())
             );
         }
     }
@@ -223,14 +247,15 @@ pub fn owned_root(root: &Path) -> Result<Option<Receipt>> {
         let entry = entry?;
         ensure!(
             INSTALLED.iter().any(|n| entry.file_name() == *n),
-            "Le dossier contient des fichiers non gérés ; aucune suppression effectuée"
+            "{}",
+            tr("Le dossier contient des fichiers non gérés ; aucune suppression effectuée", "The folder contains files Zanryo does not manage; nothing was deleted")
         );
         safe_path(&entry.path())?;
-        ensure!(entry.file_type()?.is_file(), "Dossier inattendu");
+        ensure!(entry.file_type()?.is_file(), "{}", tr("Dossier inattendu", "Unexpected folder"));
     }
     Ok(Some(
         serde_json::from_slice(&fs::read(root.join("install.json"))?)
-            .context("Installation non reconnue ; dossier conservé")?,
+            .context(tr("Installation non reconnue ; dossier conservé", "Unrecognised installation; folder kept"))?,
     ))
 }
 /// Filesystem transaction, kept separate from user data and Windows integration.
@@ -245,11 +270,11 @@ pub fn replace(
     check_cancel(cancel)?;
     let existed = owned_root(root)?.is_some();
     if existed {
-        fs::rename(root, backup).context("Fermez Zanryo depuis le tray avant de réessayer")?;
+        fs::rename(root, backup).context(tr("Fermez Zanryo depuis la zone de notification avant de réessayer", "Quit Zanryo from the notification area before trying again"))?;
     }
     if let Err(e) = fs::rename(stage, root) {
         if existed {
-            fs::rename(backup, root).context("Restauration du dossier précédent impossible")?;
+            fs::rename(backup, root).context(tr("Restauration du dossier précédent impossible", "Cannot restore the previous folder"))?;
         }
         return Err(e.into());
     }
@@ -260,14 +285,14 @@ pub fn replace(
         // Only our newly staged, validated files can be here. Never delete an arbitrary tree.
         remove_owned_files(root)?;
         if existed {
-            fs::rename(backup, root).context("Restauration du dossier précédent impossible")?;
+            fs::rename(backup, root).context(tr("Restauration du dossier précédent impossible", "Cannot restore the previous folder"))?;
         }
         return Err(e);
     }
     Ok(())
 }
 pub fn remove_owned_files(root: &Path) -> Result<()> {
-    owned_root(root)?.context("Installation absente")?;
+    owned_root(root)?.context(tr("Installation absente", "Not installed"))?;
     // Delete the receipt last, retaining a recognisable installation on partial failure.
     for name in INSTALLED {
         let path = root.join(name);
@@ -275,13 +300,115 @@ pub fn remove_owned_files(root: &Path) -> Result<()> {
             Ok(()) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => bail!(
-                "Impossible de supprimer {} : {e}. Fermez Zanryo et réessayez.",
-                path.display()
+                "{}",
+                trf!("Impossible de supprimer {} : {}. Fermez Zanryo et réessayez.", "Cannot delete {}: {}. Close Zanryo and try again.", path.display(), e)
             ),
         }
     }
     fs::remove_dir(root)?;
     Ok(())
+}
+
+/// Désinstallation tolérante : retire les fichiers du programme que l’installeur pose, en laissant
+/// `uninstall.exe` et `install.json` pour la fin (l’entrée des Paramètres Windows reste utilisable
+/// tant qu’ils sont là). Un reçu absent ou un fichier inconnu ne bloque plus la désinstallation :
+/// les noms connus partent, le reste est gardé et rendu à l’appelant.
+pub fn remove_program_files(root: &Path, kept: &mut Vec<std::path::PathBuf>) -> Result<()> {
+    safe_path(root)?;
+    if !root.exists() {
+        return Ok(());
+    }
+    ensure!(fs::symlink_metadata(root)?.is_dir(), "{}", tr("Dossier d'installation invalide", "Invalid installation folder"));
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        let known = INSTALLED.iter().any(|n| entry.file_name() == *n);
+        if !known || !plain_file(&path)? {
+            kept.push(path);
+            continue;
+        }
+        if entry.file_name() == "uninstall.exe" || entry.file_name() == "install.json" {
+            continue;
+        }
+        fs::remove_file(&path).with_context(|| {
+            trf!("Impossible de supprimer {}. Fermez Zanryo et réessayez.", "Cannot delete {}. Close Zanryo and try again.", path.display())
+        })?;
+    }
+    Ok(())
+}
+/// Dernière étape : le programme de désinstallation et le reçu, puis le dossier s’il est vide.
+pub fn finish_program_removal(root: &Path) -> Result<()> {
+    if !root.exists() {
+        return Ok(());
+    }
+    for name in ["uninstall.exe", "install.json"] {
+        let path = root.join(name);
+        if path.exists() && plain_file(&path)? {
+            fs::remove_file(&path).with_context(|| trf!("Impossible de supprimer {}", "Cannot delete {}", path.display()))?;
+        }
+    }
+    // Un élément inconnu, déjà signalé, garde le dossier ; sinon il part.
+    if fs::read_dir(root)?.next().is_none() {
+        fs::remove_dir(root).with_context(|| trf!("Impossible de supprimer {}", "Cannot delete {}", root.display()))?;
+    }
+    Ok(())
+}
+fn plain_file(path: &Path) -> Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path)?;
+    Ok(meta.is_file() && meta.file_attributes() & 0x400 == 0)
+}
+/// Restes d’une installation interrompue (`.zanryo-stage-*` à côté du dossier du programme) :
+/// effacés seulement s’ils ont exactement la forme que l’installeur leur donne.
+pub fn remove_stage_leftovers(parent: &Path, kept: &mut Vec<std::path::PathBuf>) -> Result<()> {
+    safe_path(parent)?;
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(".zanryo-stage-") {
+            continue;
+        }
+        let path = entry.path();
+        if stage_shaped(&path)? {
+            fs::remove_dir_all(&path).with_context(|| trf!("Impossible de supprimer {}", "Cannot delete {}", path.display()))?;
+        } else {
+            kept.push(path);
+        }
+    }
+    Ok(())
+}
+fn stage_shaped(path: &Path) -> Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let ok = if name == "package.zip" {
+            plain_file(&entry.path())?
+        } else if name == "payload" || name == "previous" {
+            let inner = entry.path();
+            let m = fs::symlink_metadata(&inner)?;
+            m.is_dir()
+                && m.file_attributes() & 0x400 == 0
+                && fs::read_dir(&inner)?.all(|e| {
+                    e.is_ok_and(|e| {
+                        INSTALLED.iter().any(|n| e.file_name() == *n) && plain_file(&e.path()).unwrap_or(false)
+                    })
+                })
+        } else {
+            false
+        };
+        if !ok {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -430,6 +557,53 @@ mod tests {
         assert_eq!(fs::read(root.join("app.exe")).unwrap(), b"new");
         remove_owned_files(&root).unwrap();
         assert_eq!(fs::read(personal).unwrap(), b"personal");
+    }
+    #[test]
+    fn tolerant_removal_keeps_unknown_files_and_resumes() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("app");
+        tree(&root, b"old");
+        fs::write(root.join("uninstall.exe"), b"MZ").unwrap();
+        fs::write(root.join("private.json"), b"keep").unwrap();
+        let mut kept = vec![];
+        remove_program_files(&root, &mut kept).unwrap();
+        assert!(!root.join("app.exe").exists());
+        // Gardés pour la fin : la désinstallation reste relançable depuis Windows.
+        assert!(root.join("uninstall.exe").exists() && root.join("install.json").exists());
+        finish_program_removal(&root).unwrap();
+        assert_eq!(kept, [root.join("private.json")]);
+        assert_eq!(fs::read(root.join("private.json")).unwrap(), b"keep");
+        assert!(!root.join("uninstall.exe").exists());
+        // Reçu absent, reste partiel : on reprend sans erreur, puis le dossier vide part.
+        fs::remove_file(root.join("private.json")).unwrap();
+        fs::write(root.join("icon.ico"), b"ico").unwrap();
+        let mut kept = vec![];
+        remove_program_files(&root, &mut kept).unwrap();
+        finish_program_removal(&root).unwrap();
+        assert!(!root.exists());
+        // Déjà désinstallé : rien à faire, aucune erreur.
+        remove_program_files(&root, &mut kept).unwrap();
+        finish_program_removal(&root).unwrap();
+    }
+    #[test]
+    fn stage_leftovers_only_when_recognised() {
+        let d = tempfile::tempdir().unwrap();
+        let ours = d.path().join(".zanryo-stage-abc");
+        fs::create_dir_all(ours.join("payload")).unwrap();
+        fs::create_dir_all(ours.join("previous")).unwrap();
+        fs::write(ours.join("package.zip"), b"zip").unwrap();
+        fs::write(ours.join("payload/app.exe"), b"MZ").unwrap();
+        fs::write(ours.join("previous/install.json"), b"{}").unwrap();
+        let odd = d.path().join(".zanryo-stage-odd");
+        fs::create_dir_all(odd.join("payload")).unwrap();
+        fs::write(odd.join("payload/notes.txt"), b"mine").unwrap();
+        let other = d.path().join("SomeApp");
+        fs::create_dir(&other).unwrap();
+        let mut kept = vec![];
+        remove_stage_leftovers(d.path(), &mut kept).unwrap();
+        assert!(!ours.exists());
+        assert_eq!(kept, [odd.clone()]);
+        assert!(odd.join("payload/notes.txt").exists() && other.exists());
     }
     #[test]
     fn unknown_installation_is_never_deleted() {

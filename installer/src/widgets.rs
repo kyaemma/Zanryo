@@ -167,6 +167,8 @@ pub fn checkbox(
         .child(bx)
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -262,4 +264,103 @@ pub fn titlebar(title: Option<&'static str>) -> impl IntoElement {
         )
         .child(control("min", "min", WindowControlArea::Min, false))
         .child(control("close", "close", WindowControlArea::Close, true))
+}
+
+/// Bouton d’une action irréversible : rouge plein, ou éteint tant qu’il n’est pas autorisé.
+pub fn danger(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    on_click: OnClick,
+) -> impl IntoElement {
+    let base = div()
+        .id(id)
+        .h(px(38.))
+        .px(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .text_size(px(13.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label);
+    if enabled {
+        base.bg(c(BAD))
+            .hover(|s| s.bg(c(0xf26b73)))
+            .text_color(c(0x1d0a0c))
+            .cursor_pointer()
+            .on_click(on_click)
+    } else {
+        base.bg(c(SURFACE_2))
+            .text_color(c(TEXT_3))
+            .border_1()
+            .border_color(c(LINE))
+    }
+}
+
+/// Une ligne de choix de la maintenance : titre, une phrase, et une flèche.
+pub fn choice(
+    id: impl Into<ElementId>,
+    title: &'static str,
+    hint: &'static str,
+    tone: Hsla,
+    on_click: OnClick,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w_full()
+        .px(px(16.))
+        .py(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(c(LINE))
+        .bg(c(SURFACE))
+        .hover(|s| s.bg(c(SURFACE_2)).border_color(c(LINE_2)))
+        .cursor_pointer()
+        .child(div().size(px(8.)).rounded(px(4.)).flex_none().bg(tone))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c(TEXT))
+                        .child(title),
+                )
+                .child(div().text_size(px(12.)).text_color(c(TEXT_3)).child(hint)),
+        )
+        .child(div().text_size(px(16.)).text_color(c(TEXT_3)).child("›"))
+        .on_click(on_click)
+}
+
+/// Une ligne de liste : puce colorée et texte, pour dire ce qui part et ce qui reste.
+pub fn item(text: impl Into<gpui::SharedString>, tone: Hsla) -> impl IntoElement {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .child(
+            div()
+                .mt(px(6.))
+                .size(px(6.))
+                .rounded(px(3.))
+                .flex_none()
+                .bg(tone),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5))
+                .text_color(c(TEXT_2))
+                .child(text.into()),
+        )
 }

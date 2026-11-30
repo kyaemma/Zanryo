@@ -1,5 +1,5 @@
 //! Windows integration is per-user only. Application data is never an install target.
-use crate::package::{self, Receipt};
+use crate::{data, lang::tr, package::{self, Receipt}};
 use anyhow::{Context, Result, ensure};
 use std::os::windows::process::CommandExt;
 use std::{
@@ -10,8 +10,11 @@ use std::{
 };
 use winreg::{RegKey, RegValue, enums::*};
 const NO_WINDOW: u32 = 0x08000000;
-const UNINSTALL_KEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\fr.kyaemma.zanryo";
+const UNINSTALL_PARENT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+#[cfg(not(feature = "qualification"))]
+const DISPLAY_NAME: &str = "Zanryo";
+#[cfg(feature = "qualification")]
+const DISPLAY_NAME: &str = "Zanryo (qualification)";
 
 pub struct Paths {
     pub root: PathBuf,
@@ -21,20 +24,19 @@ pub struct Paths {
 }
 impl Paths {
     pub fn user() -> Result<Self> {
-        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA absent")?);
-        let roaming = PathBuf::from(std::env::var_os("APPDATA").context("APPDATA absent")?);
+        let (local, roaming) = data::profile()?;
         Ok(Self {
             root: local.join(r"Programs\Zanryo"),
             menu: roaming.join(r"Microsoft\Windows\Start Menu\Programs\Zanryo.lnk"),
             startup: roaming.join(r"Microsoft\Windows\Start Menu\Programs\Startup\Zanryo.lnk"),
-            registry: UNINSTALL_KEY.into(),
+            registry: format!(r"{UNINSTALL_PARENT}\{}", data::IDENTIFIER),
         })
     }
     pub fn lock(&self) -> Result<File> {
         let parent = self
             .root
             .parent()
-            .context("Dossier d'installation invalide")?;
+            .context(tr("Dossier d'installation invalide", "Invalid installation folder"))?;
         package::safe_path(parent)?;
         fs::create_dir_all(parent)?;
         let lock = fs::OpenOptions::new()
@@ -44,11 +46,16 @@ impl Paths {
             .truncate(false)
             .open(parent.join(".zanryo-install.lock"))?;
         lock.try_lock()
-            .context("Une autre installation ou désinstallation est en cours")?;
+            .context(tr("Une autre installation ou désinstallation est en cours", "Another installation or uninstallation is in progress"))?;
         Ok(lock)
     }
 }
 fn ps(script: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Result<()> {
+    let code = ps_code(script, vars)?;
+    ensure!(code == 0, "{}", trf!("Intégration Windows impossible (code {})", "Windows integration failed (code {})", code));
+    Ok(())
+}
+fn ps_code(script: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Result<i32> {
     let mut cmd = Command::new("powershell.exe");
     cmd.creation_flags(NO_WINDOW)
         .args(["-NoProfile", "-NonInteractive", "-Command", script]);
@@ -56,19 +63,33 @@ fn ps(script: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Result<()> {
         cmd.env(key, value);
     }
     let output = cmd.output()?;
+    let code = output.status.code().unwrap_or(-1);
     ensure!(
-        output.status.success(),
-        "Intégration Windows impossible : {}",
-        String::from_utf8_lossy(&output.stderr)
+        code == 0 || code == 3,
+        "{}",
+        trf!("Intégration Windows impossible : {}", "Windows integration failed: {}", String::from_utf8_lossy(&output.stderr))
     );
-    Ok(())
+    Ok(code)
+}
+/// Retire un raccourci s’il mène bien à notre `app.exe` ; un raccourci étranger au même nom est
+/// gardé (rend `false`) plutôt que de bloquer la désinstallation.
+fn remove_shortcut(path: &Path, root: &Path) -> Result<bool> {
+    package::safe_path(path)?;
+    if !path.exists() {
+        return Ok(true);
+    }
+    let code = ps_code(
+        r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK); if (-not $l.TargetPath -or [IO.Path]::GetFullPath($l.TargetPath) -ne [IO.Path]::GetFullPath($env:Z_EXE)) { exit 3 }; Remove-Item -LiteralPath $env:Z_LINK"#,
+        &[("Z_LINK", path.as_os_str()), ("Z_EXE", root.join("app.exe").as_os_str())],
+    )?;
+    Ok(code == 0)
 }
 fn shortcut(path: &Path, root: &Path, create: bool) -> Result<()> {
     package::safe_path(path)?;
     if !create && !path.exists() {
         return Ok(());
     }
-    fs::create_dir_all(path.parent().context("Chemin de raccourci invalide")?)?;
+    fs::create_dir_all(path.parent().context(tr("Chemin de raccourci invalide", "Invalid shortcut path"))?)?;
     ps(
         r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK); if ((Test-Path -LiteralPath $env:Z_LINK) -and [IO.Path]::GetFullPath($l.TargetPath) -ne [IO.Path]::GetFullPath($env:Z_EXE)) { throw 'Raccourci existant non géré' }; if ($env:Z_CREATE -eq 'yes') { $l.TargetPath=$env:Z_EXE; $l.WorkingDirectory=$env:Z_ROOT; $l.IconLocation=$env:Z_ICON; $l.Save() } else { Remove-Item -LiteralPath $env:Z_LINK }"#,
         &[
@@ -87,7 +108,7 @@ pub fn register(paths: &Paths, receipt: &Receipt) -> Result<()> {
     shortcut(&paths.menu, &paths.root, true)?;
     shortcut(&paths.startup, &paths.root, receipt.startup)?;
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&paths.registry)?;
-    key.set_value("DisplayName", &"Zanryo")?;
+    key.set_value("DisplayName", &DISPLAY_NAME)?;
     key.set_value("DisplayVersion", &receipt.version)?;
     key.set_value("Publisher", &"kyaemma and Zanryo contributors")?;
     key.set_value("InstallLocation", &paths.root.to_string_lossy().as_ref())?;
@@ -95,14 +116,15 @@ pub fn register(paths: &Paths, receipt: &Receipt) -> Result<()> {
         "DisplayIcon",
         &paths.root.join("icon.ico").to_string_lossy().as_ref(),
     )?;
-    key.set_value(
-        "UninstallString",
-        &format!(
-            "\"{}\" --uninstall",
-            paths.root.join("uninstall.exe").display()
-        ),
-    )?;
-    key.set_value("NoModify", &1u32)?;
+    let tool = paths.root.join("uninstall.exe");
+    key.set_value("UninstallString", &format!("\"{}\" --uninstall", tool.display()))?;
+    // « Modifier » dans les Paramètres Windows ouvre la maintenance (réinitialisation, réinstallation).
+    key.set_value("ModifyPath", &format!("\"{}\" --maintenance", tool.display()))?;
+    match key.delete_value("NoModify") {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
     key.set_value("NoRepair", &1u32)?;
     Ok(())
 }
@@ -182,12 +204,16 @@ fn preflight(root: &Path) -> Result<()> {
     }
     for entry in fs::read_dir(root)? {
         let entry = entry?;
+        // Seuls les fichiers ordinaires se verrouillent ; dossiers et liens inconnus restent hors champ.
+        if !fs::symlink_metadata(entry.path())?.is_file() {
+            continue;
+        }
         let _probe = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .share_mode(0)
             .open(entry.path())
-            .context("Fichier verrouillé. Fermez Zanryo depuis le tray avant de réessayer")?;
+            .context(tr("Fichier verrouillé. Fermez Zanryo depuis la zone de notification avant de réessayer", "A file is locked. Quit Zanryo from the notification area before trying again"))?;
     }
     Ok(())
 }
@@ -214,135 +240,213 @@ pub fn install(
     }) {
         integration
             .restore(paths)
-            .context("Restauration des raccourcis/registre impossible")?;
+            .context(tr("Restauration des raccourcis/registre impossible", "Cannot restore shortcuts/registry"))?;
         return Err(e);
     }
     // Backup contains only recognised application files. No recursive user directory deletion.
     if backup.exists() {
-        package::remove_owned_files(&backup).context("Nouvelle version installée, mais ancienne version encore verrouillée ; nettoyage à réessayer")?;
+        package::remove_owned_files(&backup).context(tr("Nouvelle version installée, mais ancienne version encore verrouillée ; nettoyage à réessayer", "New version installed, but the old one is still locked; clean-up to retry"))?;
     }
     Ok(())
 }
 pub fn launch() -> Result<()> {
     let paths = Paths::user()?;
-    package::owned_root(&paths.root)?.context("Installation absente")?;
+    package::owned_root(&paths.root)?.context(tr("Installation absente", "Not installed"))?;
     Command::new(paths.root.join("app.exe"))
         .current_dir(&paths.root)
         .spawn()?;
     Ok(())
 }
-fn message(text: &str, confirm: bool) -> bool {
+fn message(text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     let title: Vec<u16> = "Zanryo".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: chaînes terminées par NUL, vivantes pendant l’appel.
     unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            title.as_ptr(),
-            if confirm {
-                MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
-            } else {
-                MB_OK | MB_ICONINFORMATION
-            },
-        ) == IDYES
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING);
     }
 }
-pub fn uninstall() -> Result<()> {
-    if !message(
-        "Désinstaller Zanryo pour cet utilisateur ? Fermez d'abord Zanryo depuis le tray. Vos données et connexions seront conservées.",
-        true,
-    ) {
-        return Ok(());
+
+/// Version installée pour cet utilisateur, si une installation (même partielle) est là.
+/// Chaîne vide : installation présente mais reçu illisible.
+pub fn installed(paths: &Paths) -> Option<String> {
+    match package::owned_root(&paths.root) {
+        Ok(Some(receipt)) => return Some(receipt.version),
+        Ok(None) => (),
+        Err(_) => return Some(String::new()),
     }
-    let paths = Paths::user()?;
-    uninstall_files(&paths)?;
-    message(
-        "Zanryo a été désinstallé. Vos données personnelles sont conservées.",
-        false,
-    );
-    Ok(())
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(&paths.registry)
+        .is_ok()
+        .then(String::new)
 }
-fn uninstall_files(paths: &Paths) -> Result<()> {
-    let _lock = paths.lock()?;
-    package::owned_root(&paths.root)?.context("Installation absente")?;
+
+/// Étapes de la désinstallation du programme, dans l’ordre.
+pub fn uninstall_steps() -> [&'static str; 4] {
+    [
+        tr("Vérifications", "Checks"),
+        tr("Raccourcis du menu Démarrer et du démarrage", "Start menu and startup shortcuts"),
+        tr("Fichiers du programme", "Program files"),
+        tr("Inscription dans les Paramètres Windows", "Windows Settings registration"),
+    ]
+}
+
+/// Désinstalle le programme, sans toucher aux données. Rejouable : reprend une désinstallation
+/// partielle sans erreur. Rend ce qui a été gardé parce que ce n’est pas à Zanryo.
+pub fn uninstall_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)) -> Result<Vec<PathBuf>> {
+    step(0);
+    let lock = paths.lock()?;
+    data::ensure_closed(mutex)?;
     preflight(&paths.root)?;
-    shortcut(&paths.menu, &paths.root, false)?;
-    shortcut(&paths.startup, &paths.root, false)?;
-    package::remove_owned_files(&paths.root)?;
+    step(1);
+    let mut kept = vec![];
+    for link in [&paths.menu, &paths.startup] {
+        if !remove_shortcut(link, &paths.root)? {
+            kept.push(link.clone());
+        }
+    }
+    step(2);
+    package::remove_program_files(&paths.root, &mut kept)?;
+    // L’inscription part avant `uninstall.exe` : tant qu’elle existe, il existe aussi.
+    step(3);
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if hkcu.open_subkey(&paths.registry).is_ok() {
         hkcu.delete_subkey(&paths.registry)?;
     }
+    package::finish_program_removal(&paths.root)?;
+    let parent = paths.root.parent().context(tr("Dossier d'installation invalide", "Invalid installation folder"))?.to_path_buf();
+    package::remove_stage_leftovers(&parent, &mut kept)?;
+    drop(lock);
+    let _ = fs::remove_file(parent.join(".zanryo-install.lock"));
+    Ok(kept)
+}
+
+/// Réinitialise Zanryo : efface ses données locales, garde le programme installé.
+pub fn reset(paths: &Paths, data: &data::DataPaths, step: &mut dyn FnMut(usize)) -> Result<data::Kept> {
+    let _lock = paths.lock()?;
+    data::remove(data, step)
+}
+
+/// Le programme en cours est-il le `uninstall.exe` installé ? Il ne peut alors pas s’effacer lui-même.
+pub fn running_from_install(paths: &Paths) -> bool {
+    let canon = |p: &Path| fs::canonicalize(p).ok();
+    let exe = std::env::current_exe().ok().and_then(|e| e.parent().and_then(canon));
+    exe.is_some() && exe == canon(&paths.root)
+}
+
+/// Relance la désinstallation depuis une copie temporaire privée, qui attend la fin de ce processus.
+pub fn handoff_uninstall() -> Result<()> {
+    let temp = tempfile::Builder::new()
+        .prefix("zanryo-uninstall-")
+        .suffix(".exe")
+        .tempfile()?;
+    fs::copy(std::env::current_exe()?, temp.path())?;
+    let (_, path) = temp.keep()?;
+    Command::new(path)
+        .args(["--uninstall-worker", &std::process::id().to_string()])
+        .spawn()?;
     Ok(())
 }
-/// Run removal from a private temporary copy so the installed uninstaller is not locked.
-pub fn handle_uninstall_args() -> bool {
+
+pub enum Start {
+    Install,
+    Maintenance(String),
+    Uninstall,
+    Exit,
+}
+
+/// Que faire au lancement : installer, maintenance, désinstallation (copie temporaire), ou rien.
+pub fn start() -> Start {
     let args: Vec<_> = std::env::args().collect();
     if args.iter().any(|s| s == "--uninstall-worker") {
         let Ok(exe) = std::env::current_exe() else {
-            return true;
+            return Start::Exit;
         };
+        let name = exe
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let valid = exe.parent() == Some(std::env::temp_dir().as_path())
-            && exe.file_name().is_some_and(|n| {
-                n.to_string_lossy().starts_with("zanryo-uninstall-")
-                    && n.to_string_lossy().ends_with(".exe")
-            });
+            && name.starts_with("zanryo-uninstall-")
+            && name.ends_with(".exe");
         if !valid {
-            message(
-                "Le worker de désinstallation doit être une copie temporaire privée.",
-                false,
-            );
-            return true;
+            message(tr("Le programme de désinstallation doit être une copie temporaire privée.", "The uninstaller must run from a private temporary copy."));
+            return Start::Exit;
         }
-        if let Some(pid) = args.last().and_then(|s| s.parse::<u32>().ok()) {
-            use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
-            unsafe {
-                let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-                if !handle.is_null() {
-                    WaitForSingleObject(handle, 10000);
-                    CloseHandle(handle);
-                }
-            }
-        } else {
-            return true;
-        }
-        if let Err(e) = uninstall() {
-            message(&format!("Désinstallation impossible : {e:#}"), false);
-        }
-        // The temporary copy cannot delete itself. A fixed script waits for this process;
-        // its only deletion target is supplied as an environment value, never executable text.
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new("powershell.exe").creation_flags(NO_WINDOW).args(["-NoProfile","-NonInteractive","-Command",r#"Wait-Process -Id $env:Z_PID -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $env:Z_TEMP -ErrorAction SilentlyContinue"#]).env("Z_PID",std::process::id().to_string()).env("Z_TEMP",exe).spawn();
-        }
-        return true;
+        let Some(pid) = args.last().and_then(|s| s.parse::<u32>().ok()) else {
+            return Start::Exit;
+        };
+        wait_for(pid);
+        cleanup_workers(&exe);
+        schedule_self_delete(&exe);
+        return Start::Uninstall;
     }
     if args.iter().any(|s| s == "--uninstall") {
-        let result = (|| -> Result<()> {
-            let temp = tempfile::Builder::new()
-                .prefix("zanryo-uninstall-")
-                .suffix(".exe")
-                .tempfile()?;
-            fs::copy(std::env::current_exe()?, temp.path())?;
-            let (_, path) = temp.keep()?;
-            // The worker waits for this installed process to release its image.
-            Command::new(path)
-                .creation_flags(NO_WINDOW)
-                .args(["--uninstall-worker", &std::process::id().to_string()])
-                .spawn()?;
-            Ok(())
-        })();
-        if let Err(e) = result {
-            message(&format!("Désinstallation impossible : {e:#}"), false);
+        if let Err(e) = handoff_uninstall() {
+            message(&trf!("Désinstallation impossible : {:#}", "Uninstallation failed: {:#}", e));
         }
-        return true;
+        return Start::Exit;
     }
-    false
+    let installed = Paths::user().ok().and_then(|p| installed(&p));
+    match installed {
+        Some(version) => Start::Maintenance(version),
+        None if args.iter().any(|s| s == "--maintenance") => Start::Maintenance(String::new()),
+        None => Start::Install,
+    }
+}
+
+fn wait_for(pid: u32) {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
+    // SAFETY: poignée ouverte pour la seule attente, refermée aussitôt.
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !handle.is_null() {
+            WaitForSingleObject(handle, 10000);
+            CloseHandle(handle);
+        }
+    }
+}
+
+/// Copies temporaires laissées par une désinstallation précédente : seulement les nôtres, et
+/// seulement celles qui ne tournent plus (Windows refuse d’effacer une image en cours d’exécution).
+fn cleanup_workers(current: &Path) {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if path != current
+            && name.starts_with("zanryo-uninstall-")
+            && name.ends_with(".exe")
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// La copie temporaire ne peut pas s’effacer elle-même : un script fixe attend la fin de ce
+/// processus, puis l’efface. Sa seule cible passe par une variable, jamais dans le texte exécuté.
+fn schedule_self_delete(exe: &Path) {
+    let _ = Command::new("powershell.exe")
+        .creation_flags(NO_WINDOW)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"Wait-Process -Id $env:Z_PID -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $env:Z_TEMP -ErrorAction SilentlyContinue"#,
+        ])
+        .env("Z_PID", std::process::id().to_string())
+        .env("Z_TEMP", exe)
+        .spawn();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Aucun Zanryo de test ne tourne sous ce nom de mutex.
+    const NO_APP: &str = "zanryo-installer-tests-not-running-sim";
     #[test]
     fn isolated_shortcuts_startup_registration_and_restore() {
         let d = tempfile::tempdir().unwrap();
@@ -421,7 +525,7 @@ mod tests {
         )
         .unwrap();
         assert!(!paths.startup.exists());
-        uninstall_files(&paths).unwrap();
+        uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
         assert!(!paths.root.exists());
         assert!(!paths.menu.exists());
         assert!(
@@ -463,8 +567,53 @@ mod tests {
         assert!(paths.startup.exists());
         assert!(old_menu.exists());
         paths.menu = old_menu;
-        uninstall_files(&paths).unwrap();
+        uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
         before.restore(&paths).unwrap();
+    }
+    #[test]
+    fn partial_uninstall_resumes_and_foreign_shortcut_is_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated_paths(&d);
+        install(&paths, &stage(&d, "stage1"), d.path(), false, &AtomicBool::new(false)).unwrap();
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry).unwrap();
+        let modify: String = key.get_value("ModifyPath").unwrap();
+        assert!(modify.ends_with("--maintenance"));
+        assert!(key.get_value::<u32, _>("NoModify").is_err());
+        drop(key);
+        // Un raccourci « Zanryo » d’un autre programme, au même endroit : gardé.
+        let other = d.path().join("Other");
+        fs::create_dir(&other).unwrap();
+        shortcut(&paths.startup, &other, true).unwrap();
+        // Désinstallation interrompue : le reçu et le programme ont déjà disparu.
+        fs::remove_file(paths.root.join("install.json")).unwrap();
+        fs::remove_file(paths.root.join("app.exe")).unwrap();
+        // Restes d’une installation interrompue, à côté du dossier du programme.
+        let leftover = paths.root.parent().unwrap().join(".zanryo-stage-x");
+        fs::create_dir_all(leftover.join("payload")).unwrap();
+        fs::write(leftover.join("payload/app.exe"), b"MZ").unwrap();
+        let kept = uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
+        assert_eq!(kept, [paths.startup.clone()]);
+        assert!(paths.startup.exists() && !paths.menu.exists());
+        assert!(!paths.root.exists() && !leftover.exists());
+        assert!(RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry).is_err());
+        // Déjà désinstallé : relancer ne fait rien et ne signale pas d’erreur.
+        uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
+        fs::remove_file(&paths.startup).unwrap();
+    }
+    #[test]
+    fn uninstall_waits_for_zanryo_to_close() {
+        use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::CreateMutexW};
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated_paths(&d);
+        install(&paths, &stage(&d, "stage1"), d.path(), false, &AtomicBool::new(false)).unwrap();
+        let name = format!("zanryo-installer-tests-{}-sim", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let mutex = unsafe { CreateMutexW(std::ptr::null(), 1, wide.as_ptr()) };
+        assert!(uninstall_program(&paths, &name, &mut |_| ()).is_err());
+        assert!(paths.root.join("app.exe").exists() && paths.menu.exists());
+        unsafe { CloseHandle(mutex) };
+        uninstall_program(&paths, &name, &mut |_| ()).unwrap();
+        assert!(!paths.root.exists());
     }
     #[test]
     fn running_application_refuses_replacement_and_removal() {
@@ -494,9 +643,9 @@ mod tests {
             )
             .is_err()
         );
-        assert!(uninstall_files(&paths).is_err());
+        assert!(uninstall_program(&paths, NO_APP, &mut |_| ()).is_err());
         assert!(paths.menu.exists());
         drop(lock);
-        uninstall_files(&paths).unwrap();
+        uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
     }
 }

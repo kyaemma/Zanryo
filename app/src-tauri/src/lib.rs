@@ -30,23 +30,25 @@ fn provider_availability(source: model::Source) -> collectors::Availability {
 
 #[tauri::command]
 async fn get_hub_installations(
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<Vec<hub::ProviderInstallation>> {
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let result = hub.installations(&key, &runtime.cancel).await?;
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     Ok(result)
 }
 #[tauri::command]
 async fn install_hub_provider(
     provider: String,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::ProviderInstallation> {
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let result = hub
         .install_provider(&key, &provider, &runtime.cancel)
         .await?;
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     Ok(result)
 }
 #[tauri::command]
@@ -55,10 +57,11 @@ async fn hub_provider_login(
     provider: String,
     action: String,
     code: Option<String>,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::ProviderLogin> {
     let code = code.map(zeroize::Zeroizing::new);
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let result = hub
         .provider_login(
             &key,
@@ -69,7 +72,7 @@ async fn hub_provider_login(
             &runtime.cancel,
         )
         .await?;
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     Ok(result)
 }
 #[tauri::command]
@@ -78,13 +81,14 @@ async fn hub_managed_source(
     action: String,
     enabled: Option<bool>,
     interval: Option<u32>,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::ManagedDetail> {
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let result = hub
         .managed_detail(&key, &id, &action, enabled, interval, &runtime.cancel)
         .await?;
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     Ok(result)
 }
 #[tauri::command]
@@ -100,9 +104,10 @@ async fn delete_hub_source(id: String, runtime: State<'_, Arc<Runtime>>) -> Resu
 async fn open_provider_login(
     id: String,
     provider: String,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<()> {
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let url = if provider == "codex" {
         hub.login(&key, &id, reqwest::Method::GET, &runtime.cancel)
             .await?
@@ -112,7 +117,7 @@ async fn open_provider_login(
             .await?
             .verification_url
     };
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     let url = url
         .filter(|u| hub::provider_login_url(&provider, u))
         .ok_or("Aucune connexion navigateur en attente.")?;
@@ -163,13 +168,14 @@ async fn create_hub_provider_source(
     id: String,
     label: String,
     provider: String,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::ProviderSource> {
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let result = hub
         .create_provider_source(&key, &id, &label, &provider, &runtime.cancel)
         .await?;
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     Ok(result)
 }
 #[tauri::command]
@@ -313,8 +319,13 @@ async fn set_hub_key(
     Ok(runtime.snapshot().await)
 }
 #[tauri::command]
-async fn test_hub(runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
-    runtime.hub_cycle(true).await?;
+async fn test_hub(
+    context_revision: Option<u64>,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime
+        .hub_cycle_for_context(true, context_revision)
+        .await?;
     Ok(runtime.snapshot().await)
 }
 #[tauri::command]
@@ -487,13 +498,14 @@ async fn get_hub_history(
 async fn create_hub_codex_source(
     id: String,
     label: String,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::ManagedSource> {
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let result = hub
         .create_source(&key, &id, &label, &runtime.cancel)
         .await?;
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     Ok(result)
 }
 #[tauri::command]
@@ -509,33 +521,37 @@ async fn get_hub_codex_source(
 async fn hub_login(
     id: String,
     method: reqwest::Method,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::LoginState> {
-    let (hub, key, revision) = runtime.hub_context().await?;
+    let (hub, key, revision) = runtime.hub_flow_context(context_revision).await?;
     let result = hub.login(&key, &id, method, &runtime.cancel).await?;
-    runtime.check_hub_revision(revision).await?;
+    runtime.check_hub_context_revision(revision).await?;
     Ok(result)
 }
 #[tauri::command]
 async fn start_hub_codex_login(
     id: String,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::LoginState> {
-    hub_login(id, reqwest::Method::POST, runtime).await
+    hub_login(id, reqwest::Method::POST, context_revision, runtime).await
 }
 #[tauri::command]
 async fn get_hub_codex_login(
     id: String,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::LoginState> {
-    hub_login(id, reqwest::Method::GET, runtime).await
+    hub_login(id, reqwest::Method::GET, context_revision, runtime).await
 }
 #[tauri::command]
 async fn cancel_hub_codex_login(
     id: String,
+    context_revision: Option<u64>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<hub::LoginState> {
-    hub_login(id, reqwest::Method::DELETE, runtime).await
+    hub_login(id, reqwest::Method::DELETE, context_revision, runtime).await
 }
 #[tauri::command]
 async fn get_hub_alert_settings(runtime: State<'_, Arc<Runtime>>) -> Result<hub::AlertSettings> {

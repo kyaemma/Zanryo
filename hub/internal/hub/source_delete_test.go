@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,113 @@ func TestDeleteSource(t *testing.T) {
 	svc.C.Enabled, svc.C.CodexSpace, svc.C.CodexSource = true, space, "desktop-pc"
 	if w := handlerCall(h, "DELETE", "/v1/sources/desktop-pc", key, nil); w.Code != 409 {
 		t.Fatal("operator source deleted", w.Code)
+	}
+}
+
+func TestDeleteSourceProfileFailureKeepsSourceForRetry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires unprivileged filesystem permission checks")
+	}
+	dir := t.TempDir()
+	s := newStore(t)
+	space, key := newKey(t, s)
+	c := Config{ProviderDataDir: filepath.Join(dir, "profiles"), AntigravityBinary: "unused"}
+	x, err := s.createProvider(c, space, "agy", "Agy", "antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := providerHome(c, x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(home, "blocked")
+	if err = os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(blocked, "synthetic-session"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(blocked, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0700) })
+	svc := &Service{C: c, Store: s}
+	defer svc.Close()
+	h := svc.Handler()
+	w := handlerCall(h, "DELETE", "/v1/sources/agy", key, nil)
+	if w.Code != 500 {
+		t.Fatalf("profile removal failure reported as success: %d", w.Code)
+	}
+	if _, err = s.providerSource(space, "agy"); err != nil {
+		t.Fatal("source reference lost after failed cleanup", err)
+	}
+	if err = os.Chmod(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if w = handlerCall(h, "DELETE", "/v1/sources/agy", key, nil); w.Code != 200 {
+		t.Fatalf("retry: %d", w.Code)
+	}
+	if _, err = os.Stat(home); !os.IsNotExist(err) {
+		t.Fatal("profile remains after retry", err)
+	}
+}
+
+func TestDeleteSourceUnsafeProfileIsNotForgotten(t *testing.T) {
+	s := newStore(t)
+	space, key := newKey(t, s)
+	c := Config{ProviderDataDir: filepath.Join(t.TempDir(), "profiles"), AntigravityBinary: "unused"}
+	x, err := s.createProvider(c, space, "agy", "Agy", "antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := providerHome(c, x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(home, 0755); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{C: c, Store: s}
+	defer svc.Close()
+	h := svc.Handler()
+	if w := handlerCall(h, "DELETE", "/v1/sources/agy", key, nil); w.Code != 500 {
+		t.Fatalf("unsafe profile forgotten: %d", w.Code)
+	}
+	if _, err = s.providerSource(space, "agy"); err != nil {
+		t.Fatal("source reference lost", err)
+	}
+	if err = os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A profile already gone is safe to forget, including a retry after partial cleanup.
+	if err = os.RemoveAll(home); err != nil {
+		t.Fatal(err)
+	}
+	if w := handlerCall(h, "DELETE", "/v1/sources/agy", key, nil); w.Code != 200 {
+		t.Fatalf("missing profile: %d", w.Code)
+	}
+}
+
+func TestDeletedManagedSourceIsNotRecreatedByLateFailure(t *testing.T) {
+	s := newStore(t)
+	space, key := newKey(t, s)
+	c := Config{CodexDataDir: filepath.Join(t.TempDir(), "codex"), Timeout: time.Second}
+	if _, err := s.CreateManagedSource(c, space, "codex", "Codex"); err != nil {
+		t.Fatal(err)
+	}
+	// A scheduler may have captured the source just before the delete request.
+	x, err := s.managedSource(space, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{C: c, Store: s}
+	defer svc.Close()
+	if w := handlerCall(svc.Handler(), "DELETE", "/v1/sources/codex", key, nil); w.Code != 200 {
+		t.Fatalf("delete: %d", w.Code)
+	}
+	svc.collectManaged(context.Background(), x)
+	sources, err := s.Sources(space)
+	if err != nil || len(sources) != 0 {
+		t.Fatalf("late failure recreated deleted source: count=%d err=%v", len(sources), err)
 	}
 }

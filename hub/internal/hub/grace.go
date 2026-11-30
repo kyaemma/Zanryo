@@ -46,7 +46,7 @@ func (s *Service) reportFailure(ctx context.Context, space, id, label, provider,
 	if isScheduled(ctx) && s.hadState(space, id) && s.inGrace(space, id) {
 		return nil
 	}
-	return s.Store.Failure(space, id, label, provider, "hub", problem)
+	return s.Store.failure(space, id, label, provider, "hub", problem, true)
 }
 
 // hadState: the grace only keeps a last known state; a source never measured reports at once.

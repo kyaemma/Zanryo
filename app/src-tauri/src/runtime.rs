@@ -24,6 +24,7 @@ pub struct State {
     pub remote: Remote,
     pub hub_busy: bool,
     pub hub_revision: u64,
+    pub hub_context_revision: u64,
     pub last_hub_attempt: Option<chrono::DateTime<Utc>>,
     pub collection_revision: u64,
     /// Set by the shell once the tray icon exists; never assumed.
@@ -80,6 +81,8 @@ pub struct Snapshot {
     pub ui: UiView,
     pub hub_busy: bool,
     pub hub_revision: u64,
+    /// Connection identity/security only; local settings and queue edits do not change it.
+    pub hub_context_revision: u64,
     pub has_hub_key: bool,
     pub key_persisted: bool,
     pub secret_warning: Option<String>,
@@ -167,6 +170,7 @@ impl Runtime {
                 remote: Remote::default(),
                 hub_busy: false,
                 hub_revision: 0,
+                hub_context_revision: 0,
                 last_hub_attempt: None,
                 collection_revision: 0,
                 tray_available: false,
@@ -272,6 +276,7 @@ impl Runtime {
             },
             hub_busy: s.hub_busy,
             hub_revision: s.hub_revision,
+            hub_context_revision: s.hub_context_revision,
             has_hub_key: s.key.is_some(),
             key_persisted: s.key_persisted,
             secret_warning: s.secret_warning.clone(),
@@ -286,6 +291,9 @@ impl Runtime {
         config.validate()?;
         let mut s = self.state.lock().await;
         let changed_destination = s.data.config.hub.url != config.hub.url;
+        let changed_context = changed_destination
+            || s.data.config.hub.enabled != config.hub.enabled
+            || s.data.config.hub.allow_insecure_local != config.hub.allow_insecure_local;
         let old_credential = s.data.credential_ref.clone();
         let mut next = s.data.clone();
         if changed_destination {
@@ -337,6 +345,9 @@ impl Runtime {
         next.config = config;
         self.commit(&mut s, next)?;
         s.hub_revision += 1;
+        if changed_context {
+            s.hub_context_revision += 1;
+        }
         s.collection_revision += 1;
         s.last_hub_attempt = None;
         if changed_destination {
@@ -394,7 +405,9 @@ impl Runtime {
         let mut next = s.data.clone();
         next.pending.clear();
         next.credential_ref = None;
-        if s.key.as_ref().map(|key| key.as_str()) != (!key.is_empty()).then_some(key.as_str()) {
+        let changed_context =
+            s.key.as_ref().map(|key| key.as_str()) != (!key.is_empty()).then_some(key.as_str());
+        if changed_context {
             for source in &mut next.config.sources {
                 source.hub_source_id = None;
             }
@@ -427,6 +440,9 @@ impl Runtime {
             s.secret_warning = Some(e);
         }
         s.hub_revision += 1;
+        if changed_context {
+            s.hub_context_revision += 1;
+        }
         s.last_hub_attempt = None;
         s.remote = Remote::default();
         self.emit();
@@ -461,6 +477,7 @@ impl Runtime {
         s.key_persisted = false;
         s.remote = Remote::default();
         s.hub_revision += 1;
+        s.hub_context_revision += 1;
         s.last_hub_attempt = None;
         s.collection_revision += 1;
         s.notification_revision += 1;
@@ -1094,6 +1111,34 @@ impl Runtime {
         }
         Ok(())
     }
+    /// Capture a Complete request's destination atomically with its expected frontend context.
+    /// Unlike hub_revision, this guard survives local settings and queue changes.
+    pub async fn hub_flow_context(
+        &self,
+        expected: Option<u64>,
+    ) -> Result<(Hub, Zeroizing<String>, u64)> {
+        let s = self.state.lock().await;
+        if self.cancel.is_cancelled()
+            || expected.is_some_and(|revision| revision != s.hub_context_revision)
+        {
+            return Err("Configuration Hub modifiée pendant la requête ; résultat ignoré.".into());
+        }
+        if !s.data.config.hub.enabled {
+            return Err("Connexion Hub désactivée.".into());
+        }
+        let key = s.key.clone().ok_or("Clé Hub requise.")?;
+        Ok((
+            Hub::new(&s.data.config.hub, s.data.config.timeout_seconds)?,
+            key,
+            s.hub_context_revision,
+        ))
+    }
+    pub async fn check_hub_context_revision(&self, revision: u64) -> Result<()> {
+        if self.cancel.is_cancelled() || self.state.lock().await.hub_context_revision != revision {
+            return Err("Configuration Hub modifiée pendant la requête ; résultat ignoré.".into());
+        }
+        Ok(())
+    }
     fn will_sync(config: &HubConfig, has_key: bool, observation: &Observation) -> bool {
         // Older Hubs reject an entire observation if a window duration is unknown.
         config.enabled
@@ -1105,8 +1150,18 @@ impl Runtime {
                 .all(|window| window.window_minutes.is_some())
     }
     pub async fn hub_cycle(&self, manual: bool) -> Result<()> {
+        self.hub_cycle_for_context(manual, None).await
+    }
+    pub async fn hub_cycle_for_context(&self, manual: bool, expected: Option<u64>) -> Result<()> {
         let (config, key, timeout, revision, queue) = {
             let mut s = self.state.lock().await;
+            if expected.is_some_and(|revision| revision != s.hub_context_revision)
+                || self.cancel.is_cancelled()
+            {
+                return Err(
+                    "Configuration Hub modifiée pendant la requête ; résultat ignoré.".into(),
+                );
+            }
             if s.read_only || s.hub_busy {
                 return Err("Hub occupé ou stockage en lecture seule.".into());
             }

@@ -1,5 +1,166 @@
 use super::*;
 
+#[tokio::test]
+async fn complete_context_survives_local_edits_but_keeps_sync_revision_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = runtime(&dir);
+    let mut config = Config {
+        hub: HubConfig {
+            url: "https://old-hub.invalid".into(),
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    rt.save_config(config.clone()).await.unwrap();
+    rt.set_key(KEY_A.into(), false).await.unwrap();
+    let initial = rt.snapshot().await;
+    let context = initial.hub_context_revision;
+    config.interval_minutes = 30;
+    config.timeout_seconds = 40;
+    config.hub.sync_enabled = true;
+    rt.save_config(config).await.unwrap();
+    rt.clear_pending().await.unwrap();
+    rt.set_key(KEY_A.into(), false).await.unwrap();
+    let snapshot = rt.snapshot().await;
+    assert_eq!(snapshot.hub_context_revision, context);
+    assert!(snapshot.hub_revision > initial.hub_revision);
+    assert!(rt.check_hub_revision(initial.hub_revision).await.is_err());
+    assert!(rt.check_hub_context_revision(context).await.is_ok());
+    assert!(rt.hub_flow_context(Some(context)).await.is_ok());
+    assert_eq!(
+        serde_json::to_value(snapshot).unwrap()["hub_context_revision"],
+        context
+    );
+}
+
+#[tokio::test]
+async fn complete_context_changes_only_with_connection_identity_or_security() {
+    for change in ["url", "key", "enabled", "transport", "import", "cancel"] {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime(&dir);
+        let mut config = Config {
+            hub: HubConfig {
+                url: "https://old-hub.invalid".into(),
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        rt.save_config(config.clone()).await.unwrap();
+        rt.set_key(KEY_A.into(), false).await.unwrap();
+        let context = rt.snapshot().await.hub_context_revision;
+        match change {
+            "key" => rt.set_key(KEY_B.into(), false).await.unwrap(),
+            "import" => rt
+                .import(&serde_json::to_string(&config).unwrap(), true)
+                .await
+                .unwrap(),
+            "cancel" => rt.cancel.cancel(),
+            _ => {
+                match change {
+                    "url" => config.hub.url = "https://new-hub.invalid".into(),
+                    "enabled" => config.hub.enabled = false,
+                    "transport" => config.hub.allow_insecure_local = true,
+                    _ => unreachable!(),
+                }
+                rt.save_config(config).await.unwrap();
+            }
+        }
+        if change != "cancel" {
+            assert!(
+                rt.snapshot().await.hub_context_revision > context,
+                "{change}"
+            );
+        }
+        assert!(
+            rt.check_hub_context_revision(context).await.is_err(),
+            "{change}"
+        );
+        // Even a frontend that has not received the new snapshot cannot capture the new Hub.
+        assert!(
+            rt.hub_flow_context(Some(context)).await.is_err(),
+            "{change}"
+        );
+        assert!(
+            rt.hub_cycle_for_context(true, Some(context)).await.is_err(),
+            "{change}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn complete_inflight_reply_survives_local_edit_and_rejects_old_hub() {
+    for change in ["local", "queue", "url"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            let mut chunk = [0; 1024];
+            while !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut chunk).await.unwrap();
+                assert_ne!(n, 0);
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            started_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            let body = r#"[{"provider":"grok","status":"ready","installable":true}]"#;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let rt = Arc::new(runtime(&dir));
+        let mut config = Config {
+            hub: HubConfig {
+                url,
+                enabled: true,
+                allow_insecure_local: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        rt.save_config(config.clone()).await.unwrap();
+        rt.set_key(KEY_A.into(), false).await.unwrap();
+        let context = rt.snapshot().await.hub_context_revision;
+        let (client, key, revision) = rt.hub_flow_context(Some(context)).await.unwrap();
+        let worker = rt.clone();
+        let request = tokio::spawn(async move {
+            let rows = client.installations(&key, &worker.cancel).await?;
+            worker.check_hub_context_revision(revision).await?;
+            Ok::<_, String>(rows)
+        });
+        started_rx.await.unwrap();
+        if change == "queue" {
+            rt.clear_pending().await.unwrap();
+        } else {
+            if change == "local" {
+                config.interval_minutes = 30;
+            } else {
+                config.hub.url = "https://new-hub.invalid".into();
+            }
+            rt.save_config(config).await.unwrap();
+        }
+        release_tx.send(()).unwrap();
+        let result = request.await.unwrap();
+        assert_eq!(result.is_ok(), change != "url", "{change}");
+        if change == "url" {
+            assert!(rt.hub_flow_context(Some(context)).await.is_err());
+        }
+        server.await.unwrap();
+    }
+}
+
 struct CompleteMock {
     config: HubConfig,
     calls: Arc<Mutex<Vec<(String, String, Value)>>>,

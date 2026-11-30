@@ -443,6 +443,10 @@ func (s *Store) SaveObservation(space, source, label, provider, origin, event st
 }
 func mustTime(s string) time.Time { t, _ := time.Parse(time.RFC3339Nano, s); return t }
 func (s *Store) Failure(space, source, label, provider, origin, problem string) error {
+	return s.failure(space, source, label, provider, origin, problem, false)
+}
+
+func (s *Store) failure(space, source, label, provider, origin, problem string, existing bool) error {
 	if !s.Active(space) {
 		return ErrUnauthorized
 	}
@@ -451,6 +455,14 @@ func (s *Store) Failure(space, source, label, provider, origin, problem string) 
 		return e
 	}
 	defer tx.Rollback()
+	// Managed collection can finish after deletion. Only legacy collectors may
+	// create a source while reporting failure; managed paths must not resurrect it.
+	if existing {
+		var present int
+		if e = tx.QueryRow("SELECT 1 FROM sources WHERE space=? AND id=? AND provider=? AND origin=?", space, source, provider, origin).Scan(&present); e != nil {
+			return e
+		}
+	}
 	now := time.Now()
 	res, e := tx.Exec(`INSERT INTO sources(space,id,label,provider,origin,last_attempt,error) VALUES(?,?,?,?,?,?,?) ON CONFLICT(space,id) DO UPDATE SET last_attempt=excluded.last_attempt,error=excluded.error WHERE sources.provider=excluded.provider AND sources.origin=excluded.origin`, space, source, label, provider, origin, stamp(now), problem)
 	if e != nil {

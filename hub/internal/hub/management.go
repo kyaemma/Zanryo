@@ -158,7 +158,7 @@ func (s *Service) managementRoutes(mux *http.ServeMux) {
 						http.Error(w, "source busy", 409)
 						return
 					}
-					if s.Store.Failure(space, id, d.Label, d.Provider, "hub", e.Error()) != nil {
+					if s.Store.failure(space, id, d.Label, d.Provider, "hub", e.Error(), true) != nil {
 						http.Error(w, "quota read failed", 503)
 						return
 					}

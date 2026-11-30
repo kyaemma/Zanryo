@@ -24,7 +24,7 @@ L’adresse du webhook, le jeton Telegram et le chat ne sont jamais renvoyés au
 
 Le transport réutilise `reqwest` : HTTPS, certificats vérifiés, aucun proxy d’environnement, aucune redirection et aucun retry HTTP automatique. Timeout selon les réglages de collecte (1–60 s). Réponses limitées à 64 Kio, acceptation vérifiée (`id` numérique Discord ; `ok: true` sans erreur Telegram). Discord utilise `wait=true` et `allowed_mentions: {parse: []}`. Aucun mode de test réseau ou endpoint arbitraire n’est exposé dans le binaire normal : l’injection loopback est compilée uniquement avec `cfg(test)`.
 
-La validation des destinations suit exactement les formats du [contrat Hub](hub-notifications-api.md#validation-des-destinations). Les réglages natifs `Data.notifications` sont optionnels et omis tant qu’ils sont à leur valeur par défaut ; les anciens fichiers V1 restent lisibles. Après utilisation des notifications, une ancienne version qui refuse les champs inconnus ne pourra plus ouvrir ce fichier. Conserver une sauvegarde avant un retour de version.
+La validation des destinations suit exactement les formats du [contrat Hub](hub-notifications-api.md#validation-des-destinations-et-transport). Les réglages natifs `Data.notifications` sont optionnels et omis tant qu’ils sont à leur valeur par défaut ; les anciens fichiers V1 restent lisibles. Après utilisation des notifications, une ancienne version qui refuse les champs inconnus ne pourra plus ouvrir ce fichier. Conserver une sauvegarde avant un retour de version.
 
 ## Votre Hub
 

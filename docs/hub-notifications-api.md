@@ -24,7 +24,7 @@ Les notifications automatiques déjà configurées continuent d'être gérées p
 }
 ```
 
-`threshold` doit être strictement supérieur à 0 et au plus égal à 100. `discord_webhook` accepte une URL HTTPS Discord de la forme décrite dans [Validation des destinations](#validation-des-destinations). `telegram` exige ensemble `token` et `chat_id`. Un champ absent reste inchangé ; `{"discord_webhook":null}` ou `{"telegram":null}` désactive cette destination ; pour remplacer Telegram, fournir les deux valeurs. Les champs inconnus et les doublons sont refusés. Un PATCH ne déclenche aucun envoi de test.
+`threshold` doit être strictement supérieur à 0 et au plus égal à 100. `discord_webhook` accepte une URL HTTPS Discord de la forme décrite dans [Validation des destinations](#validation-des-destinations-et-transport). `telegram` exige ensemble `token` et `chat_id`. Un champ absent reste inchangé ; `{"discord_webhook":null}` ou `{"telegram":null}` désactive cette destination ; pour remplacer Telegram, fournir les deux valeurs. Les champs inconnus et les doublons sont refusés. Un PATCH ne déclenche aucun envoi de test.
 
 GET/PATCH renvoient `401 unauthorized` si la clé est absente, invalide ou révoquée. GET renvoie `500 alert settings unavailable` si les réglages chiffrés sont indisponibles. PATCH renvoie `400 invalid alert settings` pour un JSON, objet, champ ou valeur invalide, et `500 alert settings unavailable` si le stockage ou la clé de chiffrement est indisponible. Ces erreurs sont du texte brut générique.
 

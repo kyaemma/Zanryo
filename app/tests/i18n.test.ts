@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compileModule } from 'svelte/compiler';
 
-test('compiled Svelte runes update FR/EN/Auto, error translations and the other window language', async () => {
+test('compiled Svelte runes update language and retain Complete cards across local edits', async () => {
   const result = await build({
     entrypoints: [fileURLToPath(new URL('./fixtures/i18n.svelte.ts', import.meta.url))],
     target: 'bun',
@@ -58,6 +58,7 @@ test('compiled Svelte runes update FR/EN/Auto, error translations and the other 
     listeners[0]({ key: 'zanryo.ui.locale' });
     fixture.verifyStorageEvent();
     await fixture.verifyFlowErrors();
+    await fixture.verifyFlowContext();
     for (const choice of ['en', 'fr']) {
       stored.set('zanryo.ui.locale', choice);
       const persistedBundle = join(directory, `persisted-${choice}.mjs`);

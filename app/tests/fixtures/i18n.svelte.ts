@@ -1,12 +1,12 @@
 // This fixture is compiled by Svelte in i18n.test.ts; it does not use tests/runes.ts.
 // @ts-ignore Node test types are intentionally outside the frontend build.
 import assert from 'node:assert/strict';
-import { flushSync } from 'svelte';
+import { flushSync, untrack } from 'svelte';
 import { i18n, tr } from '../../src/lib/i18n.svelte';
 import { translateError } from '../../src/lib/backendErrors';
 import { backend, type Snapshot } from '../../src/lib/backend';
 import { app } from '../../src/lib/store.svelte';
-import { HubFlow } from '../../src/lib/hubFlow.svelte';
+import { HubFlow, hubFlows } from '../../src/lib/hubFlow.svelte';
 
 export function verify() {
   let translated = $derived(tr('Bonjour', 'Hello'));
@@ -67,7 +67,7 @@ export function verifyStored(choice: 'fr' | 'en') {
 export async function verifyFlowErrors() {
   const original = backend.hubInstallations;
   backend.hubInstallations = async () => { throw 'Clé Hub requise.'; };
-  app.snapshot = { hub_revision: 1 } as Snapshot;
+  app.snapshot = { hub_revision: 1, hub_context_revision: 1 } as Snapshot;
   try {
     for (const [locale, expected] of [['en', 'Hub key required.'], ['fr', 'Clé Hub requise.']] as const) {
       i18n.set(locale);
@@ -80,5 +80,45 @@ export async function verifyFlowErrors() {
   } finally {
     backend.hubInstallations = original;
     app.snapshot = null;
+  }
+}
+
+export async function verifyFlowContext() {
+  const originals = { ...backend };
+  let resolve!: (rows: Awaited<ReturnType<typeof backend.hubInstallations>>) => void;
+  backend.hubInstallations = () => new Promise((done) => { resolve = done; });
+  let creates = 0;
+  backend.createHubProviderSource = async () => { creates++; throw 'unexpected create'; };
+  app.snapshot = { hub_revision: 1, hub_context_revision: 1 } as Snapshot;
+  const flow = new HubFlow('claude', 'Synthetic');
+  hubFlows.items = [flow];
+  let cards = $derived(hubFlows.items.length);
+  const stop = $effect.root(() => {
+    $effect(() => {
+      const revision = app.snapshot?.hub_context_revision;
+      untrack(() => hubFlows.reset(revision));
+    });
+  });
+  const running = flow.run();
+  try {
+    flushSync();
+    for (const hub_revision of [2, 3]) {
+      app.snapshot = { hub_revision, hub_context_revision: 1 } as Snapshot;
+      flushSync();
+      assert.equal(cards, 1);
+      assert.equal(hubFlows.items[0], flow);
+    }
+    app.snapshot = { hub_revision: 4, hub_context_revision: 2 } as Snapshot;
+    flushSync();
+    assert.equal(cards, 0);
+    resolve([{ provider: 'claude', status: 'ready', installable: true }]);
+    await running;
+    assert.equal(creates, 0);
+  } finally {
+    stop();
+    flow.stop();
+    hubFlows.reset(undefined);
+    app.snapshot = null;
+    Object.assign(backend, originals);
   }
 }

@@ -121,6 +121,7 @@ export interface Snapshot {
   storage_error: string | null;
   read_only: boolean;
   hub_revision: number;
+  hub_context_revision: number;
   notifications: NotificationSettings;
 }
 
@@ -186,14 +187,14 @@ export interface NotificationInput { channel: NotificationChannel; webhook?: str
 export interface ProviderCapability { provider: ProviderId; available: boolean; setup: 'terminal' }
 export interface HubProviderSource { id: string; label: string; provider: ProviderId; enabled: boolean; login_command: string; error?: string | null }
 export const backend = {
-  hubInstallations: () => invoke<ProviderInstallation[]>('get_hub_installations'),
-  installHubProvider: (provider: ProviderId) => invoke<ProviderInstallation>('install_hub_provider', { provider }),
-  providerLogin: (id: string, provider: ProviderId, action: 'get' | 'start' | 'cancel' | 'complete' = 'get', code?: string) => invoke<ProviderLogin>('hub_provider_login', { id, provider, action, code }),
-  managedSource: (id: string, action: 'get' | 'save' | 'test' = 'get', enabled?: boolean, interval?: number) => invoke<ManagedDetail>('hub_managed_source', { id, action, enabled, interval }),
-  openProviderLogin: (id: string, provider: ProviderId) => invoke<void>('open_provider_login', { id, provider }),
+  hubInstallations: (contextRevision?: number) => invoke<ProviderInstallation[]>('get_hub_installations', { contextRevision }),
+  installHubProvider: (provider: ProviderId, contextRevision?: number) => invoke<ProviderInstallation>('install_hub_provider', { provider, contextRevision }),
+  providerLogin: (id: string, provider: ProviderId, action: 'get' | 'start' | 'cancel' | 'complete' = 'get', code?: string, contextRevision?: number) => invoke<ProviderLogin>('hub_provider_login', { id, provider, action, code, contextRevision }),
+  managedSource: (id: string, action: 'get' | 'save' | 'test' = 'get', enabled?: boolean, interval?: number, contextRevision?: number) => invoke<ManagedDetail>('hub_managed_source', { id, action, enabled, interval, contextRevision }),
+  openProviderLogin: (id: string, provider: ProviderId, contextRevision?: number) => invoke<void>('open_provider_login', { id, provider, contextRevision }),
   providerAvailability: (source: Source) => invoke<{ available: boolean; message: string }>('provider_availability', { source }),
   hubProviderCapabilities: () => invoke<ProviderCapability[]>('get_hub_provider_capabilities'),
-  createHubProviderSource: (id: string, label: string, provider: ProviderId) => invoke<HubProviderSource>('create_hub_provider_source', { id, label, provider }),
+  createHubProviderSource: (id: string, label: string, provider: ProviderId, contextRevision?: number) => invoke<HubProviderSource>('create_hub_provider_source', { id, label, provider, contextRevision }),
   hubProviderSource: (id: string, test = false) => invoke<HubProviderSource>('get_hub_provider_source', { id, test }),
   snapshot: () => invoke<Snapshot>('get_snapshot'),
   saveConfig: (config: Config) => invoke<Snapshot>('save_config', { config }),
@@ -207,7 +208,7 @@ export const backend = {
   /** Lecture seule de `/v1/history` pour une source du Hub (500 fenêtres au plus, sans pagination). */
   hubHistory: (sourceId: string) => invoke<History>('get_hub_history', { sourceId }),
   setHubKey: (key: string, remember: boolean) => invoke<Snapshot>('set_hub_key', { key, remember }),
-  testHub: () => invoke<Snapshot>('test_hub'),
+  testHub: (contextRevision?: number) => invoke<Snapshot>('test_hub', { contextRevision }),
   clearPending: () => invoke<Snapshot>('clear_pending'),
   exportConfig: () => invoke<string>('export_config'),
   /** Écrit l’export dans Téléchargements et dit où. */
@@ -215,11 +216,11 @@ export const backend = {
   revealExport: (path: string) => invoke<void>('reveal_export', { path }),
   previewImport: (text: string) => invoke<Config>('preview_import', { text }),
   importConfig: (text: string, confirmed: boolean) => invoke<Snapshot>('import_config', { text, confirmed }),
-  createHubCodexSource: (id: string, label: string) => invoke<HubCodexSource>('create_hub_codex_source', { id, label }),
+  createHubCodexSource: (id: string, label: string, contextRevision?: number) => invoke<HubCodexSource>('create_hub_codex_source', { id, label, contextRevision }),
   getHubCodexSource: (id: string) => invoke<HubCodexSourceDetail>('get_hub_codex_source', { id }),
-  startHubCodexLogin: (id: string) => invoke<HubLoginState>('start_hub_codex_login', { id }),
-  getHubCodexLogin: (id: string) => invoke<HubLoginState>('get_hub_codex_login', { id }),
-  cancelHubCodexLogin: (id: string) => invoke<HubLoginState>('cancel_hub_codex_login', { id }),
+  startHubCodexLogin: (id: string, contextRevision?: number) => invoke<HubLoginState>('start_hub_codex_login', { id, contextRevision }),
+  getHubCodexLogin: (id: string, contextRevision?: number) => invoke<HubLoginState>('get_hub_codex_login', { id, contextRevision }),
+  cancelHubCodexLogin: (id: string, contextRevision?: number) => invoke<HubLoginState>('cancel_hub_codex_login', { id, contextRevision }),
   /** Supprime une source du Hub (historique, réglages, profil d’une source gérée), puis relit le Hub. */
   deleteHubSource: (id: string) => invoke<Snapshot>('delete_hub_source', { id }),
   getHubAlertSettings: () => invoke<HubAlertSettings>('get_hub_alert_settings'),

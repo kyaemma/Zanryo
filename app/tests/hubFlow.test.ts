@@ -6,18 +6,54 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { backend, type ProviderId, type Snapshot } from '../src/lib/backend';
 import { app } from '../src/lib/store.svelte';
-import { HubFlow } from '../src/lib/hubFlow.svelte';
+import { HubFlow, hubFlows } from '../src/lib/hubFlow.svelte';
 
 const originals = { ...backend };
 const flows: HubFlow[] = [];
 afterEach(() => {
+  hubFlows.reset(undefined);
   for (const flow of flows.splice(0)) flow.stop();
   Object.assign(backend, originals);
   app.snapshot = null;
 });
 
+test('local operation invalidation retains the Complete card and pending sign-in', async () => {
+  app.snapshot = { hub_revision: 1, hub_context_revision: 1 } as Snapshot;
+  backend.hubInstallations = async (revision) => {
+    assert.equal(revision, 1);
+    return [{ provider: 'claude', status: 'ready', installable: true }];
+  };
+  const pending = deferred<Awaited<ReturnType<typeof backend.createHubProviderSource>>>();
+  const started = deferred<void>();
+  backend.createHubProviderSource = (_id, _label, _provider, revision) => {
+    assert.equal(revision, 1);
+    started.resolve();
+    return pending.promise;
+  };
+  backend.testHub = async () => { throw 'Configuration Hub modifiée pendant la requête ; résultat ignoré.'; };
+  backend.providerLogin = async (_id, _provider, _action, _code, revision) => {
+    assert.equal(revision, 1);
+    return { state: 'awaiting_code' };
+  };
+  const value = flow();
+  hubFlows.items = [value];
+  const running = value.run();
+  await started.promise;
+  for (const hub_revision of [2, 3]) {
+    // save_config(local interval), then clear_pending: only the operation revision changes.
+    app.snapshot = { hub_revision, hub_context_revision: 1 } as Snapshot;
+    hubFlows.reset(app.snapshot.hub_context_revision);
+    assert.equal(hubFlows.items[0], value);
+  }
+  pending.resolve({ id: value.id, label: value.label, provider: 'claude', enabled: false, login_command: '' });
+  await running;
+  assert.equal(value.login?.state, 'awaiting_code');
+  assert.equal(value.stage, 'connect');
+  assert.equal(hubFlows.items[0], value);
+});
+
 function flow(provider: ProviderId = 'claude') {
-  app.snapshot = { hub_revision: 1 } as Snapshot;
+  app.snapshot = { hub_revision: 1, hub_context_revision: 1 } as Snapshot;
   const value = new HubFlow(provider, 'Test source');
   flows.push(value);
   return value;
@@ -35,7 +71,7 @@ test('changing Hub context during CLI setup must not create a source on the next
   let creates = 0;
   backend.createHubProviderSource = async () => { creates++; throw 'unexpected create'; };
   const running = value.run();
-  app.snapshot = { hub_revision: 2 } as Snapshot;
+  app.snapshot = { hub_revision: 2, hub_context_revision: 2 } as Snapshot;
   pending.resolve([{ provider: 'claude', status: 'ready', installable: true }]);
   await running;
   assert.equal(creates, 0);
@@ -52,7 +88,7 @@ test('changing Hub context during source creation must not start sign-in on the 
   backend.testHub = async () => app.snapshot!;
   const running = value.run();
   await started.promise;
-  app.snapshot = { hub_revision: 2 } as Snapshot;
+  app.snapshot = { hub_revision: 2, hub_context_revision: 2 } as Snapshot;
   pending.resolve({ id: value.id, label: value.label, provider: 'claude', enabled: false, login_command: '' });
   await running;
   assert.equal(logins, 0);
@@ -72,7 +108,7 @@ test('late sign-in instructions are discarded and stale flow actions make no fur
   backend.managedSource = async () => { calls++; throw 'unexpected read'; };
   const running = value.run();
   await started.promise;
-  app.snapshot = { hub_revision: 2 } as Snapshot;
+  app.snapshot = { hub_revision: 2, hub_context_revision: 2 } as Snapshot;
   pending.resolve({ state: 'awaiting_code', verification_url: 'https://example.org', user_code: 'SYNTHETIC' });
   await running;
   await value.submitCode('SYNTHETIC');

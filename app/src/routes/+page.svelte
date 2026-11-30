@@ -42,7 +42,7 @@
 
   const snapshot = $derived(app.snapshot);
   $effect(() => {
-    const revision = snapshot?.hub_revision;
+    const revision = snapshot?.hub_context_revision;
     untrack(() => hubFlows.reset(revision));
   });
   // Ce que le pied de navigation dit : ce qui est activé, pas si les chiffres sont récents.

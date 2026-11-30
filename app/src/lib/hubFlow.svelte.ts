@@ -14,7 +14,7 @@ const POLL_MS = 2500;
 const ACTIVE = ['starting', 'pending', 'awaiting_code', 'finalizing', 'cancelling'];
 
 export class HubFlow {
-  readonly revision = app.snapshot?.hub_revision;
+  readonly revision = app.snapshot?.hub_context_revision;
   readonly key = crypto.randomUUID();
   readonly id = crypto.randomUUID();
   stage = $state<FlowStage>('prepare');
@@ -39,7 +39,7 @@ export class HubFlow {
   ) {}
 
   private current(): boolean {
-    return this.alive && this.revision !== undefined && app.snapshot?.hub_revision === this.revision;
+    return this.alive && this.revision !== undefined && app.snapshot?.hub_context_revision === this.revision;
   }
 
   /** A flow belongs to one Hub context, including across async setup and sign-in steps. */
@@ -64,17 +64,17 @@ export class HubFlow {
 
   private async prepare(): Promise<boolean> {
     try {
-      let row = (await this.request(() => backend.hubInstallations())).find((p) => p.provider === this.provider);
+      let row = (await this.request(() => backend.hubInstallations(this.revision))).find((p) => p.provider === this.provider);
       if (row?.status === 'ready') {
         this.version = row.version ?? null;
         return true;
       }
       this.stage = 'prepare';
       this.prepared = true;
-      if (row?.status !== 'installing') row = await this.request(() => backend.installHubProvider(this.provider));
+      if (row?.status !== 'installing') row = await this.request(() => backend.installHubProvider(this.provider, this.revision));
       while (this.current() && row?.status === 'installing') {
         await wait(2000);
-        row = (await this.request(() => backend.hubInstallations())).find((p) => p.provider === this.provider);
+        row = (await this.request(() => backend.hubInstallations(this.revision))).find((p) => p.provider === this.provider);
       }
       if (!this.current()) return false;
       if (row?.status !== 'ready')
@@ -95,8 +95,8 @@ export class HubFlow {
 
   private async create(): Promise<boolean> {
     try {
-      if (this.provider === 'codex') await this.request(() => backend.createHubCodexSource(this.id, this.label));
-      else await this.request(() => backend.createHubProviderSource(this.id, this.label, this.provider));
+      if (this.provider === 'codex') await this.request(() => backend.createHubCodexSource(this.id, this.label, this.revision));
+      else await this.request(() => backend.createHubProviderSource(this.id, this.label, this.provider, this.revision));
       this.created = true;
       void this.refresh();
       return true;
@@ -118,10 +118,10 @@ export class HubFlow {
 
   private readLogin(action: 'get' | 'start' | 'cancel' | 'complete' = 'get', input?: string): Promise<ProviderLogin> {
     return this.request(() => {
-      if (this.provider !== 'codex') return backend.providerLogin(this.id, this.provider, action, input);
-      if (action === 'start') return backend.startHubCodexLogin(this.id) as Promise<ProviderLogin>;
-      if (action === 'cancel') return backend.cancelHubCodexLogin(this.id) as Promise<ProviderLogin>;
-      return backend.getHubCodexLogin(this.id) as Promise<ProviderLogin>;
+      if (this.provider !== 'codex') return backend.providerLogin(this.id, this.provider, action, input, this.revision);
+      if (action === 'start') return backend.startHubCodexLogin(this.id, this.revision) as Promise<ProviderLogin>;
+      if (action === 'cancel') return backend.cancelHubCodexLogin(this.id, this.revision) as Promise<ProviderLogin>;
+      return backend.getHubCodexLogin(this.id, this.revision) as Promise<ProviderLogin>;
     });
   }
 
@@ -160,8 +160,8 @@ export class HubFlow {
   private async firstRead() {
     this.stage = 'reading';
     try {
-      let detail: ManagedDetail = await this.request(() => backend.managedSource(this.id));
-      if (!detail.ready && !detail.last_attempt) detail = await this.request(() => backend.managedSource(this.id, 'test'));
+      let detail: ManagedDetail = await this.request(() => backend.managedSource(this.id, 'get', undefined, undefined, this.revision));
+      if (!detail.ready && !detail.last_attempt) detail = await this.request(() => backend.managedSource(this.id, 'test', undefined, undefined, this.revision));
       await this.refresh();
       if (!this.current()) return;
       this.settle(detail);
@@ -187,7 +187,7 @@ export class HubFlow {
     this.busy = true;
     this.stage = 'reading';
     try {
-      const detail = await this.request(() => backend.managedSource(this.id, 'test'));
+      const detail = await this.request(() => backend.managedSource(this.id, 'test', undefined, undefined, this.revision));
       await this.refresh();
       if (!this.current()) return;
       this.settle(detail);
@@ -216,7 +216,7 @@ export class HubFlow {
 
   async openBrowser() {
     try {
-      await this.request(() => backend.openProviderLogin(this.id, this.provider));
+      await this.request(() => backend.openProviderLogin(this.id, this.provider, this.revision));
     } catch (e) {
       if (this.current()) this.error = errorMessage(e);
     }
@@ -251,7 +251,7 @@ export class HubFlow {
 
   private async refresh() {
     try {
-      app.snapshot = await this.request(() => backend.testHub());
+      app.snapshot = await this.request(() => backend.testHub(this.revision));
     } catch {
       // Keep the current snapshot; a later refresh will reconcile this context.
     }

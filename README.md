@@ -18,8 +18,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/guide.md"><strong>User guide</strong></a> ·
-  <a href="docs/guide.fr.md"><strong>Guide d’utilisation</strong></a>
+  <a href="docs/en/guide.md"><strong>User guide</strong></a> ·
+  <a href="docs/fr/guide.md"><strong>Guide d’utilisation</strong></a>
 </p>
 
 ---
@@ -97,22 +97,26 @@ Zanryo asks each provider’s CLI for your subscription limits, without running 
 | --------------- | -------------------------------------------------------------- |
 | **Codex**       | ✅ Working, on Desktop and through the Hub                     |
 | **Claude Code** | ✅ Working, on Desktop and through the Hub                     |
-| **Antigravity** | ✅ Working through the Hub; local Windows collection not verified |
+| **Antigravity** | ✅ Working through the Hub; Desktop supports agy 1.1.11–1.5.19 |
 | **Grok Build**  | ✅ Working through the Hub (included weekly quota)             |
 
-These collectors rely on CLI interfaces that can change. [Proofs and limits](docs/complete-provider-proofs.md).
+These collectors rely on CLI interfaces that can change. The Hub supports Antigravity 1.1.11–1.5.2 and provisions 1.5.2; its range differs from Desktop. [User guide](docs/en/guide.md#add-a-source-to-your-hub) · [Dated proofs and limits](docs/complete-provider-proofs.md).
 
 ## Privacy
 
-Your data stays on your computer and on the Hub you host. Provider session files are never copied from Desktop to the Hub. The Hub has **no built-in TLS**, so never expose its plain HTTP port to the internet. [Security details](docs/guide.md#security).
+Your data stays on your computer and on the Hub you host. Provider session files are never copied from Desktop to the Hub. The Hub has **no built-in TLS**, so never expose its plain HTTP port to the internet. [Security details](docs/en/guide.md#security).
 
 ## Status
 
-Zanryo is in **early development**. There are no prebuilt releases yet, so you build it from source (`bun run tauri build --bundles nsis` gives a Windows installer). Windows is the tested desktop platform, the Linux app is not validated yet, and macOS is not supported. Interfaces and storage formats may still change.
+Zanryo is in **early development**. To build from source, use the user guide (`bun run tauri build --bundles nsis` gives a Windows installer). Windows is the tested desktop platform. Linux implements a StatusNotifierItem tray popover with a menu fallback; compatibility depends on the desktop environment, and saved keys may not survive logout or reboot. macOS is not supported. Interfaces and storage formats may still change.
 
 ## Documentation
 
-- **Using Zanryo:** [English](docs/guide.md) · [Français](docs/guide.fr.md)
-- **Technical references** (mostly in French): [Hub](hub/README.md) · [Lite and Complete](docs/multi-providers.md) · [Desktop backend](docs/app-backend-contract.md) · [Notification API](docs/hub-notifications-api.md) · [Validation log](docs/complete-validation.md)
+- **[Documentation index / Index documentaire](docs/README.md)**
+- **Using Zanryo:** [English](docs/en/guide.md) · [Français](docs/fr/guide.md)
+- **Hub deployment:** [English](docs/en/hub-deployment.md) · [Français](docs/fr/hub-deployment.md)
+- **Contributing:** [English](docs/en/contributing.md) · [Français](docs/fr/contributing.md)
+- **Technical references** (mostly in French, migration pending): [Hub](hub/README.md) · [Lite and Complete](docs/multi-providers.md) · [Desktop backend](docs/app-backend-contract.md) · [Notification API](docs/hub-notifications-api.md)
+- **Dated evidence:** [Provider checks](docs/complete-provider-proofs.md) · [November 10 validation log](docs/complete-validation.md). Historical results describe their test environment, not the current feature list.
 
 Zanryo is an independent project, not affiliated with or endorsed by OpenAI, Anthropic, Google or xAI. Their names and logos belong to their respective owners.

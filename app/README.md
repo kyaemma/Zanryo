@@ -1,46 +1,27 @@
 # Zanryo Desktop
 
-Application autonome Tauri v2 + Svelte 5 + TypeScript + Rust. Collecte des quotas
-d’abonnement Codex en lecture seule, JSON local et Hub Go facultatif.
+Standalone Tauri 2 + Svelte 5 + TypeScript + Rust app. Desktop reads subscription quotas through the Codex, Claude Code, Antigravity and Grok Build CLIs. It keeps local history and can connect to an optional Go Hub. Discord and Telegram alerts can be sent by the local Rust engine or by the Hub.
 
-Notifications Discord Webhook et Telegram : moteur Rust autonome pour les nouvelles
-collectes locales, ou alertes gérées par le Hub, avec tests explicites et secrets dans
-le coffre système. Voir le [contrat Notifications](../docs/desktop-notifications.md).
+- User guide: [English](../docs/en/guide.md) · [Français](../docs/fr/guide.md)
+- Development and checks: [English](../docs/en/contributing.md#desktop) · [Français](../docs/fr/contributing.md#desktop)
+- [Documentation index](../docs/README.md) · [Backend contract](../docs/app-backend-contract.md) · [Notification contract](../docs/desktop-notifications.md) (technical references still mostly in French)
 
-```powershell
-bun install
+## Run from source
+
+From this directory, with Bun, Rust and the system prerequisites listed in the contributor guide:
+
+```sh
+bun install --frozen-lockfile
 bun run tauri dev
 ```
 
-Le premier démarrage ne contient aucune source ni donnée fictive. Ajoutez une
-source Codex ; le binaire natif est découvert automatiquement ou choisi par chemin.
-Une session ChatGPT CLI déjà authentifiée est requise ; Zanryo ne lance aucun login.
+The first launch contains no sources or mock data. Local sources need a provider CLI already signed in through its terminal flow; Zanryo discovers the native executable or accepts an explicit path. Hub sources use their own sign-in flow from Desktop. A plain Vite browser preview needs the native backend to display data.
 
-La fenêtre est sans décoration native (`decorations: false`) : la barre de titre, ses
-trois contrôles et la zone de déplacement sont dessinés par l’interface Svelte. Les
-permissions `core:window:allow-{minimize,toggle-maximize,close,start-dragging}` de
-`capabilities/default.json` suffisent. Ouvert dans un simple navigateur, l’aperçu Vite
-n’affiche aucune donnée fictive : le backend natif est requis.
+The main window uses a custom title bar (`decorations: false`). Its minimize, maximize, close and drag actions use the existing window capabilities. See the backend contract for IPC, storage and security details.
 
-```powershell
-bun run check
-bun test tests
-bun run build
-cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-bun run tauri build --debug --no-bundle
-```
+Quit Zanryo from its tray menu before rebuilding the Windows executable. Closing the window can hide it while collection continues. Linux uses a StatusNotifierItem popover where available and otherwise falls back to the native menu; closing the window quits by default. See the user guide for platform limits.
 
-Fermer l’application (clic droit sur l’icône de la zone de notification, « Quitter Zanryo »)
-avant de reconstruire l’exécutable Windows. Sous Windows, fermer la fenêtre la masque dans la
-zone de notification et la collecte continue (information donnée une fois, réglable) ; réduire
-la fenêtre ne l’arrête pas non plus, et seul « Quitter Zanryo » arrête la collecte. Sous
-Linux, seul le menu de l’icône est fourni, sans mini-fenêtre, et fermer la fenêtre quitte par
-défaut. Aucun serveur Hub n’est requis.
-Ne pas confondre le JSON de configuration exporté sans secrets et le fichier
-applicatif privé contenant les mesures. Voir le [contrat backend](../docs/app-backend-contract.md)
-pour commandes, types, stockage sécurisé et limites actuelles.
+A portable configuration export excludes secrets and history; it is different from the private application data file. Back up that data before returning to an older version.
 
 ## Recommended IDE Setup
 

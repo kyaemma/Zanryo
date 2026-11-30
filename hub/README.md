@@ -1,5 +1,27 @@
 # Zanryo Hub
 
+A standalone Go + SQLite service with no web UI. Each Zanryo access key opens a private space; it is separate from provider credentials. Desktop can manage the Hub's provider CLIs, sign-in, collection and alerts.
+
+- Setup and use: [English](../docs/en/guide.md#install-the-hub) · [Français](../docs/fr/guide.md#installer-le-hub)
+- Remote access and optional Accord cards: [English](../docs/en/hub-deployment.md) · [Français](../docs/fr/hub-deployment.md)
+- Contributing and checks: [English](../docs/en/contributing.md#hub) · [Français](../docs/fr/contributing.md#hub)
+- [Documentation index](../docs/README.md)
+
+## Quick start
+
+From `hub/`, with Docker Compose:
+
+```sh
+docker compose up --build -d
+docker compose exec hub zanryo-hub key create "my space"
+```
+
+The key is shown once: store it safely and enter it in Desktop under **Hub → Connection**. The default published address is `127.0.0.1:7007`. Set up HTTPS or a tunnel before remote access; the Hub has no built-in TLS. Preserve the data volume when recreating the service. See the bilingual guides for native Go setup, backups and provider sign-in.
+
+## Référence technique existante
+
+Les sections suivantes conservent leurs chemins et ancres pendant la migration progressive vers une référence anglaise unique. Pour les parcours utilisateur actuels, suivre les guides bilingues ci-dessus. Les résultats de validation datés ne sont pas une matrice de support actuelle.
+
 Hub Go + SQLite autonome. Une clé Zanryo ouvre **un espace privé de quotas** : plusieurs appareils avec la même clé voient les mêmes sources ; chaque nouvelle clé crée un autre espace. Une clé Zanryo n'est pas un identifiant OpenAI ou Claude. Les routes de données exigent toujours `Authorization: Bearer <clé>`, même sur localhost ou derrière un proxy. `/health` révèle seulement la santé de SQLite. Aucune clé n'est créée automatiquement et un Hub vide reste sain.
 
 ## Démarrer et créer une clé
@@ -45,7 +67,7 @@ Le Hub accepte les bases v3 à v10 et migre les bases v3 à v9 vers v10 par migr
 
 Après le démarrage et la création de la clé, connectez Desktop dans **Hub → Connexion**. Dans **Sources → Mon Hub**, choisissez Codex, Claude Code, Antigravity ou Grok Build et cliquez sur **Ajouter**. Si la CLI est absente, le Hub la prépare d’abord : sur Linux x86-64, il télécharge une version épinglée, vérifie l’artefact et conserve le binaire dans son stockage. Une CLI compatible configurée par l’opérateur est prioritaire.
 
-Autorisez ensuite le compte via le parcours officiel ouvert depuis Desktop. Le Hub lit les quotas dès l’autorisation, sans attendre d’action dans Desktop ; cette première mesure valide active la collecte autonome. **Gérer** permet de régler la fréquence de 5 à 1 440 minutes et de mettre la collecte et les alertes en pause en conservant le profil et l’historique. Les règles et destinations se règlent dans **Alertes → Mon Hub**. [Parcours Complete](../docs/multi-providers.md) · [Provisionnement](../docs/complete-provisioning.md) · [Journal de validation](../docs/complete-validation.md)
+Autorisez ensuite le compte via le parcours officiel ouvert depuis Desktop. Le Hub lit les quotas dès l’autorisation, sans attendre d’action dans Desktop ; cette première mesure valide active la collecte autonome. **Gérer** permet de régler la fréquence de 5 à 1 440 minutes et de mettre la collecte et les alertes en pause en conservant le profil et l’historique. Les règles et destinations se règlent dans **Hub → Alertes**. [Parcours Complete](../docs/fr/guide.md#ajouter-une-source-au-hub) · [Contrats Complete](../docs/multi-providers.md) · [Provisionnement](../docs/complete-provisioning.md) · [Journal de validation](../docs/complete-validation.md)
 
 ## Configurations Codex avancées
 
@@ -125,9 +147,11 @@ Les alertes client indiquent leur origine rapportée ; le Hub ne vérifie pas qu
 
 Les 429 utilisent `Retry-After` et un backoff exponentiel borné ; ils ne consomment pas les trois tentatives prévues pour les résultats incertains. Les cooldowns sont persistants. Le Hub réessaie périodiquement tant que l'observation est fraîche ; en cas de timeout après réception, il attend six heures et limite les tentatives incertaines à trois par transition. Les webhooks ne garantissent pas une livraison exactement une fois. Ne surveillez pas la même source avec des alertes actives sur plusieurs appareils si les doublons sont indésirables.
 
-Autres variables : `HUB_LISTEN`, `HUB_DB`, `HUB_INTERVAL` (15m, entre 5m et 24h), `HUB_TIMEOUT` (20s, 1–60s), `HUB_RETENTION` (2160h, 24h–87600h). `HUB_TOKEN` de l'ancien prototype est refusé. Pas de TLS intégré : voir [déploiement](../docs/deployment/hub.md) pour LAN, Nginx, Caddy et GoProxify. Pour tester avec une session Codex réelle déjà authentifiée, `HUB_LIVE_TEST=1 go test -run '^TestLiveCodexToPrivateAPI$' -count=1 -v ./internal/hub` ; ce test utilise une base temporaire et un transport d'alerte factice.
+Autres variables : `HUB_LISTEN`, `HUB_DB`, `HUB_INTERVAL` (15m, entre 5m et 24h), `HUB_TIMEOUT` (20s, 1–60s), `HUB_RETENTION` (2160h, 24h–87600h). `HUB_TOKEN` de l'ancien prototype est refusé. Pas de TLS intégré : voir [déploiement](../docs/fr/hub-deployment.md) pour LAN, Nginx, Caddy et GoProxify. Pour tester avec une session Codex réelle déjà authentifiée, `HUB_LIVE_TEST=1 go test -run '^TestLiveCodexToPrivateAPI$' -count=1 -v ./internal/hub` ; ce test utilise une base temporaire et un transport d'alerte factice.
 
 ## Expérience Claude Linux
+
+Cette section décrit l’ancien collecteur interactif configuré par l’opérateur et ses validations historiques. Les nouvelles sources gérées utilisent la collecte structurée et le [parcours Complete actuel](../docs/fr/guide.md#ajouter-une-source-au-hub) ; les [preuves du 30 novembre](../docs/complete-provider-proofs.md#vérification-du-30-novembre-2026) consignent des quotas Claude reçus sur le Hub.
 
 Le collecteur Claude expérimental utilise un profil Claude Code dédié et un processus interactif éphémère ; il ne lit pas les credentials. Il est limité à un espace et une source par instance. Sa configuration, ses limites (notamment Max non validé), la preuve de collecte et le contrat HTTP figurent dans le rapport d'expérience (rapport interne, hors dépôt public).
 
@@ -137,7 +161,7 @@ Cette supervision nécessite Linux et l’accès à `/proc/self/task/*/children`
 
 ## Alertes illustrées Accord (optionnelles)
 
-Le binaire Go et l'image Docker par défaut restent autonomes, sans Node. `discord_format` vaut `text` par défaut pour chaque espace. Pour activer Accord, déployer le renderer puis envoyer **à son propre Hub** `PATCH /v1/alert-settings` avec la clé Bearer de l'espace et le corps `{"discord_format":"image"}`. Revenir à `{"discord_format":"text"}` désactive les images. Le PATCH ne déclenche aucun message. Aucun réglage Desktop n'est nécessaire ; l'ancien Desktop ignore le champ supplémentaire du GET et ses PATCH partiels le préservent.
+Le binaire Go et l'image Docker par défaut restent autonomes, sans Node. `discord_format` vaut `text` par défaut pour chaque espace. Pour activer Accord, déployer le renderer puis envoyer **à son propre Hub** `PATCH /v1/alert-settings` avec la clé Bearer de l'espace et le corps `{"discord_format":"image"}`. Revenir à `{"discord_format":"text"}` désactive les images. Le PATCH ne déclenche aucun message. Le Desktop actuel propose ce choix dans **Hub → Alertes** après détection de la capacité ; l’ancien Desktop ignore le champ supplémentaire du GET et ses PATCH partiels le préservent.
 
 Le [contrat notifications](../docs/hub-notifications-api.md) détaille transitions, anti-doublons, repli et limites. La [documentation renderer](renderer/README.md) fournit installation native, CLI et tests. En natif : Node 24, `npm ci && npm run build && npm prune --omit=dev` dans `hub/renderer/`, puis `HUB_ALERT_RENDERER=/chemin/absolu/renderer/dist/runtime.js` (et éventuellement `HUB_ALERT_NODE=/chemin/absolu/node`). Conserver `package.json`, `node_modules`, `dist`, les notices et licences ensemble. Ne pas copier les modules natifs d'une autre architecture/libc.
 

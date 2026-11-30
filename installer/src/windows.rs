@@ -228,7 +228,24 @@ pub fn install(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let _lock = paths.lock()?;
-    package::owned_root(&paths.root)?;
+    if let Some(installed) = package::owned_root(&paths.root)? {
+        // The signed offer was checked before downloading. Another installer may
+        // have committed a newer version since then: recheck under the install lock.
+        ensure!(
+            receipt.serial >= installed.serial,
+            "{}",
+            tr("Une publication plus récente a été installée pendant le téléchargement. Réessayez.",
+               "A newer release was installed during the download. Try again.")
+        );
+        if let Ok(current) = semver::Version::parse(&installed.desktop) {
+            ensure!(
+                semver::Version::parse(&receipt.desktop)? >= current,
+                "{}",
+                tr("Une version plus récente a été installée pendant le téléchargement. Retour en arrière refusé.",
+                   "A newer version was installed during the download. Downgrade refused.")
+            );
+        }
+    }
     preflight(&paths.root)?;
     fs::copy(std::env::current_exe()?, stage.join("uninstall.exe"))?;
     fs::write(stage.join("install.json"), serde_json::to_vec(receipt)?)?;
@@ -495,6 +512,31 @@ mod tests {
         fs::create_dir(&path).unwrap();
         fs::write(path.join("app.exe"), b"MZfixture").unwrap();
         path
+    }
+    #[test]
+    fn late_download_cannot_replace_a_newer_installation() {
+        for incoming in [
+            Receipt::new("0.1.0-beta.1", 6, false),
+            Receipt::new("0.1.0-beta.2", 4, false),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let paths = isolated_paths(&d);
+            fs::create_dir(&paths.root).unwrap();
+            fs::write(paths.root.join("app.exe"), b"MZnewer").unwrap();
+            let installed = Receipt::new("0.1.0-beta.2", 5, false);
+            let original = serde_json::to_vec(&installed).unwrap();
+            fs::write(paths.root.join("install.json"), &original).unwrap();
+            let integration = IntegrationBackup::capture(&paths).unwrap();
+            // Another installer has finished while this older signed offer was downloading.
+            let result = install(
+                &paths, &stage(&d, "late"), d.path(), &incoming, &AtomicBool::new(false),
+            );
+            let after = fs::read(paths.root.join("install.json")).unwrap();
+            integration.restore(&paths).unwrap();
+            package::remove_owned_files(&paths.root).unwrap();
+            assert!(result.is_err(), "a stale download replaced the newer installation");
+            assert_eq!(after, original);
+        }
     }
     #[test]
     fn full_isolated_install_reinstall_and_uninstall() {

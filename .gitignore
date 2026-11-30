@@ -28,3 +28,6 @@ Thumbs.db
 /reference/
 /audits/
 /branding/à-ignorer-par-git/
+
+# Local Windows distribution output
+/dist-desktop/

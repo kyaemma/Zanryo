@@ -52,7 +52,7 @@ jobs:
         run: cargo test --lib --test backend
 
   installer:
-    name: Installeur (compilation)
+    name: Installeur (tests et distribution Windows)
     runs-on: windows-latest
     defaults:
       run:
@@ -60,14 +60,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: oven-sh/setup-bun@v2
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: installer
+          workspaces: |
+            installer
+            app/src-tauri
 
-      - name: Compilation
-        run: cargo build --locked
+      - name: Tests isolés
+        run: cargo test --locked
+
+      - name: Distribution Windows sans publication
+        working-directory: .
+        shell: pwsh
+        # Aucune clé privée en CI : installeur de contrôle sans clé, manifeste non signé vérifié
+        # par l'exécutable produit (règles, empreinte et contenu du ZIP).
+        run: ./installer/scripts/build-distribution.ps1 -NoReleaseKey
 
   hub:
     name: Hub (tests Go et renderer)

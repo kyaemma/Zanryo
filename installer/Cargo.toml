@@ -1,15 +1,35 @@
 [package]
 name = "zanryo-installer"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
-description = "Simulated Zanryo installer prototype; does not download or install the application"
+description = "Per-user Zanryo Windows installer"
 
 [dependencies]
 gpui = "=0.2.2"
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt", "time", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+winreg = "0.55"
+minisign-verify = "0.2"
+base64 = "0.22"
+semver = "1"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading", "Win32_Security_Credentials", "Win32_Globalization"] }
+
+[dev-dependencies]
+minisign = "0.7"
+
+[features]
+# Essai réel du parcours dans un profil fictif, sans GitHub ni données de l'utilisateur.
+# Jamais utilisé par scripts/build-distribution.ps1.
+qualification = []
 
 [profile.release]
 opt-level = "z"

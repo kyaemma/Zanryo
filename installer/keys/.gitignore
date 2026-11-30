@@ -1,0 +1,5 @@
+# Only the public key belongs here; private keys never enter the repository.
+*
+!.gitignore
+!README.md
+!release.pub

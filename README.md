@@ -125,7 +125,7 @@ Zanryo is an independent project, not affiliated with or endorsed by OpenAI, Ant
 
 ## License
 
-Original Zanryo code is licensed under the **GNU Affero General Public License version 3 only (`AGPL-3.0-only`)**. This includes Desktop, the Hub, the GPUI installer prototype, the renderer and original tools and scripts. See [LICENSE](LICENSE) for the complete terms.
+Original Zanryo code is licensed under the **GNU Affero General Public License version 3 only (`AGPL-3.0-only`)**. This includes Desktop, the Hub, the GPUI Windows installer, the renderer and original tools and scripts. See [LICENSE](LICENSE) for the complete terms.
 
 Personal and commercial use, forks, modifications and redistribution are permitted under those terms. Redistribution must respect the license's copyleft obligations. If you modify the Hub and let users interact with it over a network, section 13 requires offering those users access to the Corresponding Source of that modified version. There is no requirement to share profits with Zanryo.
 

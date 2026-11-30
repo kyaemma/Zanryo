@@ -33,6 +33,7 @@ type alertCapture struct {
 	calls     []capturedAlert
 	status    int
 	malformed bool
+	edits     int
 }
 
 func imageWebhook(t *testing.T) (*http.Client, *alertCapture) {
@@ -40,6 +41,40 @@ func imageWebhook(t *testing.T) (*http.Client, *alertCapture) {
 	c := &alertCapture{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
+		if r.Method == http.MethodPatch {
+			if r.URL.Query().Get("with_components") != "true" || !strings.HasSuffix(r.URL.Path, "/messages/100000000000000003") {
+				t.Error("invalid edit route")
+			}
+			var payload map[string]any
+			if json.NewDecoder(r.Body).Decode(&payload) != nil {
+				t.Error("invalid edit JSON")
+			}
+			if _, ok := payload["content"]; ok {
+				t.Error("visible content in image edit")
+			}
+			if _, ok := payload["embeds"]; ok {
+				t.Error("embeds in image edit")
+			}
+			components, _ := payload["components"].([]any)
+			if payload["flags"] != float64(discordComponentsV2) || !discordImageTree(components) {
+				t.Error("invalid image component tree")
+			}
+			attachments, _ := payload["attachments"].([]any)
+			if len(attachments) != 1 || attachments[0].(map[string]any)["id"] != "200000000000000003" {
+				t.Error("attachment not retained by real ID")
+			}
+			allowed, _ := payload["allowed_mentions"].(map[string]any)
+			parse, ok := allowed["parse"].([]any)
+			if !ok || len(parse) != 0 {
+				t.Error("edit mentions not suppressed")
+			}
+			c.Lock()
+			c.edits++
+			c.Unlock()
+			payload["id"] = "100000000000000003"
+			json.NewEncoder(w).Encode(payload)
+			return
+		}
 		call := capturedAlert{}
 		var payload struct {
 			Content string `json:"content"`
@@ -48,8 +83,9 @@ func imageWebhook(t *testing.T) (*http.Client, *alertCapture) {
 				Parse []string `json:"parse"`
 			} `json:"allowed_mentions"`
 			Attachments []struct {
-				ID       int    `json:"id"`
-				Filename string `json:"filename"`
+				ID          int    `json:"id"`
+				Filename    string `json:"filename"`
+				Description string `json:"description"`
 			} `json:"attachments"`
 		}
 		kind, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -78,6 +114,18 @@ func imageWebhook(t *testing.T) (*http.Client, *alertCapture) {
 			if err = json.Unmarshal([]byte(form.Value["payload_json"][0]), &payload); err != nil {
 				t.Error(err)
 			}
+			var raw map[string]any
+			json.Unmarshal([]byte(form.Value["payload_json"][0]), &raw)
+			if _, ok := raw["content"]; ok {
+				t.Error("visible content in image upload")
+			}
+			if _, ok := raw["embeds"]; ok {
+				t.Error("embeds in image upload")
+			}
+			if _, ok := raw["flags"]; ok {
+				t.Error("V2 must not be set while uploading")
+			}
+
 			file := form.File["files[0]"][0]
 			f, err := file.Open()
 			if err != nil {
@@ -96,6 +144,9 @@ func imageWebhook(t *testing.T) (*http.Client, *alertCapture) {
 			t.Error("mentions not disabled")
 		}
 		call.Text = payload.Content
+		if call.Multipart && len(payload.Attachments) == 1 {
+			call.Text = payload.Attachments[0].Description // accessible summary, never visible content
+		}
 		if call.Text == "" {
 			call.Text = payload.Text
 		}
@@ -109,7 +160,11 @@ func imageWebhook(t *testing.T) (*http.Client, *alertCapture) {
 		if c.malformed {
 			w.Write([]byte(`{"unexpected":true}`))
 		} else {
-			w.Write([]byte(acceptedAlertJSON))
+			if call.Multipart {
+				w.Write([]byte(`{"id":"100000000000000003","attachments":[{"id":"200000000000000003","filename":"zanryo-accord.png"}]}`))
+			} else {
+				w.Write([]byte(acceptedAlertJSON))
+			}
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -200,8 +255,8 @@ func TestAccordHTTPPipeline(t *testing.T) {
 			send("codex", "codex-work", "codex", 91, 10080)
 			imageObservation(t, s, key, "codex-full", "codex-work", "codex", 100, nil, 10080, time.Now().UTC())
 			calls := c.snapshot()
-			if len(calls) != 4 {
-				t.Fatal("missing Codex")
+			if len(calls) != 4 || c.edits != 4 {
+				t.Fatal("missing Codex image or conversion")
 			}
 			for i, v := range calls {
 				if !v.Multipart || !strings.Contains(v.Text, "Équipe Atelier") || !strings.Contains(v.Text, "source ") {
@@ -354,8 +409,8 @@ func TestImageFallbackAndAmbiguousHTTP(t *testing.T) {
 					}
 					ingestAlert(t, s, key, fmt.Sprintf("retry-%d", i), 91)
 				}
-				if len(c.snapshot()) != 3 {
-					t.Fatal("uncertain attempts not bounded")
+				if len(c.snapshot()) != 1 {
+					t.Fatal("possibly accepted image was posted again")
 				}
 			}
 			if mode == "429" {

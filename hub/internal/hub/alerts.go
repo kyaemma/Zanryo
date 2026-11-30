@@ -113,7 +113,13 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 			return
 		}
 
+		previousAttempts := a.Attempts
 		a.Attempts++
+		if len(attachment) > 0 {
+			// Reserve the entire existing retry budget BEFORE the non-idempotent upload.
+			// An ambiguous response or crash must never cause another image POST.
+			a.Attempts = 3
+		}
 		a.PendingUntil = stamp(now.Add(6 * time.Hour))
 		if e = s.Store.SetAlert(space, k, dest, a); e != nil {
 			log.Print("alert state write failed")
@@ -125,7 +131,7 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 				rate++
 				delay := result.delay(s.C.Interval, rate)
 				until := time.Now().Add(delay)
-				a.Attempts--
+				a.Attempts = previousAttempts // a rejected creation (429) can be retried safely
 				a.PendingUntil = stamp(until)
 				if e = s.Store.SetCooldown(space, dest, until, rate); e != nil {
 					log.Print("alert cooldown write failed")
@@ -140,6 +146,15 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 				log.Printf("%s alert rejected (HTTP %d)", d.kind, result.status)
 			}
 			continue
+		}
+		if result.conversionIncomplete {
+			log.Print("discord image accepted; components conversion unconfirmed; no new message will be sent")
+		}
+		if result.status == http.StatusTooManyRequests {
+			rate++
+			if e := s.Store.SetCooldown(space, dest, time.Now().Add(result.delay(s.C.Interval, rate)), rate); e != nil {
+				log.Print("alert cooldown write failed")
+			}
 		}
 		wasHigh := a.High
 		a.High = kind != alertRecovery
@@ -159,7 +174,9 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 		if e = s.Store.SetAlert(space, k, dest, a); e != nil {
 			log.Print("alert state write failed; delivery uncertain")
 		}
-		_ = s.Store.SetCooldown(space, dest, now, 0)
+		if result.status != http.StatusTooManyRequests {
+			_ = s.Store.SetCooldown(space, dest, now, 0)
+		}
 	}
 }
 

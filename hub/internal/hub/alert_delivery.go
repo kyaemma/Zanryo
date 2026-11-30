@@ -31,10 +31,12 @@ func alertDestinations(c alertConfig) []alertDestination {
 }
 
 type alertDelivery struct {
-	accepted   bool
-	status     int
-	retryAfter string
-	// Telegram supplies retry_after in the JSON body, which may coexist with a header.
+	accepted bool
+	// The upload was accepted, but conversion of that same message was not confirmed.
+	conversionIncomplete bool
+	status               int
+	retryAfter           string
+	// Provider JSON retry_after may coexist with a Retry-After header.
 	retrySeconds int64
 }
 
@@ -78,9 +80,9 @@ func (s *Service) deliverAlertPayload(ctx context.Context, space string, d alert
 			if !validAlertPNG(png) {
 				return alertDelivery{}, errAlertDelivery
 			}
-			filename = "zanryo-accord.png"
+			filename = discordAccordName
 			attachment = png
-			payload = map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}, "attachments": []any{map[string]any{"id": 0, "filename": filename, "description": text}}}
+			payload = map[string]any{"allowed_mentions": map[string]any{"parse": []string{}}, "attachments": []any{map[string]any{"id": 0, "filename": filename, "description": discordImageDescription(text)}}}
 		}
 		if test {
 			payload = discordTestPayload()
@@ -158,10 +160,16 @@ func (s *Service) deliverAlertPayload(ctx context.Context, space string, d alert
 		}
 		result.accepted = result.status >= 200 && result.status < 300 && response.OK && response.ErrorCode == 0
 	} else {
-		var message struct {
-			ID string `json:"id"`
+		if len(png) > 0 && !test {
+			result.discordRetryAfter(data)
 		}
+		var message discordImageMessage
 		result.accepted = resp.StatusCode >= 200 && resp.StatusCode < 300 && json.Unmarshal(data, &message) == nil && alertDigits(message.ID)
+		if result.accepted && len(png) > 0 && !test {
+			// Creation is now final for deduplication, even if editing fails. Never POST again.
+			resp.Body.Close()
+			return s.convertDiscordImage(ctx, space, &client, d, message, text, result)
+		}
 	}
 	return result, nil
 }
@@ -171,11 +179,7 @@ var discordBanner []byte
 
 const discordBannerName = "zanryo-banner.png"
 
-// Discord always draws a left bar on embeds; it uses the pink of the Zanryo logo
-// (sampled from branding/logo/Zanryo.png). Components V2 would avoid the bar, but
-// the Execute Webhook reference rejects files[n] on IS_COMPONENTS_V2 messages and the
-// banner must be uploaded with the message because the repository is private and
-// the Hub has no public asset URL. Keep the classic embed rather than risk a 400.
+// The explicit destination test keeps its existing classic banner embed.
 const discordAccent = 0xB06880
 
 func discordTestPayload() map[string]any {

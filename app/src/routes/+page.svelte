@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
+  import { hubFlows } from '$lib/hubFlow.svelte';
   import { tr } from '$lib/i18n.svelte';
   import { railStatus } from '$lib/model';
   import { onboarding } from '$lib/onboarding.svelte';
@@ -40,6 +41,10 @@
   const settings = $derived(items[items.length - 1]);
 
   const snapshot = $derived(app.snapshot);
+  $effect(() => {
+    const revision = snapshot?.hub_revision;
+    untrack(() => hubFlows.reset(revision));
+  });
   // Ce que le pied de navigation dit : ce qui est activé, pas si les chiffres sont récents.
   const status = $derived(snapshot ? railStatus(snapshot) : null);
 

@@ -1,16 +1,18 @@
-//! Per-user Windows installer, GPUI card interface: installation, maintenance (reset) and
+//! Per-user Windows installer, GPUI card interface: installation, maintenance (update, reset) and
 //! uninstallation, the latter opened by Windows Settings through a private temporary copy.
+//! Which Desktop version to install comes from a signed release manifest (`release.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[macro_use]
 mod lang;
 mod data;
 mod flow;
 mod package;
+mod release;
 mod screen;
 mod theme;
 mod widgets;
 mod windows;
-use flow::{Action, Stage};
+use flow::{Action, Offer, Stage};
 use lang::tr;
 use gpui::{
     App, Application, AssetSource, Bounds, Context, SharedString, Task, TitlebarOptions, Window,
@@ -48,6 +50,7 @@ enum Event {
     Progress(u64, u64),
     Stage(Stage),
     Step(usize),
+    Offer(release::Release),
     Finished(Result<Vec<PathBuf>, String>),
 }
 /// Comment la fenêtre a été ouverte.
@@ -64,7 +67,10 @@ pub struct Installer {
     pub mode: Mode,
     pub stage: Stage,
     pub action: Action,
-    pub installed_version: String,
+    /// Reçu de l’installation en place ; `None` si absente ou illisible.
+    pub installed: Option<package::Receipt>,
+    /// Publication signée disponible sur le canal.
+    pub offer: Offer,
     pub progress: f32,
     pub status: String,
     pub launch_at_startup: bool,
@@ -80,20 +86,21 @@ pub struct Installer {
     pub steps: Vec<&'static str>,
     /// Éléments laissés en place parce qu’ils ne viennent pas de Zanryo.
     pub kept: Vec<PathBuf>,
-    pub can_reinstall: bool,
     /// Aperçu de développement : affiche un écran, n’exécute aucune action.
     preview: bool,
     cancel: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
     _ticker: Option<Task<()>>,
+    _peek: Option<Task<()>>,
 }
 impl Installer {
-    fn new(mode: Mode, version: String, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Self {
+    fn new(mode: Mode, installed: Option<package::Receipt>, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Self {
         let mut this = Self {
             mode,
             stage: Stage::Welcome,
             action: Action::Install,
-            installed_version: version,
+            installed,
+            offer: Offer::Checking,
             progress: 0.0,
             status: String::new(),
             launch_at_startup: false,
@@ -105,16 +112,49 @@ impl Installer {
             step: 0,
             steps: Vec::new(),
             kept: Vec::new(),
-            can_reinstall: package::embedded().is_ok(),
             preview: false,
             cancel,
             busy,
             _ticker: None,
+            _peek: None,
         };
         if mode == Mode::Uninstall {
             this.confirm(Action::Uninstall);
         }
         this
+    }
+    pub fn installed_version(&self) -> &str {
+        self.installed.as_ref().map(|r| r.desktop.as_str()).unwrap_or_default()
+    }
+    /// Une mise à jour signée plus récente que la version installée.
+    pub fn update(&self) -> Option<&release::Release> {
+        match &self.offer {
+            Offer::Ready(r) if r.newer_than(self.installed_version()) => Some(r),
+            _ => None,
+        }
+    }
+    /// Cherche la publication signée du canal, en arrière-plan, pour l’afficher.
+    /// L’installation la vérifie de nouveau elle-même : ceci n’est qu’un aperçu.
+    pub fn check_release(&mut self, cx: &mut Context<Self>) {
+        if self.preview || self.mode == Mode::Uninstall {
+            return;
+        }
+        self.offer = Offer::Checking;
+        let installed = self.installed.clone();
+        self._peek = Some(cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { release::fetch(installed.as_ref()).map_err(|e| format!("{e:#}")) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.offer = match found {
+                    Ok(r) => Offer::Ready(r),
+                    Err(e) => Offer::Unavailable(e),
+                };
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
     fn mutex() -> String {
         data::DataPaths::user().map(|d| d.mutex).unwrap_or_default()
@@ -152,13 +192,22 @@ impl Installer {
         self.action = Action::Install;
         self.stage = Stage::Download;
         self.progress = 0.0;
-        self.status = tr("Connexion à GitHub…", "Connecting to GitHub…").into();
+        self.status = tr("Vérification de la publication signée…", "Checking the signed release…").into();
         let cancel = self.cancel.clone();
-        let startup = self.launch_at_startup;
+        // Démarrage avec Windows : l’option de l’accueil, ou ce que l’installation en place avait.
+        let startup = match (&self.installed, self.mode) {
+            (Some(r), Mode::Maintenance) => r.startup,
+            _ => self.launch_at_startup,
+        };
         self.run(cx, move |tx| {
-            let p = package::embedded()?;
             anyhow::ensure!(windows::webview_available(), "{}", tr("WebView2 Runtime requis. Installez-le depuis https://developer.microsoft.com/microsoft-edge/webview2/ puis réessayez.", "WebView2 Runtime is required. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and try again."));
             let paths = windows::Paths::user()?;
+            // Le reçu relu à l’instant fait foi contre les retours en arrière.
+            let installed = package::owned_root(&paths.root).ok().flatten();
+            let release = release::fetch(installed.as_ref())?;
+            let _ = tx.send(Event::Offer(release.clone()));
+            let p = release.desktop.clone();
+            let receipt = package::Receipt::new(&p.version, release.serial, startup);
             let parent = paths.root.parent().unwrap();
             package::safe_path(parent)?;
             std::fs::create_dir_all(parent)?;
@@ -172,7 +221,7 @@ impl Installer {
             std::fs::create_dir(&stage)?;
             package::verify_extract(&p, &archive, &stage, &cancel)?;
             let _ = tx.send(Event::Stage(Stage::Install));
-            if let Err(e) = windows::install(&paths, &stage, workspace.path(), startup, &cancel) {
+            if let Err(e) = windows::install(&paths, &stage, workspace.path(), &receipt, &cancel) {
                 if workspace.path().join("previous").exists() {
                     let saved = workspace.keep();
                     return Err(e.context(trf!("Sauvegarde précédente conservée dans {}", "Previous version kept in {}", saved.display())));
@@ -281,6 +330,7 @@ impl Installer {
                                     this.status = String::new();
                                 }
                                 Event::Step(i) => this.step = i,
+                                Event::Offer(r) => this.offer = Offer::Ready(r),
                                 Event::Finished(result) => {
                                     this.busy.store(false, Ordering::SeqCst);
                                     keep = false;
@@ -289,6 +339,11 @@ impl Installer {
                                             this.kept = kept;
                                             this.status.clear();
                                             this.stage = Stage::Done;
+                                            if this.action == Action::Install {
+                                                this.installed = windows::Paths::user()
+                                                    .ok()
+                                                    .and_then(|p| package::owned_root(&p.root).ok().flatten());
+                                            }
                                             if this.action == Action::Install && this.open_after {
                                                 this.launch(cx);
                                             }
@@ -337,10 +392,29 @@ impl Installer {
 /// `zanryo-installer --preview <écran>`. Aucune action n’est exécutée.
 #[cfg(debug_assertions)]
 fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Installer {
-    let mode = if name == "welcome" { Mode::Install } else { Mode::Maintenance };
-    let mut s = Installer::new(mode, "0.1.0-beta.1".into(), cancel, busy);
+    let mode = if name.starts_with("welcome") { Mode::Install } else { Mode::Maintenance };
+    let installed = (mode == Mode::Maintenance).then(|| package::Receipt::new("0.1.0-beta.1", 1, true));
+    let mut s = Installer::new(mode, installed, cancel, busy);
     s.preview = true;
-    s.can_reinstall = true;
+    let sample = |version: &str| release::Release {
+        serial: 2,
+        expires: "2027-05-31".into(),
+        desktop: package::Package {
+            version: version.into(),
+            url: format!("https://github.com/kyaemma/Zanryo/releases/download/v{0}/Zanryo-{0}-windows-x64.zip", version),
+            sha256: "0".repeat(64),
+            size: 19_293_184,
+        },
+    };
+    s.offer = if name.ends_with("checking") {
+        Offer::Checking
+    } else if name.ends_with("unavailable") {
+        Offer::Unavailable(tr("Publication introuvable sur GitHub. Vérifiez votre connexion, puis réessayez.", "Release not found on GitHub. Check your connection, then try again.").into())
+    } else if name == "maintenance" {
+        Offer::Ready(sample("0.1.0-beta.1"))
+    } else {
+        Offer::Ready(sample("0.1.0-beta.2"))
+    };
     let (stage, action) = match name.split('-').next().unwrap_or_default() {
         "reset" | "open" => (Stage::Confirm, Action::Reset),
         "uninstall" => (Stage::Confirm, Action::Uninstall),
@@ -349,6 +423,7 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
         "done" if name.contains("reset") => (Stage::Done, Action::Reset),
         "done" => (Stage::Done, Action::Uninstall),
         "error" => (Stage::Error, Action::Uninstall),
+        "download" => (Stage::Download, Action::Install),
         _ => (Stage::Welcome, Action::Install),
     };
     if stage == Stage::Confirm {
@@ -376,6 +451,10 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
         s.status = data::ensure_closed_message().into();
         s.app_open = true;
     }
+    if stage == Stage::Download {
+        s.progress = 0.42;
+        s.status = "7.7 / 18.4 Mo".into();
+    }
     s
 }
 
@@ -392,6 +471,79 @@ impl Render for Installer {
             .child(screen::screen(self, window, cx))
     }
 }
+/// Commandes de publication, sans fenêtre (code de sortie, messages sur la sortie d’erreur) :
+/// - `--release-key` : identifiant de la clé publique embarquée ;
+/// - `--check-release <manifeste> <zip>` : règles du manifeste et paquet, sans signature
+///   (avant de signer, et en CI où aucune clé privée n’existe) ;
+/// - `--verify-release <manifeste> <signature> [<zip>]` : signature avec la clé embarquée,
+///   règles, puis paquet s’il est fourni. Rien n’est installé.
+fn cli(args: &[std::ffi::OsString]) -> Option<i32> {
+    use std::path::Path;
+    // `--lang fr|en` peut précéder la commande.
+    let start = if args.get(1).is_some_and(|a| a == "--lang") { 3 } else { 1 };
+    let command = args.get(start)?.to_str()?;
+    if !matches!(command, "--release-key" | "--check-release" | "--verify-release") {
+        return None;
+    }
+    let rest: Vec<&Path> = args[start + 1..].iter().map(Path::new).collect();
+    let result = (|| -> anyhow::Result<String> {
+        let zip_check = |release: &release::Release, zip: Option<&&Path>| -> anyhow::Result<()> {
+            if let Some(zip) = zip {
+                let size = std::fs::metadata(zip)?.len();
+                anyhow::ensure!(size == release.desktop.size, "{}", tr("Taille du paquet invalide", "Invalid package size"));
+                let temp = tempfile::tempdir()?;
+                package::verify_extract(&release.desktop, zip, temp.path(), &AtomicBool::new(false))?;
+            }
+            Ok(())
+        };
+        let summary = |r: &release::Release| {
+            trf!(
+                "Zanryo Desktop {} · n° {} · expire le {} · {} octets",
+                "Zanryo Desktop {} · no. {} · expires {} · {} bytes",
+                r.desktop.version,
+                r.serial,
+                r.expires,
+                r.desktop.size
+            )
+        };
+        match command {
+            "--release-key" => Ok(format!("minisign public key: {}", release::key_id(release::embedded_key_text()?)?)),
+            "--check-release" => {
+                anyhow::ensure!(rest.len() == 2, "Usage: --check-release <manifest> <zip>");
+                let r = release::check(&std::fs::read(rest[0])?, &release::Rules::current(None))?;
+                zip_check(&r, rest.get(1))?;
+                Ok(format!("{} {}", summary(&r), tr("(non signé)", "(unsigned)")))
+            }
+            _ => {
+                anyhow::ensure!((2..=3).contains(&rest.len()), "Usage: --verify-release <manifest> <signature> [<zip>]");
+                let key = release::embedded_key()?;
+                let r = release::open(
+                    &key,
+                    &std::fs::read(rest[0])?,
+                    &std::fs::read_to_string(rest[1])?,
+                    &release::Rules::current(None),
+                )?;
+                zip_check(&r, rest.get(2))?;
+                Ok(trf!(
+                    "{} · signature valide ({})",
+                    "{} · valid signature ({})",
+                    summary(&r),
+                    release::key_id(release::embedded_key_text()?)?
+                ))
+            }
+        }
+    })();
+    match result {
+        Ok(line) => {
+            println!("{line}");
+            Some(0)
+        }
+        Err(e) => {
+            eprintln!("{e:#}");
+            Some(1)
+        }
+    }
+}
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
     let forced = args
@@ -400,22 +552,8 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .map(|s| s.to_string_lossy().into_owned());
     lang::init(forced.as_deref());
-    if args.get(1).is_some_and(|s| s == "--verify-package") {
-        let result = (|| -> anyhow::Result<()> {
-            anyhow::ensure!(args.len() == 3, "Usage: --verify-package <archive>");
-            let p = package::embedded()?;
-            let temp = tempfile::tempdir()?;
-            package::verify_extract(
-                &p,
-                std::path::Path::new(&args[2]),
-                temp.path(),
-                &AtomicBool::new(false),
-            )
-        })();
-        if let Err(e) = &result {
-            eprintln!("{e:#}");
-        }
-        std::process::exit(if result.is_ok() { 0 } else { 1 });
+    if let Some(code) = cli(&args) {
+        std::process::exit(code);
     }
     #[cfg(debug_assertions)]
     let preview_name = args
@@ -425,14 +563,14 @@ fn main() {
         .map(|s| s.to_string_lossy().into_owned());
     #[cfg(not(debug_assertions))]
     let preview_name: Option<String> = None;
-    let (mode, version) = if preview_name.is_some() {
-        (Mode::Maintenance, String::new())
+    let (mode, installed) = if preview_name.is_some() {
+        (Mode::Maintenance, None)
     } else {
         match windows::start() {
         windows::Start::Exit => return,
-        windows::Start::Install => (Mode::Install, String::new()),
-        windows::Start::Maintenance(v) => (Mode::Maintenance, v),
-        windows::Start::Uninstall => (Mode::Uninstall, String::new()),
+        windows::Start::Install => (Mode::Install, None),
+        windows::Start::Maintenance(r) => (Mode::Maintenance, r),
+        windows::Start::Uninstall => (Mode::Uninstall, None),
         }
     };
     Application::new().with_assets(Assets).run(move |cx: &mut App| {
@@ -470,7 +608,11 @@ fn main() {
                 if let Some(name) = &preview_name {
                     return cx.new(|_| preview(name, cancel, busy));
                 }
-                cx.new(|_| Installer::new(mode, version, cancel, busy))
+                cx.new(|cx| {
+                    let mut s = Installer::new(mode, installed, cancel, busy);
+                    s.check_release(cx);
+                    s
+                })
             },
         )
         .expect("ouverture de la fenêtre");

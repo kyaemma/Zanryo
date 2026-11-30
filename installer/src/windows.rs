@@ -109,7 +109,10 @@ pub fn register(paths: &Paths, receipt: &Receipt) -> Result<()> {
     shortcut(&paths.startup, &paths.root, receipt.startup)?;
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&paths.registry)?;
     key.set_value("DisplayName", &DISPLAY_NAME)?;
-    key.set_value("DisplayVersion", &receipt.version)?;
+    // Version de Zanryo Desktop, telle que les Paramètres Windows l’affichent ; l’installeur a la
+    // sienne à part, puisqu’un même installeur pose plusieurs versions de Desktop.
+    key.set_value("DisplayVersion", &receipt.desktop)?;
+    key.set_value("InstallerVersion", &receipt.installer)?;
     key.set_value("Publisher", &"kyaemma and Zanryo contributors")?;
     key.set_value("InstallLocation", &paths.root.to_string_lossy().as_ref())?;
     key.set_value(
@@ -221,22 +224,18 @@ pub fn install(
     paths: &Paths,
     stage: &Path,
     workspace: &Path,
-    startup: bool,
+    receipt: &Receipt,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let _lock = paths.lock()?;
     package::owned_root(&paths.root)?;
     preflight(&paths.root)?;
-    let receipt = Receipt {
-        version: env!("CARGO_PKG_VERSION").into(),
-        startup,
-    };
     fs::copy(std::env::current_exe()?, stage.join("uninstall.exe"))?;
-    fs::write(stage.join("install.json"), serde_json::to_vec(&receipt)?)?;
+    fs::write(stage.join("install.json"), serde_json::to_vec(receipt)?)?;
     let integration = IntegrationBackup::capture(paths)?;
     let backup = workspace.join("previous");
     if let Err(e) = package::replace(&paths.root, stage, &backup, cancel, || {
-        register(paths, &receipt)
+        register(paths, receipt)
     }) {
         integration
             .restore(paths)
@@ -267,18 +266,18 @@ fn message(text: &str) {
     }
 }
 
-/// Version installée pour cet utilisateur, si une installation (même partielle) est là.
-/// Chaîne vide : installation présente mais reçu illisible.
-pub fn installed(paths: &Paths) -> Option<String> {
+/// Installation présente pour cet utilisateur, même partielle : `Some(None)` quand son reçu est
+/// illisible ou absent.
+pub fn installed(paths: &Paths) -> Option<Option<Receipt>> {
     match package::owned_root(&paths.root) {
-        Ok(Some(receipt)) => return Some(receipt.version),
+        Ok(Some(receipt)) => return Some(Some(receipt)),
         Ok(None) => (),
-        Err(_) => return Some(String::new()),
+        Err(_) => return Some(None),
     }
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(&paths.registry)
         .is_ok()
-        .then(String::new)
+        .then_some(None)
 }
 
 /// Étapes de la désinstallation du programme, dans l’ordre.
@@ -350,7 +349,7 @@ pub fn handoff_uninstall() -> Result<()> {
 
 pub enum Start {
     Install,
-    Maintenance(String),
+    Maintenance(Option<Receipt>),
     Uninstall,
     Exit,
 }
@@ -389,8 +388,8 @@ pub fn start() -> Start {
     }
     let installed = Paths::user().ok().and_then(|p| installed(&p));
     match installed {
-        Some(version) => Start::Maintenance(version),
-        None if args.iter().any(|s| s == "--maintenance") => Start::Maintenance(String::new()),
+        Some(receipt) => Start::Maintenance(receipt),
+        None if args.iter().any(|s| s == "--maintenance") => Start::Maintenance(None),
         None => Start::Install,
     }
 }
@@ -460,12 +459,13 @@ mod tests {
         let backup = IntegrationBackup::capture(&paths).unwrap();
         fs::create_dir(&paths.root).unwrap();
         fs::write(paths.root.join("app.exe"), b"fixture").unwrap();
-        let mut receipt = Receipt {
-            version: "test".into(),
-            startup: false,
-        };
+        let mut receipt = Receipt::new("0.1.0-beta.2", 3, false);
         register(&paths, &receipt).unwrap();
         assert!(paths.menu.exists());
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry).unwrap();
+        assert_eq!(key.get_value::<String, _>("DisplayVersion").unwrap(), "0.1.0-beta.2");
+        assert_eq!(key.get_value::<String, _>("InstallerVersion").unwrap(), env!("CARGO_PKG_VERSION"));
+        drop(key);
         assert!(!paths.startup.exists());
         receipt.startup = true;
         register(&paths, &receipt).unwrap();
@@ -510,7 +510,7 @@ mod tests {
             &paths,
             &stage(&d, "stage1"),
             d.path(),
-            true,
+            &Receipt::new("0.1.0-beta.2", 1, true),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -520,7 +520,7 @@ mod tests {
             &paths,
             &stage(&d, "stage2"),
             d.path(),
-            false,
+            &Receipt::new("0.1.0-beta.2", 1, false),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -544,7 +544,7 @@ mod tests {
             &paths,
             &stage(&d, "stage1"),
             d.path(),
-            true,
+            &Receipt::new("0.1.0-beta.2", 1, true),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -558,7 +558,7 @@ mod tests {
                 &paths,
                 &stage(&d, "stage2"),
                 d.path(),
-                false,
+                &Receipt::new("0.1.0-beta.2", 1, false),
                 &AtomicBool::new(false)
             )
             .is_err()
@@ -574,7 +574,7 @@ mod tests {
     fn partial_uninstall_resumes_and_foreign_shortcut_is_kept() {
         let d = tempfile::tempdir().unwrap();
         let paths = isolated_paths(&d);
-        install(&paths, &stage(&d, "stage1"), d.path(), false, &AtomicBool::new(false)).unwrap();
+        install(&paths, &stage(&d, "stage1"), d.path(), &Receipt::new("0.1.0-beta.2", 1, false), &AtomicBool::new(false)).unwrap();
         let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry).unwrap();
         let modify: String = key.get_value("ModifyPath").unwrap();
         assert!(modify.ends_with("--maintenance"));
@@ -605,7 +605,7 @@ mod tests {
         use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::CreateMutexW};
         let d = tempfile::tempdir().unwrap();
         let paths = isolated_paths(&d);
-        install(&paths, &stage(&d, "stage1"), d.path(), false, &AtomicBool::new(false)).unwrap();
+        install(&paths, &stage(&d, "stage1"), d.path(), &Receipt::new("0.1.0-beta.2", 1, false), &AtomicBool::new(false)).unwrap();
         let name = format!("zanryo-installer-tests-{}-sim", std::process::id());
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let mutex = unsafe { CreateMutexW(std::ptr::null(), 1, wide.as_ptr()) };
@@ -624,7 +624,7 @@ mod tests {
             &paths,
             &stage(&d, "stage1"),
             d.path(),
-            false,
+            &Receipt::new("0.1.0-beta.2", 1, false),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -638,7 +638,7 @@ mod tests {
                 &paths,
                 &stage(&d, "stage2"),
                 d.path(),
-                false,
+                &Receipt::new("0.1.0-beta.2", 1, false),
                 &AtomicBool::new(false)
             )
             .is_err()

@@ -301,7 +301,7 @@ pub fn danger(
 /// Une ligne de choix de la maintenance : titre, une phrase, et une flèche.
 pub fn choice(
     id: impl Into<ElementId>,
-    title: &'static str,
+    title: impl Into<gpui::SharedString>,
     hint: &'static str,
     tone: Hsla,
     on_click: OnClick,
@@ -333,7 +333,7 @@ pub fn choice(
                         .text_size(px(13.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c(TEXT))
-                        .child(title),
+                        .child(title.into()),
                 )
                 .child(div().text_size(px(12.)).text_color(c(TEXT_3)).child(hint)),
         )

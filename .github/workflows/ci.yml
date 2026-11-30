@@ -76,7 +76,9 @@ jobs:
       - name: Distribution Windows sans publication
         working-directory: .
         shell: pwsh
-        run: ./installer/scripts/build-distribution.ps1
+        # Aucune clé privée en CI : installeur de contrôle sans clé, manifeste non signé vérifié
+        # par l'exécutable produit (règles, empreinte et contenu du ZIP).
+        run: ./installer/scripts/build-distribution.ps1 -NoReleaseKey
 
   hub:
     name: Hub (tests Go et renderer)

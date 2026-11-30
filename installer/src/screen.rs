@@ -5,7 +5,7 @@
 //! (U+2019), qu'il ne compte pas comme une lettre, et écrirait « n / ’a ».
 use crate::{
     Installer, Mode,
-    flow::{Action, Stage},
+    flow::{Action, Offer, Stage},
     lang::tr,
     theme::*,
     widgets::*,
@@ -21,19 +21,42 @@ fn tagline() -> &'static str {
         "What you have left on Codex, Claude, Antigravity and Grok, at a glance.",
     )
 }
-fn meta() -> &'static str {
+fn megabytes(size: u64) -> String {
+    let mb = size as f64 / 1048576.;
+    if crate::lang::en() { format!("{mb:.1} MB") } else { format!("{mb:.1} Mo").replace('.', ",") }
+}
+/// Ce que le canal signé propose, sous l’accueil.
+fn offer_line(s: &Installer) -> String {
+    match &s.offer {
+        Offer::Checking => tr("Recherche de la dernière version signée…", "Looking for the latest signed version…").into(),
+        Offer::Ready(r) => trf!(
+            "Zanryo {} · {} · publication signée",
+            "Zanryo {} · {} · signed release",
+            r.desktop.version,
+            megabytes(r.desktop.size)
+        ),
+        Offer::Unavailable(e) => e.clone(),
+    }
+}
+/// L’installeur a sa propre version, distincte de celle de Zanryo Desktop.
+fn installer_line() -> &'static str {
     tr(
-        concat!(
-            "Version ",
-            env!("CARGO_PKG_VERSION"),
-            " · Windows x64 · intégrité SHA-256"
-        ),
-        concat!(
-            "Version ",
-            env!("CARGO_PKG_VERSION"),
-            " · Windows x64 · SHA-256 integrity"
-        ),
+        concat!("Installeur ", env!("CARGO_PKG_VERSION"), " · Windows x64 · pour vous seul"),
+        concat!("Installer ", env!("CARGO_PKG_VERSION"), " · Windows x64 · for you only"),
     )
+}
+/// Ligne d’état de la mise à jour, sous les choix de la maintenance.
+fn update_line(s: &Installer) -> Option<String> {
+    match &s.offer {
+        Offer::Checking => Some(tr("Recherche d'une mise à jour signée…", "Looking for a signed update…").into()),
+        Offer::Ready(_) if s.update().is_some() => None,
+        Offer::Ready(r) => Some(trf!(
+            "À jour : {} est la dernière version publiée.",
+            "Up to date: {} is the latest published version.",
+            r.desktop.version
+        )),
+        Offer::Unavailable(e) => Some(trf!("Mise à jour indisponible : {}", "Update unavailable: {}", e)),
+    }
 }
 const FOLDER: &str = "%LOCALAPPDATA%\\Programs\\Zanryo";
 fn kept_always() -> &'static str {
@@ -73,7 +96,7 @@ fn detail(s: &Installer) -> String {
     }
     match (s.stage, s.action) {
         (Stage::Welcome, _) if s.mode == Mode::Maintenance => {
-            if s.installed_version.is_empty() {
+            if s.installed_version().is_empty() {
                 tr(
                     "Installation incomplète détectée. Que voulez-vous faire ?",
                     "Incomplete installation found. What would you like to do?",
@@ -83,7 +106,7 @@ fn detail(s: &Installer) -> String {
                 trf!(
                     "Version {}, pour vous seul. Que voulez-vous faire ?",
                     "Version {}, for you only. What would you like to do?",
-                    s.installed_version
+                    s.installed_version()
                 )
             }
         }
@@ -110,11 +133,18 @@ fn detail(s: &Installer) -> String {
         )
         .into(),
         (Stage::Working, _) => s.steps.get(s.step).copied().unwrap_or_default().into(),
-        (Stage::Done, Action::Install) => tr(
-            "Installation terminée. Vos données personnelles sont conservées.",
-            "Installation complete. Your personal data is kept.",
-        )
-        .into(),
+        (Stage::Done, Action::Install) => match s.installed_version() {
+            "" => tr(
+                "Installation terminée. Vos données personnelles sont conservées.",
+                "Installation complete. Your personal data is kept.",
+            )
+            .into(),
+            v => trf!(
+                "Zanryo {} est en place. Vos données personnelles sont conservées.",
+                "Zanryo {} is in place. Your personal data is kept.",
+                v
+            ),
+        },
         (Stage::Done, Action::Reset) => tr(
             "Il repartira de zéro au prochain lancement. Vos connexions aux CLI et votre Hub n'ont pas été touchés.",
             "It will start from scratch next time. Your CLI sign-ins and your Hub were not touched.",
@@ -162,11 +192,19 @@ fn actions(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
                 tr("Fermer", "Close"),
                 Box::new(|_, _, cx| cx.quit()),
             ))
-            .when(s.can_reinstall, |r| {
+            // Même version publiée : réinstaller répare. Canal injoignable : on peut revérifier.
+            .when(matches!(s.offer, Offer::Ready(_)) && s.update().is_none(), |r| {
                 r.child(quiet(
                     "reinstall",
                     tr("Réinstaller", "Reinstall"),
                     Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
+                ))
+            })
+            .when(matches!(s.offer, Offer::Unavailable(_)), |r| {
+                r.child(quiet(
+                    "recheck-release",
+                    tr("Vérifier à nouveau", "Check again"),
+                    Box::new(cx.listener(|this, _, _, cx| this.check_release(cx))),
                 ))
             }),
         Stage::Welcome => row
@@ -475,6 +513,18 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
             .flex()
             .flex_col()
             .gap(px(10.))
+            .when_some(s.update().map(|r| r.desktop.version.clone()), |d, version| {
+                d.child(choice(
+                    "choose-update",
+                    trf!("Mettre à jour vers {}", "Update to {}", version),
+                    tr(
+                        "Signée et vérifiée avant l'installation. Données conservées.",
+                        "Signed and checked before installing. Your data is kept.",
+                    ),
+                    c(OK),
+                    Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
+                ))
+            })
             .child(choice(
                 "choose-reset",
                 tr("Réinitialiser Zanryo", "Reset Zanryo"),
@@ -501,6 +551,16 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
                     cx.notify();
                 })),
             ))
+            .when_some(update_line(s), |d, line| {
+                d.child(
+                    div()
+                        .pt(px(2.))
+                        .text_center()
+                        .text_size(px(12.))
+                        .text_color(c(TEXT_3))
+                        .child(line),
+                )
+            })
             .into_any_element(),
         Stage::Welcome if s.show_options => div()
             .w(px(420.))
@@ -512,9 +572,19 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
             .child(options(s, cx))
             .into_any_element(),
         Stage::Welcome => div()
+            .max_w(px(460.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .text_center()
             .text_size(px(12.))
-            .text_color(c(TEXT_3))
-            .child(meta())
+            .child(
+                div()
+                    .text_color(if matches!(s.offer, Offer::Unavailable(_)) { c(0xe2a53b) } else { c(TEXT_2) })
+                    .child(offer_line(s)),
+            )
+            .child(div().text_color(c(TEXT_3)).child(installer_line()))
             .into_any_element(),
         Stage::Download | Stage::Verify | Stage::Install => div()
             .w(px(380.))

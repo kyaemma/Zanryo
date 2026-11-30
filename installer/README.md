@@ -1,34 +1,142 @@
 # Zanryo Windows installer (GPUI)
 
 Real per-user installer retaining the GPUI “Carte” interface. No NSIS or simulation mode.
-A development build without an embedded package manifest refuses installation.
+
+One `Zanryo-Installer.exe` serves several Zanryo Desktop versions without being rebuilt: it embeds
+only the **release public key** and reads a **signed release manifest** from its channel. The
+installer has its own version (`installer/Cargo.toml`), separate from the Desktop version.
+
+## Signed release manifest
+
+The channel is a fixed GitHub release, `channel-beta`, holding two files that change with each
+publication:
+
+- `zanryo-release.json`, the manifest;
+- `zanryo-release.json.sig`, its signature (minisign Ed25519, as produced by `tauri signer`).
+
+```json
+{
+  "schema": 1,
+  "channel": "beta",
+  "serial": 202612011030,
+  "expires": "2027-05-30",
+  "minimum_installer": "0.1.0-beta.1",
+  "desktop": {
+    "version": "0.1.0-beta.2",
+    "url": "https://github.com/kyaemma/Zanryo/releases/download/v0.1.0-beta.2/Zanryo-0.1.0-beta.2-windows-x64.zip",
+    "sha256": "<64 hex>",
+    "size": 19293184
+  }
+}
+```
+
+Before downloading anything, the installer checks, in this order:
+
+1. the **signature**, with the embedded public key only (legacy unhashed minisign signatures are
+   refused); a failed signature is fetched again once, since the two files are replaced one after
+   the other during a publication;
+2. `minimum_installer`: an older installer says so and points to the latest `Zanryo-Installer.exe`,
+   even for a manifest format it cannot read;
+3. the format: `schema` 1, channel `beta`, no unknown field;
+4. the package: strict semver Desktop version, official URL derived from it, SHA-256, size;
+5. `expires` (UTC date, inclusive): an expired manifest is refused, so an old signed manifest cannot
+   be served forever; renew publications before they expire;
+6. anti-downgrade: `serial` at least the build's minimum (`ZANRYO_MINIMUM_SERIAL`, 0 by default),
+   and, when Zanryo is installed, a Desktop version **not older** and a `serial` **not lower** than
+   those recorded in `install.json`. Reinstalling the same publication is allowed.
+
+The ZIP is then downloaded over HTTPS and checked against the signed size and SHA-256 before any
+extraction. The ZIP contains `app.exe`, `icon.ico`, `LICENSE`, `THIRD_PARTY_NOTICES.md`,
+`DEPENDENCY_LICENSES.txt` and `SOURCE.txt` (source commit). Other entries, directories,
+duplicates and symlinks are refused. Archive sizes are bounded. Upstream notices come from
+locked Cargo/frontend inputs and pinned upstream copies in `notices/upstream.json`.
+
+`install.json` records `desktop_version`, `installer_version`, `serial` and `startup` (receipts
+from before the manifest, with `version`, still read). The Settings entry shows the Desktop
+version (`DisplayVersion`) and the installer's own one (`InstallerVersion`).
+
+## Release key
+
+The private key never enters Git or CI. Only `installer/keys/release.pub` is committed; until
+it exists, distribution builds stop (CI builds a keyless control installer with `-NoReleaseKey`,
+which can check but never install). Tests use throwaway keys generated in memory, and fixtures
+signed with a test key whose private half is not in the repository.
+
+Generate the real key once, on the Windows VM that will sign (from `app/`):
+
+```powershell
+New-Item -ItemType Directory "$env:USERPROFILE\.zanryo-release" | Out-Null
+bun run tauri signer generate -w "$env:USERPROFILE\.zanryo-release\zanryo-release.key"
+```
+
+- Choose a long password when asked (a passphrase from a password manager). It encrypts the key
+  file (scrypt); it is never stored next to it.
+- Two files appear: `zanryo-release.key` (private, password-protected) and
+  `zanryo-release.key.pub` (public). Copy only the public one to `installer/keys/release.pub`, then
+  commit it.
+- Encrypted backup on the personal PC: copy `zanryo-release.key` into an encrypted container
+  (for example a 7-Zip archive with AES-256 and *Encrypt file names*, or a BitLocker To Go drive),
+  protected by another password. Keep both passwords in the password manager, not in the same
+  place as the files. Test the backup once by signing a dummy file with the restored copy.
+- Check the installer embeds it: `Zanryo-Installer.exe --release-key` prints the same key ID as
+  the first line of the `.pub` (`minisign public key: …`, base64-decoded).
+- Use this key for installer manifests only; give a future Tauri updater its own key.
+
+Losing the private key means building and distributing a new installer with a new public key.
+Should it leak: generate a new key, rebuild the installer with a higher version, and publish
+manifests signed with the new key only. Installers carrying the old key then refuse every new
+manifest (signature) and users need the new `Zanryo-Installer.exe`.
 
 ## Build
 
 From the repository root on Windows x64 (PowerShell 7, Bun, Rust/MSVC and Tauri prerequisites):
 
 ```powershell
-./installer/scripts/build-distribution.ps1 -Version 0.1.0-beta.1
+./installer/scripts/build-distribution.ps1                 # Desktop ZIP, manifest and installer
+./installer/scripts/build-distribution.ps1 -DesktopOnly    # a new Desktop version only
 ```
 
-Choose a fresh output directory (`-Output ...`). The script checks the four Desktop/installer
-version manifests, builds Tauri with `--no-bundle` and locked inputs, packages the actual
-`app.exe`, then builds GPUI with the exact version, HTTPS URL, size and SHA-256 embedded.
-`package.json` is informational: an adjacent manifest or remote checksum is never trusted.
-Keep installer and ZIP from the same build.
+Choose a fresh output directory (`-Output ...`). The script checks the three Desktop version
+manifests, builds Tauri with `--no-bundle` and locked inputs, packages the actual `app.exe`,
+writes the **unsigned** `zanryo-release.json` (`new-release-manifest.ps1`) and, unless
+`-DesktopOnly`, builds `Zanryo-Installer.exe` with the static MSVC CRT and the public key. The built
+installer then runs `--check-release <manifest> <zip>`: manifest rules, size, SHA-256 and safe
+extraction, without installation.
 
-The GPUI distribution uses the static MSVC CRT. The build also runs the bound executable's
-`--verify-package <zip>` mode: offline verification/extraction only, without installation.
+The manual **Release Desktop** workflow creates a **draft + prerelease** `v<version>` with the
+ZIP, the unsigned manifest and, when asked, the installer. CI never signs and never publishes.
+**Draft assets are not publicly downloadable.** The workflow refuses to overwrite a release.
 
-The ZIP contains `app.exe`, `icon.ico`, `LICENSE`, `THIRD_PARTY_NOTICES.md`,
-`DEPENDENCY_LICENSES.txt` and `SOURCE.txt` (source commit). Other entries, directories,
-duplicates and symlinks are refused. Archive sizes are bounded. Upstream notices come from
-locked Cargo/frontend inputs and pinned upstream copies in `notices/upstream.json`.
+## Publishing a version (manual)
 
-The manual **Release Desktop** workflow creates a **draft + prerelease**, without NSIS.
-CI tests do not create releases. **Draft assets are not publicly downloadable.** The installer
-can download its exact ZIP only after human publication. No `latest` fallback, token or local
-payload override is used. The workflow refuses to overwrite an existing release.
+1. Run **Release Desktop** for the version; review the draft (version, prerelease flag, source
+   reference, notices, checksums). Publish `v<version>` (still a prerelease) so its ZIP becomes
+   downloadable.
+2. On the signing VM, get the ZIP and the manifest (`gh release download v<version>`), then sign
+   with the installer you distribute:
+
+   ```powershell
+   ./installer/scripts/sign-release.ps1 -Manifest .\zanryo-release.json `
+       -Key "$env:USERPROFILE\.zanryo-release\zanryo-release.key" `
+       -Installer .\Zanryo-Installer.exe -Archive .\Zanryo-<version>-windows-x64.zip
+   ```
+
+   It asks the key password (hidden), signs with `tauri signer`, then has the installer verify
+   signature, rules, size, SHA-256 and extraction (`--verify-release`).
+3. Publish both files on the channel, in one command:
+
+   ```powershell
+   gh release upload channel-beta zanryo-release.json zanryo-release.json.sig --clobber
+   ```
+
+   (Create the channel once: `gh release create channel-beta --prerelease --title "Zanryo beta channel" --notes "Signed release manifest read by Zanryo-Installer.exe."`.
+   Upload `Zanryo-Installer.exe` there too, as its stable download link, whenever it changes.)
+4. Renewal before `expires`, without rebuilding: regenerate the manifest from the same ZIP
+   (`new-release-manifest.ps1 -Archive … -Version …`, new serial and expiry), sign, upload.
+
+`serial` defaults to the UTC time `yyyyMMddHHmm`, always increasing. `-ExpiresInDays` (180 by
+default, at most 400) sets the expiry. Raise `-MinimumInstaller` only when older installers must
+stop (new manifest format, revoked key).
 
 ## Installation and removal
 
@@ -36,9 +144,9 @@ payload override is used. The workflow refuses to overwrite an existing release.
 - Requires installed **Evergreen WebView2 Runtime**. User/machine registry views are checked;
   if missing, installation stops and displays Microsoft's download URL. Install it separately,
   then retry. Edge alone is insufficient. See [Microsoft's guidance](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution).
-- HTTPS download with real byte progress and cancellation during stalled requests. SHA-256
-  checks integrity against the embedded digest. **Executables are unsigned**; this does not
-  authenticate the publisher and SmartScreen may warn.
+- Signed manifest, then HTTPS download with real byte progress and cancellation during stalled
+  requests. SHA-256 checks the ZIP against the signed digest. **Executables are not
+  Authenticode-signed**: SmartScreen may warn about the installer itself.
 - Temporary staging under the user's Programs directory, then replacement of the managed
   application directory. Unknown files and junctions are refused. Close Zanryo from the tray
   before replacement/removal. Processes are never forcibly stopped.
@@ -53,7 +161,9 @@ payload override is used. The workflow refuses to overwrite an existing release.
 
 Running the installer again, or **Windows Settings → Apps → Zanryo → Modify**
 (`uninstall.exe --maintenance`), opens the GPUI maintenance screen: **Reset Zanryo**,
-**Uninstall Zanryo**, or **Reinstall** (release builds only).
+**Uninstall Zanryo**, and **Update to <version>** when the channel offers a newer signed version
+(**Reinstall** when it is the same). The maintenance screen states why an update is unavailable
+(offline, expired or older manifest…) and can check again.
 
 **Settings → Uninstall** runs `uninstall.exe --uninstall`, which copies itself to
 `%TEMP%\zanryo-uninstall-*.exe` and exits; the copy waits for it, opens the GPUI confirmation,
@@ -65,8 +175,8 @@ whatever installed it) and offer **Check again**. Nothing is ever stopped forcib
 
 | Local data (deleted by **Reset**, or by **Also delete my local data** at uninstallation, unchecked by default) | Location |
 | --- | --- |
-| Sources, settings, local history, send queue | `%APPDATA%r.kyaemma.zanryo\zanryo-v1.json` (+ `.tmp*` from an interrupted atomic write) |
-| Interface preferences (language, gauges, hidden windows…) | `%LOCALAPPDATA%r.kyaemma.zanryo\EBWebView` (WebView2 profile) |
+| Sources, settings, local history, send queue | `%APPDATA%\fr.kyaemma.zanryo\zanryo-v1.json` (+ `.tmp*` from an interrupted atomic write) |
+| Interface preferences (language, gauges, hidden windows…) | `%LOCALAPPDATA%\fr.kyaemma.zanryo\EBWebView` (WebView2 profile) |
 | Hub key, saved alert destinations | Windows Credential Manager, targets `<32 hex>.fr.kyaemma.zanryo` only |
 
 Never touched: provider CLI sessions (`~/.codex`, `~/.claude`…), the remote Hub's data, any other
@@ -88,7 +198,10 @@ bun run check
 bun test tests/
 ```
 
-Tests use synthetic ZIPs, temporary directories/shortcuts and a unique
+Release tests sign manifests with throwaway in-memory keys and check a fixture produced by the
+real `tauri signer` (`fixtures/`): signature, tampering, other keys, legacy signatures, expiry,
+`minimum_installer`, unknown formats and fields, URL/size/digest constraints, downgrade and
+replay. Tests use synthetic ZIPs, temporary directories/shortcuts and a unique
 `HKCU\Software\ZanryoInstallerTests\...` key, never a personal installation. They cover
 integrity, unsafe/unexpected entries, incomplete/oversized downloads, cancellation, rollback,
 reinstall/data preservation, limited removal and startup/registration restoration.
@@ -99,8 +212,9 @@ cover deletion, credentials that are not Zanryo's, junctions, refusal while runn
 ### Real lifecycle in an isolated profile
 
 `--features qualification` builds a variant that is never distributed: it installs under
-`ZANRYO_QUALIFY_ROOT`, takes its package from `ZANRYO_QUALIFY_ZIP` (still bound by the embedded
-SHA-256 manifest) and uses its own identity `fr.kyaemma.zanryo.qualification` (data folders,
+`ZANRYO_QUALIFY_ROOT`, reads `zanryo-release.json`, its `.sig` and the ZIP from
+`ZANRYO_QUALIFY_DIR` (verified exactly like the real channel, with the key given by
+`ZANRYO_RELEASE_PUBKEY`, e.g. a test key) and uses its own identity `fr.kyaemma.zanryo.qualification` (data folders,
 credentials, mutex, Settings entry **Zanryo (qualification)**). The real GUI, registry, shortcuts,
 Settings buttons and temporary uninstaller copy are exercised without touching an existing
 Zanryo or its data. A development build also accepts `--preview <screen>` to review screens
@@ -109,8 +223,8 @@ without running any action.
 Before publishing:
 
 1. Review/merge the PR; build the intended commit via the manual workflow. Review the draft's
-   version, prerelease flag, source reference, notices, checksums and asset names. Preserve
-   artifacts together: rebuilding only one breaks the embedded digest binding.
+   version, prerelease flag, source reference, notices, checksums and asset names. Sign the
+   manifest from the published ZIP, never from a rebuilt one.
 2. In a disposable Windows VM/account, test missing WebView2, installation, launch/tray,
    shortcuts, startup unchecked/checked, cancel/retry, reinstall while closed, refusal while
    running, uninstall and preservation of synthetic configuration. Include spaces/non-ASCII
@@ -119,7 +233,7 @@ Before publishing:
    repeat installation from public assets in that environment, including offline/retry.
    Draft-only validation is not a successful public download.
 
-No automatic updates, downgrade policy, publisher signing or WebView2 bootstrapper is included.
+No automatic background updates, Authenticode signing or WebView2 bootstrapper is included.
 Do not call the beta qualified until the disposable-machine lifecycle test is completed.
 
 ## License

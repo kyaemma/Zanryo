@@ -1,6 +1,8 @@
 //! A closed, versioned payload. No code from the archive runs before its digest is checked.
+//! Which payload to install comes from the signed release manifest (`release.rs`).
 use crate::lang::tr;
 use anyhow::{Context, Result, bail, ensure};
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -41,12 +43,13 @@ pub struct Package {
     pub size: u64,
 }
 impl Package {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.version == env!("CARGO_PKG_VERSION"),
-            "{}",
-            tr("Version du paquet incompatible", "Incompatible package version")
-        );
+    /// Contrôle le paquet annoncé : version semver stricte, adresse officielle déduite de la
+    /// version, empreinte et taille plausibles. Rend la version.
+    pub fn validate(&self) -> Result<Version> {
+        let version = Version::parse(&self.version)
+            .ok()
+            .filter(|v| v.build.is_empty() && v.to_string() == self.version)
+            .context(tr("Version Desktop invalide", "Invalid Desktop version"))?;
         let url = format!(
             "https://github.com/kyaemma/Zanryo/releases/download/v{0}/Zanryo-{0}-windows-x64.zip",
             self.version
@@ -62,15 +65,12 @@ impl Package {
             "{}",
             tr("Taille du paquet invalide", "Invalid package size")
         );
-        Ok(())
+        Ok(version)
     }
-}
-pub fn embedded() -> Result<Package> {
-    let p: Option<Package> =
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/package.json")))?;
-    let p = p.context(tr("Build de développement : aucun paquet officiel associé. Construire via le script de distribution.", "Development build: no official package attached. Build it with the distribution script."))?;
-    p.validate()?;
-    Ok(p)
+    /// Nom du fichier publié, dernier segment de l'adresse.
+    pub fn file_name(&self) -> &str {
+        self.url.rsplit('/').next().unwrap_or_default()
+    }
 }
 pub fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     ensure!(
@@ -87,11 +87,11 @@ pub fn download(
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<()> {
     p.validate()?;
-    // Build de qualification : le paquet vient d’un fichier local fixé à la compilation, toujours
-    // vérifié ensuite contre l’empreinte embarquée. Jamais compilé dans une distribution.
+    // Build de qualification : le paquet vient du dossier local du manifeste, toujours vérifié
+    // ensuite contre l’empreinte signée. Jamais compilé dans une distribution.
     #[cfg(feature = "qualification")]
     {
-        let bytes = fs::read(env!("ZANRYO_QUALIFY_ZIP"))?;
+        let bytes = fs::read(Path::new(env!("ZANRYO_QUALIFY_DIR")).join(p.file_name()))?;
         ensure!(bytes.len() as u64 == p.size, "{}", tr("Taille du paquet invalide", "Invalid package size"));
         for (i, chunk) in bytes.chunks(256 * 1024).enumerate() {
             check_cancel(cancel)?;
@@ -233,10 +233,24 @@ pub fn safe_path(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-#[derive(Clone, Serialize, Deserialize)]
+/// `install.json`, dans le dossier du programme.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Receipt {
-    pub version: String,
+    /// Version de Zanryo Desktop installée (`version` dans les reçus d’avant le manifeste signé).
+    #[serde(rename = "desktop_version", alias = "version")]
+    pub desktop: String,
+    /// Version de l’installeur qui l’a posée, copié à côté en `uninstall.exe`.
+    #[serde(rename = "installer_version", default)]
+    pub installer: String,
+    /// Rang du manifeste signé utilisé : un manifeste plus ancien est ensuite refusé.
+    #[serde(default)]
+    pub serial: u64,
     pub startup: bool,
+}
+impl Receipt {
+    pub fn new(desktop: &str, serial: u64, startup: bool) -> Self {
+        Self { desktop: desktop.into(), installer: env!("CARGO_PKG_VERSION").into(), serial, startup }
+    }
 }
 pub fn owned_root(root: &Path) -> Result<Option<Receipt>> {
     safe_path(root)?;
@@ -427,11 +441,8 @@ mod tests {
         zip.finish().unwrap();
         let bytes = fs::read(&path).unwrap();
         let p = Package {
-            version: env!("CARGO_PKG_VERSION").into(),
-            url: format!(
-                "https://github.com/kyaemma/Zanryo/releases/download/v{0}/Zanryo-{0}-windows-x64.zip",
-                env!("CARGO_PKG_VERSION")
-            ),
+            version: "0.1.0-beta.2".into(),
+            url: "https://github.com/kyaemma/Zanryo/releases/download/v0.1.0-beta.2/Zanryo-0.1.0-beta.2-windows-x64.zip".into(),
             sha256: format!("{:x}", Sha256::digest(&bytes)),
             size: bytes.len() as u64,
         };
@@ -604,6 +615,15 @@ mod tests {
         assert!(!ours.exists());
         assert_eq!(kept, [odd.clone()]);
         assert!(odd.join("payload/notes.txt").exists() && other.exists());
+    }
+    #[test]
+    fn receipts_from_before_the_signed_manifest_still_read() {
+        let old: Receipt = serde_json::from_str(r#"{"version":"0.1.0-beta.1","startup":true}"#).unwrap();
+        assert_eq!((old.desktop.as_str(), old.installer.as_str(), old.serial, old.startup), ("0.1.0-beta.1", "", 0, true));
+        let new = serde_json::to_value(Receipt::new("0.1.0-beta.2", 7, false)).unwrap();
+        assert_eq!(new["desktop_version"], "0.1.0-beta.2");
+        assert_eq!(new["installer_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(new["serial"], 7);
     }
     #[test]
     fn unknown_installation_is_never_deleted() {

@@ -32,3 +32,11 @@ impl Stage {
         )
     }
 }
+
+/// La publication signée du canal, vue depuis l'accueil ou la maintenance.
+#[derive(Clone, Debug)]
+pub enum Offer {
+    Checking,
+    Ready(crate::release::Release),
+    Unavailable(String),
+}

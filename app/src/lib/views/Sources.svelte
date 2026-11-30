@@ -2,6 +2,7 @@
   import { app } from '$lib/store.svelte';
   import { hubConfigured, remoteSources } from '$lib/model';
   import { hubFlows } from '$lib/hubFlow.svelte';
+  import { tr } from '$lib/i18n.svelte';
   import type { View } from '$lib/nav';
   import Icon from '$lib/ui/Icon.svelte';
   import HubSources from './HubSources.svelte';
@@ -18,8 +19,8 @@
   // Un parcours Hub en cours ramène sur son onglet, même si le Hub est momentanément injoignable.
   let tab = $state<Tab>(hubConfigured(app.snapshot!) || hubFlows.items.length > 0 ? 'hub' : 'local');
   const tabs = $derived<{ id: Tab; label: string; count: number }[]>([
-    { id: 'hub', label: 'Mon Hub', count: hubCount },
-    { id: 'local', label: 'Cet ordinateur', count: snapshot.sources.length },
+    { id: 'hub', label: tr('Mon Hub', 'My Hub'), count: hubCount },
+    { id: 'local', label: tr('Cet ordinateur', 'This computer'), count: snapshot.sources.length },
   ]);
 
   // Sans source locale, l’ajout est la seule chose à faire : le panneau est ouvert d’emblée.
@@ -38,16 +39,16 @@
   <header class="head">
     <div class="stack" style="gap: 4px">
       <span class="eyebrow">Sources</span>
-      <h1>Vos sources</h1>
+      <h1>{tr('Vos sources', 'Your sources')}</h1>
     </div>
     {#if tab === 'local' && snapshot.sources.length > 0}
       <button class="btn" type="button" aria-expanded={open} onclick={() => (adding = !adding)}>
-        <Icon name={open ? 'close' : 'plus'} size={15} />{open ? 'Fermer' : 'Ajouter une source'}
+        <Icon name={open ? 'close' : 'plus'} size={15} />{open ? tr('Fermer', 'Close') : tr('Ajouter une source', 'Add a source')}
       </button>
     {/if}
   </header>
 
-  <div class="tabs" role="tablist" aria-label="Origine des sources" tabindex="-1" onkeydown={onkey}>
+  <div class="tabs" role="tablist" aria-label={tr('Origine des sources', 'Source origin')} tabindex="-1" onkeydown={onkey}>
     {#each tabs as t (t.id)}
       <button
         role="tab"
@@ -60,7 +61,7 @@
         onclick={() => (tab = t.id)}
       >
         <Icon name={t.id === 'hub' ? 'hub' : 'desktop'} size={15} />{t.label}
-        {#if t.id === 'hub' && !ready}<small>non connecté</small>{:else}<small>{t.count}</small>{/if}
+        {#if t.id === 'hub' && !ready}<small>{tr('non connecté', 'not connected')}</small>{:else}<small>{t.count}</small>{/if}
       </button>
     {/each}
   </div>
@@ -69,7 +70,7 @@
     {#if tab === 'hub'}
       <HubSources connect={() => go('hub')} />
     {:else}
-      <p class="muted lede">Lues sur ce PC avec vos CLI déjà connectées, tant que Zanryo tourne (même réduit dans la zone de notification).</p>
+      <p class="muted lede">{tr('Lues sur ce PC avec vos CLI déjà connectées, tant que Zanryo tourne (même réduit dans la zone de notification).', 'Read on this PC with your CLIs already signed in, while Zanryo runs (even minimized to the notification area).')}</p>
       {#if open}
         <!-- Seul un ajout local referme le panneau. -->
         <SourceSetup target="local" added={(_, where) => { if (where === 'local') adding = false; }} toHub={() => (tab = 'hub')} />

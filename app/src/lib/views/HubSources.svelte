@@ -10,6 +10,7 @@
   import { supportedCodexSources } from '$lib/hubCapabilities';
   import { hubFlows } from '$lib/hubFlow.svelte';
   import { drop, dur } from '$lib/motion';
+  import { tr } from '$lib/i18n.svelte';
   import FillRing from '$lib/ui/FillRing.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import ProviderMark from '$lib/ui/ProviderMark.svelte';
@@ -104,9 +105,9 @@
 
 {#if !ready}
   <div class="panel flat stack">
-    <h3>Connectez votre Hub</h3>
-    <p class="muted small">Le Hub collecte vos quotas même lorsque ce PC est éteint.</p>
-    <div class="row"><button class="btn primary" type="button" onclick={connect}>Connecter un Hub</button></div>
+    <h3>{tr('Connectez votre Hub', 'Connect your Hub')}</h3>
+    <p class="muted small">{tr('Le Hub collecte vos quotas même lorsque ce PC est éteint.', 'The Hub collects your quotas even when this PC is off.')}</p>
+    <div class="row"><button class="btn primary" type="button" onclick={connect}>{tr('Connecter un Hub', 'Connect a Hub')}</button></div>
   </div>
 {:else}
   <div class="stack page">
@@ -122,7 +123,7 @@
       }}
     >
       <fieldset class="opts" disabled={snapshot.read_only}>
-        <legend class="sr">Fournisseur à ajouter</legend>
+        <legend class="sr">{tr('Fournisseur à ajouter', 'Provider to add')}</legend>
         {#each providers as id (id)}
           <label class="opt" class:sel={provider === id} class:off={!usable(id)}>
             <input class="sr" type="radio" name="hub-provider" value={id} bind:group={provider} disabled={!usable(id)} />
@@ -130,7 +131,7 @@
           </label>
         {/each}
       </fieldset>
-      <button class="btn primary" disabled={!usable(provider) || snapshot.read_only}><Icon name="plus" size={15} />Ajouter</button>
+      <button class="btn primary" disabled={!usable(provider) || snapshot.read_only}><Icon name="plus" size={15} />{tr('Ajouter', 'Add')}</button>
     </form>
 
     <div class="list">
@@ -145,7 +146,7 @@
               <div class="who">
                 <strong class="selectable">{source.label}</strong>
                 <span class="faint small">
-                  {#if source.hubLabel}« {source.hubLabel} » sur le Hub · {/if}{source.observedAt ? `Lu ${ago(source.observedAt, app.now)}` : 'Aucune mesure'}
+                  {#if source.hubLabel}« {source.hubLabel} » {tr('sur le Hub', 'on the Hub')} · {/if}{source.observedAt ? tr(`Lu ${ago(source.observedAt, app.now)}`, `Read ${ago(source.observedAt, app.now)}`) : tr('Aucune mesure', 'No measurement')}
                 </span>
               </div>
               {#if source.gauges.length}
@@ -157,19 +158,19 @@
               {/if}
               <StatusChip health={source.health} />
               <div class="acts">
-                <button class="btn quiet small" type="button" aria-label={`Renommer ${source.label}`} title="Renommer" onclick={() => renamer.start(source)}><Icon name="edit" size={14} /></button>
+                <button class="btn quiet small" type="button" aria-label={tr(`Renommer ${source.label}`, `Rename ${source.label}`)} title={tr('Renommer', 'Rename')} onclick={() => renamer.start(source)}><Icon name="edit" size={14} /></button>
                 <RemoveSource {source} />
                 {#if integrated}
-                  <button class="btn small" type="button" onclick={() => manage(source)}>Gérer</button>
+                  <button class="btn small" type="button" onclick={() => manage(source)}>{tr('Gérer', 'Manage')}</button>
                 {:else if legacy.includes(source.id)}
-                  <button class="btn small" type="button" onclick={() => ((deviceSource = { id: source.id, label: source.label }), (deviceOpen = true))}><Icon name="key" size={14} />Autoriser</button>
+                  <button class="btn small" type="button" onclick={() => ((deviceSource = { id: source.id, label: source.label }), (deviceOpen = true))}><Icon name="key" size={14} />{tr('Autoriser', 'Authorize')}</button>
                 {/if}
               </div>
             </article>
           {/if}
         </div>
       {:else}
-        <p class="faint small empty">Choisissez un fournisseur puis « Ajouter » : le Hub installe sa CLI, vous connectez le compte, il collecte ensuite seul.</p>
+        <p class="faint small empty">{tr('Choisissez un fournisseur puis « Ajouter » : le Hub installe sa CLI, vous connectez le compte, il collecte ensuite seul.', 'Choose a provider, then “Add”: the Hub installs its CLI, you connect the account, and it then collects on its own.')}</p>
       {/each}
     </div>
   </div>

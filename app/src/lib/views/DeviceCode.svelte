@@ -2,6 +2,7 @@
   import { backend, type HubLoginState } from '$lib/backend';
   import { app, errorMessage } from '$lib/store.svelte';
   import { countdown } from '$lib/format';
+  import { tr } from '$lib/i18n.svelte';
   import Dialog from '$lib/ui/Dialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
@@ -111,7 +112,7 @@
       app.snapshot = await backend.testHub();
     });
     if (mine !== generation) return;
-    app.notify('Compte Codex autorisé côté Hub. Les quotas apparaîtront après sa prochaine collecte.');
+    app.notify(tr('Compte Codex autorisé côté Hub. Les quotas apparaîtront après sa prochaine collecte.', 'Codex account authorized on the Hub. Quotas will appear after its next collection.'));
   }
 
   async function start() {
@@ -163,93 +164,93 @@
   }
 </script>
 
-<Dialog bind:open title={source ? `Autoriser « ${source.label} »` : 'Autorisation Codex'} wide>
+<Dialog bind:open title={source ? tr(`Autoriser « ${source.label} »`, `Authorize “${source.label}”`) : tr('Autorisation Codex', 'Codex authorization')} wide>
   {#if loading && !login}
-    <p class="muted"><Icon name="refresh" size={15} /> Lecture de l’état côté Hub…</p>
+    <p class="muted"><Icon name="refresh" size={15} /> {tr('Lecture de l’état côté Hub…', 'Reading the state on the Hub…')}</p>
   {/if}
 
   {#if problem}
     <p class="callout {login ? 'warn' : 'bad'} selectable" role="alert">
-      <Icon name="warn" size={16} /><span>{problem}{#if login && active} Nouvel essai automatique en cours.{/if}</span>
+      <Icon name="warn" size={16} /><span>{problem}{#if login && active}{tr(' Nouvel essai automatique en cours.', ' Automatic retry in progress.')}{/if}</span>
     </p>
   {/if}
 
   {#if login}
     {#if phase === 'idle'}
       <div class="stack" style="gap: 10px">
-        <p class="muted">Aucune autorisation n’est en cours pour cette source.</p>
-        <p class="faint small">Cela ne signifie pas que le compte est déconnecté : l’état est simplement vide après un redémarrage. Lancez une autorisation uniquement pour connecter ou reconnecter le compte.</p>
-        <div class="row"><button class="btn primary" type="button" onclick={start} disabled={app.busy[`login:${source?.id}`]}>Obtenir un code d’autorisation</button></div>
+        <p class="muted">{tr('Aucune autorisation n’est en cours pour cette source.', 'No authorization is in progress for this source.')}</p>
+        <p class="faint small">{tr('Cela ne signifie pas que le compte est déconnecté : l’état est simplement vide après un redémarrage. Lancez une autorisation uniquement pour connecter ou reconnecter le compte.', 'This does not mean the account is disconnected: the state is simply empty after a restart. Start an authorization only to connect or reconnect the account.')}</p>
+        <div class="row"><button class="btn primary" type="button" onclick={start} disabled={app.busy[`login:${source?.id}`]}>{tr('Obtenir un code d’autorisation', 'Get an authorization code')}</button></div>
       </div>
     {:else if phase === 'starting'}
-      <p class="muted busy"><Icon name="refresh" size={15} /> Le Hub prépare votre code…</p>
+      <p class="muted busy"><Icon name="refresh" size={15} /> {tr('Le Hub prépare votre code…', 'The Hub is preparing your code…')}</p>
     {:else if phase === 'pending'}
       <ol class="how">
-        <li class="done"><i><Icon name="check" size={12} /></i><span>Code obtenu auprès du Hub</span></li>
-        <li class="now"><i><b></b></i><span><strong>Autorisez dans votre navigateur</strong></span></li>
-        <li><i></i><span>Le Hub termine la connexion tout seul</span></li>
+        <li class="done"><i><Icon name="check" size={12} /></i><span>{tr('Code obtenu auprès du Hub', 'Code received from the Hub')}</span></li>
+        <li class="now"><i><b></b></i><span><strong>{tr('Autorisez dans votre navigateur', 'Authorize in your browser')}</strong></span></li>
+        <li><i></i><span>{tr('Le Hub termine la connexion tout seul', 'The Hub finishes the sign-in by itself')}</span></li>
       </ol>
 
       <div class="stage stack">
         <div class="step">
-          <span class="faint small">Ouvrez cette adresse dans votre navigateur</span>
+          <span class="faint small">{tr('Ouvrez cette adresse dans votre navigateur', 'Open this address in your browser')}</span>
           {#if url}
             <div class="urlbox">
               <span class="mono selectable">{#if url.host}<strong>{url.host}</strong>{url.text.slice(url.text.indexOf(url.host) + url.host.length)}{:else}{url.text}{/if}</span>
               <button class="btn small" type="button" onclick={() => copy(url.text, 'url')}>
-                <Icon name={copied === 'url' ? 'check' : 'copy'} size={14} />{copied === 'url' ? 'Copié' : 'Copier'}
+                <Icon name={copied === 'url' ? 'check' : 'copy'} size={14} />{copied === 'url' ? tr('Copié', 'Copied') : tr('Copier', 'Copy')}
               </button>
             </div>
             {#if !url.secure}
-              <p class="callout warn small"><Icon name="warn" size={15} /><span>Cette adresse n’est pas en HTTPS. Ne saisissez pas de code si vous ne reconnaissez pas le site.</span></p>
+              <p class="callout warn small"><Icon name="warn" size={15} /><span>{tr('Cette adresse n’est pas en HTTPS. Ne saisissez pas de code si vous ne reconnaissez pas le site.', 'This address is not HTTPS. Do not enter a code if you do not recognize the site.')}</span></p>
             {/if}
           {/if}
         </div>
         <div class="step">
-          <span class="faint small">Saisissez ce code, puis validez l’accès à votre compte</span>
+          <span class="faint small">{tr('Saisissez ce code, puis validez l’accès à votre compte', 'Enter this code, then approve access to your account')}</span>
           <div class="codebox">
-            <span class="code mono selectable" aria-label={`Code ${login.user_code?.split('').join(' ')}`}>{login.user_code}</span>
+            <span class="code mono selectable" aria-label={tr(`Code ${login.user_code?.split('').join(' ')}`, `Code ${login.user_code?.split('').join(' ')}`)}>{login.user_code}</span>
             <button class="btn small" type="button" onclick={() => copy(login!.user_code ?? '', 'code')}>
-              <Icon name={copied === 'code' ? 'check' : 'copy'} size={14} />{copied === 'code' ? 'Copié' : 'Copier'}
+              <Icon name={copied === 'code' ? 'check' : 'copy'} size={14} />{copied === 'code' ? tr('Copié', 'Copied') : tr('Copier', 'Copy')}
             </button>
           </div>
         </div>
         {#if remaining !== null}
           <p class="timer small" class:low={remaining < 60000}>
-            {#if remaining > 0}Ce code expire dans <strong>{countdown(remaining)}</strong>.{:else}Le délai est écoulé ; vérification auprès du Hub…{/if}
+            {#if remaining > 0}{tr('Ce code expire dans', 'This code expires in')} <strong>{countdown(remaining)}</strong>.{:else}{tr('Le délai est écoulé ; vérification auprès du Hub…', 'The time has run out; checking with the Hub…')}{/if}
           </p>
         {/if}
       </div>
-      <p class="faint small">Vous pouvez fermer cette fenêtre : la tentative reste valable jusqu’à son expiration, mais Zanryo ne suit plus son état. Utilisez « Annuler » pour l’interrompre.</p>
+      <p class="faint small">{tr('Vous pouvez fermer cette fenêtre : la tentative reste valable jusqu’à son expiration, mais Zanryo ne suit plus son état. Utilisez « Annuler » pour l’interrompre.', 'You can close this window: the attempt stays valid until it expires, but Zanryo no longer tracks its state. Use “Cancel” to stop it.')}</p>
       <div class="row spread">
-        <button class="btn danger" type="button" onclick={cancel} disabled={app.busy[`login:${source?.id}`]}>Annuler l’autorisation</button>
-        <button class="btn" type="button" onclick={() => (open = false)}>Fermer</button>
+        <button class="btn danger" type="button" onclick={cancel} disabled={app.busy[`login:${source?.id}`]}>{tr('Annuler l’autorisation', 'Cancel authorization')}</button>
+        <button class="btn" type="button" onclick={() => (open = false)}>{tr('Fermer', 'Close')}</button>
       </div>
     {:else if phase === 'finalizing'}
       <ol class="how">
-        <li class="done"><i><Icon name="check" size={12} /></i><span>Code obtenu auprès du Hub</span></li>
-        <li class="done"><i><Icon name="check" size={12} /></i><span>Autorisation reçue</span></li>
-        <li class="now"><i><Icon name="refresh" size={12} /></i><span><strong>Le Hub finalise la connexion…</strong></span></li>
+        <li class="done"><i><Icon name="check" size={12} /></i><span>{tr('Code obtenu auprès du Hub', 'Code received from the Hub')}</span></li>
+        <li class="done"><i><Icon name="check" size={12} /></i><span>{tr('Autorisation reçue', 'Authorization received')}</span></li>
+        <li class="now"><i><Icon name="refresh" size={12} /></i><span><strong>{tr('Le Hub finalise la connexion…', 'The Hub is finalizing the sign-in…')}</strong></span></li>
       </ol>
-      <p class="faint small">Cela prend quelques secondes. Cette étape ne peut plus être annulée.</p>
+      <p class="faint small">{tr('Cela prend quelques secondes. Cette étape ne peut plus être annulée.', 'This takes a few seconds. This step can no longer be cancelled.')}</p>
     {:else if phase === 'cancelling'}
-      <p class="muted busy"><Icon name="refresh" size={15} /> Annulation en cours…</p>
+      <p class="muted busy"><Icon name="refresh" size={15} /> {tr('Annulation en cours…', 'Cancelling…')}</p>
     {:else if phase === 'succeeded'}
-      <div class="callout ok"><Icon name="check" size={17} /><span><strong>Compte autorisé.</strong> Le Hub peut maintenant collecter cette source, même quand ce PC est éteint. Ses quotas apparaîtront dans l’aperçu après sa prochaine collecte.</span></div>
-      <div class="row"><button class="btn primary" type="button" onclick={() => (open = false)}>Terminer</button></div>
+      <div class="callout ok"><Icon name="check" size={17} /><span><strong>{tr('Compte autorisé.', 'Account authorized.')}</strong> {tr('Le Hub peut maintenant collecter cette source, même quand ce PC est éteint. Ses quotas apparaîtront dans l’aperçu après sa prochaine collecte.', 'The Hub can now collect this source, even when this PC is off. Its quotas will appear in the overview after its next collection.')}</span></div>
+      <div class="row"><button class="btn primary" type="button" onclick={() => (open = false)}>{tr('Terminer', 'Done')}</button></div>
     {:else}
       <div class="callout {phase === 'failed' ? 'bad' : 'warn'}">
         <Icon name="warn" size={17} />
         <span class="selectable">
-          {#if phase === 'expired'}Le code a expiré avant d’être utilisé.
-          {:else if phase === 'cancelled'}L’autorisation a été annulée.
-          {:else}L’autorisation a échoué.{#if login.error} {login.error}{/if}{/if}
+          {#if phase === 'expired'}{tr('Le code a expiré avant d’être utilisé.', 'The code expired before it was used.')}
+          {:else if phase === 'cancelled'}{tr('L’autorisation a été annulée.', 'The authorization was cancelled.')}
+          {:else}{tr('L’autorisation a échoué.', 'The authorization failed.')}{#if login.error} {login.error}{/if}{/if}
         </span>
       </div>
-      <p class="faint small">Rien n’a été modifié sur le compte. Vous pouvez demander un nouveau code quand vous êtes prêt·e.</p>
+      <p class="faint small">{tr('Rien n’a été modifié sur le compte. Vous pouvez demander un nouveau code quand vous êtes prêt·e.', 'Nothing was changed on the account. You can request a new code when you are ready.')}</p>
       <div class="row spread">
-        <button class="btn" type="button" onclick={() => (open = false)}>Fermer</button>
-        <button class="btn primary" type="button" onclick={start} disabled={app.busy[`login:${source?.id}`]}>Obtenir un nouveau code</button>
+        <button class="btn" type="button" onclick={() => (open = false)}>{tr('Fermer', 'Close')}</button>
+        <button class="btn primary" type="button" onclick={start} disabled={app.busy[`login:${source?.id}`]}>{tr('Obtenir un nouveau code', 'Get a new code')}</button>
       </div>
     {/if}
   {/if}

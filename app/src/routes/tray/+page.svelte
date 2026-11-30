@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
+  import { tr } from '$lib/i18n.svelte';
   import { percent } from '$lib/format';
   import { hubConfigured } from '$lib/model';
   import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
@@ -45,17 +46,17 @@
     const level = g?.level ?? 'none';
     const fill = !g || g.stale ? 'var(--idle)' : level === 'critical' ? 'var(--bad)' : level === 'low' ? 'var(--warn)' : tone;
     const ink = !g || g.stale ? 'var(--text-2)' : level === 'critical' ? 'var(--bad)' : level === 'low' ? 'var(--warn)' : 'var(--text)';
-    const where = row.origin === 'local' ? '' : row.origin === 'hub' ? 'Hub · ' : 'Via un Desktop · ';
+    const where = row.origin === 'local' ? '' : row.origin === 'hub' ? 'Hub · ' : tr('Via un Desktop · ', 'Via a Desktop · ');
     let sub: string;
     let subTone: Line['tone'] = 'muted';
-    if (row.health === 'disabled') sub = 'En pause';
+    if (row.health === 'disabled') sub = tr('En pause', 'Paused');
     else if (row.health === 'error') {
       // Même état que dans l’application : un quota absent n’est pas une panne.
-      sub = `${row.stage.label}${g ? ' · dernière valeur' : ''}`;
+      sub = `${row.stage.label}${g ? tr(' · dernière valeur', ' · last value') : ''}`;
       subTone = row.stage.tone === 'info' ? 'info' : row.stage.tone === 'warn' ? 'warn' : 'bad';
-    } else if (!g || g.left === null) sub = row.measured ?? 'Aucune mesure pour l’instant';
+    } else if (!g || g.left === null) sub = row.measured ?? tr('Aucune mesure pour l’instant', 'No reading yet');
     else if (g.stale) {
-      sub = `Données anciennes · ${g.window}`;
+      sub = tr(`Données anciennes · ${g.window}`, `Stale data · ${g.window}`);
       subTone = 'warn';
     } else sub = `${g.window} · ${g.reset}`;
     return {
@@ -104,10 +105,10 @@
   // Une erreur d’action n’a pas de toast ici : elle s’affiche sous les réglages.
   const lastError = $derived([...app.toasts].reverse().find((t) => t.kind === 'bad')?.text ?? null);
 
-  const styles: { id: GaugeStyle; label: string }[] = [
-    { id: 'bars', label: 'Barres' },
-    { id: 'rings', label: 'Anneaux' },
-  ];
+  const styles = $derived<{ id: GaugeStyle; label: string }[]>([
+    { id: 'bars', label: tr('Barres', 'Bars') },
+    { id: 'rings', label: tr('Anneaux', 'Rings') },
+  ]);
 
   // Minuteries seulement pendant que la fenêtre est affichée : masquée, elle ne consomme rien.
   $effect(() => {
@@ -229,7 +230,7 @@
   <header>
     <Logo size={24} />
     <span class="grow"></span>
-    <div class="tabs" role="tablist" aria-label="Vue">
+    <div class="tabs" role="tablist" aria-label={tr('Vue', 'View')}>
       <button
         id="tab-quotas"
         type="button"
@@ -241,8 +242,8 @@
         onkeydown={tabKey}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 14l4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></svg>
-        Quotas
-        {#if attention}<i class="alert-dot" aria-hidden="true"></i><span class="sr-only">, sources à vérifier</span>{/if}
+        {tr('Quotas', 'Quotas')}
+        {#if attention}<i class="alert-dot" aria-hidden="true"></i><span class="sr-only">{tr(', sources à vérifier', ', sources to check')}</span>{/if}
       </button>
       <button
         id="tab-settings"
@@ -255,7 +256,7 @@
         onkeydown={tabKey}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
-        Réglages
+        {tr('Réglages', 'Settings')}
       </button>
     </div>
   </header>
@@ -271,14 +272,14 @@
 
       {#if !view}
         <p class="empty">
-          {#if app.loadError}<Icon name="warn" size={14} /> Zanryo ne répond pas pour l’instant.{:else}<Icon name="refresh" size={14} /> Lecture…{/if}
+          {#if app.loadError}<Icon name="warn" size={14} />{tr(' Zanryo ne répond pas pour l’instant.', ' Zanryo is not responding for now.')}{:else}<Icon name="refresh" size={14} />{tr(' Lecture…', ' Reading…')}{/if}
         </p>
       {:else if lines.length === 0}
-        <p class="empty">Aucune source suivie. Ouvrez Zanryo pour en ajouter une.</p>
+        <p class="empty">{tr('Aucune source suivie. Ouvrez Zanryo pour en ajouter une.', 'No source tracked. Open Zanryo to add one.')}</p>
       {:else}
         {#if hero}
           {@const g = hero.row.gauges[0]}
-          <section class="hero" class:low={g?.level === 'low'} class:critical={g?.level === 'critical'} aria-label="Quota le plus serré" title={hero.title}>
+          <section class="hero" class:low={g?.level === 'low'} class:critical={g?.level === 'critical'} aria-label={tr('Quota le plus serré', 'Tightest quota')} title={hero.title}>
             {#if prefs.gauge === 'rings'}
               <div class="hero-ring">
                 {@render meter(hero, 64, 6)}
@@ -288,11 +289,11 @@
             <div class="hero-text">
               <div class="hero-who">
                 {#if prefs.gauge === 'bars'}{@render badge(hero.row.provider, 22)}{/if}
-                <span class="who">Le plus serré · <strong>{hero.row.label}</strong>{hero.row.label !== providerOf(hero.row.provider).name ? `, ${providerOf(hero.row.provider).name}` : ''}</span>
+                <span class="who">{tr('Le plus serré · ', 'Tightest · ')}<strong>{hero.row.label}</strong>{hero.row.label !== providerOf(hero.row.provider).name ? `, ${providerOf(hero.row.provider).name}` : ''}</span>
               </div>
               <p class="hero-value">
                 <span class="big" style:color={hero.ink}>{percent(hero.left!)} %</span>
-                <span class="muted">restant{g ? ` sur ${g.window}` : ''}</span>
+                <span class="muted">{tr('restant', 'left')}{g ? tr(` sur ${g.window}`, ` on ${g.window}`) : ''}</span>
               </p>
               <span class="muted small">{hero.tone === 'muted' && g ? g.reset : hero.sub}</span>
             </div>
@@ -309,7 +310,7 @@
         {#if others.length}
           <!-- Zone défilante : le clavier doit pouvoir l'atteindre pour la parcourir. -->
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <ul class="list" tabindex="0" aria-label={hero ? 'Autres sources' : 'Sources'}>
+          <ul class="list" tabindex="0" aria-label={hero ? tr('Autres sources', 'Other sources') : tr('Sources', 'Sources')}>
             {#each others as l (l.row.key)}
               <li class="row" class:off={l.row.health === 'disabled'} title={l.title}>
                 {#if prefs.gauge === 'rings'}
@@ -330,7 +331,7 @@
                     <span
                       class="track"
                       role="img"
-                      aria-label={l.left === null ? 'Sans mesure' : `${percent(l.left)} % restant`}
+                      aria-label={l.left === null ? tr('Sans mesure', 'No reading') : tr(`${percent(l.left)} % restant`, `${percent(l.left)} % left`)}
                     >
                       {#if l.left !== null}<span class="fill" style:width="{l.left}%" style:background={l.fill} style:opacity={l.alpha}></span>{/if}
                     </span>
@@ -348,22 +349,22 @@
         <div class="setting">
           <Icon name="bell" size={17} />
           <div class="label">
-            <span>Alertes</span>
-            <small>{alerts ? `Dès ${percent(alerts.threshold)} % utilisés` : 'Indisponibles'}</small>
+            <span>{tr('Alertes', 'Alerts')}</span>
+            <small>{alerts ? tr(`Dès ${percent(alerts.threshold)} % utilisés`, `From ${percent(alerts.threshold)} % used`) : tr('Indisponibles', 'Unavailable')}</small>
           </div>
           <button
             type="button"
             class="switch"
             role="switch"
             aria-checked={!!alerts?.enabled}
-            aria-label="Alertes"
+            aria-label={tr('Alertes', 'Alerts')}
             disabled={!alerts || alertsBusy}
             onclick={toggleAlerts}
           ><span></span></button>
         </div>
         <div class="setting">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 14l4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></svg>
-          <div class="label"><span id="gauge-label">Jauges</span></div>
+          <div class="label"><span id="gauge-label">{tr('Jauges', 'Gauges')}</span></div>
           <div class="segmented" role="radiogroup" aria-labelledby="gauge-label">
             {#each styles as s (s.id)}
               <button type="button" role="radio" aria-checked={prefs.gauge === s.id} onclick={() => prefs.setGauge(s.id)}>{s.label}</button>
@@ -374,15 +375,15 @@
           <div class="setting">
             <Icon name="desktop" size={17} />
             <div class="label">
-              <span>Garder en arrière-plan</span>
-              <small>{keepInTray ? 'Fermer la fenêtre ne quitte pas Zanryo' : 'Fermer la fenêtre quitte Zanryo'}</small>
+              <span>{tr('Garder en arrière-plan', 'Keep in background')}</span>
+              <small>{keepInTray ? tr('Fermer la fenêtre ne quitte pas Zanryo', 'Closing the window does not quit Zanryo') : tr('Fermer la fenêtre quitte Zanryo', 'Closing the window quits Zanryo')}</small>
             </div>
             <button
               type="button"
               class="switch"
               role="switch"
               aria-checked={keepInTray}
-              aria-label="Garder en arrière-plan"
+              aria-label={tr('Garder en arrière-plan', 'Keep in background')}
               disabled={!!app.busy['close-to-tray']}
               onclick={toggleKeep}
             ><span></span></button>
@@ -391,10 +392,10 @@
       </div>
       <div class="pair">
         <button type="button" class="btn" disabled={!canRefresh || isRefreshing()} onclick={refreshAll}>
-          <span class:spin={refreshBusy}><Icon name="refresh" size={15} /></span>{refreshBusy ? 'Actualisation…' : 'Tout actualiser'}
+          <span class:spin={refreshBusy}><Icon name="refresh" size={15} /></span>{refreshBusy ? tr('Actualisation…', 'Refreshing…') : tr('Tout actualiser', 'Refresh all')}
         </button>
         <button type="button" class="btn" onclick={() => backend.showMain('settings')}>
-          Tous les réglages<Icon name="chevron" size={14} />
+          {tr('Tous les réglages', 'All settings')}<Icon name="chevron" size={14} />
         </button>
       </div>
       {#if lastError}<p class="err" role="alert">{lastError}</p>{/if}
@@ -404,9 +405,9 @@
   <footer>
     <button class="open" type="button" bind:this={open} onclick={() => backend.showMain()}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18" /></svg>
-      Ouvrir Zanryo
+      {tr('Ouvrir Zanryo', 'Open Zanryo')}
     </button>
-    <button class="quit" type="button" aria-label="Quitter Zanryo" title="Quitter Zanryo : arrête les collectes" onclick={() => backend.quitApp()}>
+    <button class="quit" type="button" aria-label={tr('Quitter Zanryo', 'Quit Zanryo')} title={tr('Quitter Zanryo : arrête les collectes', 'Quit Zanryo: stops data collection')} onclick={() => backend.quitApp()}>
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9" /><path d="M18.36 6.64a9 9 0 1 1-12.73 0" /></svg>
     </button>
   </footer>

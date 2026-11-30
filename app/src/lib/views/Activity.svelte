@@ -4,6 +4,7 @@
   import { app, errorMessage } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
   import { clock, percent, windowLength } from '$lib/format';
+  import { i18n, tr } from '$lib/i18n.svelte';
   import type { View } from '$lib/nav';
   import Icon from '$lib/ui/Icon.svelte';
   let { go }: { go: (view: View) => void } = $props();
@@ -19,12 +20,18 @@
   const ready = $derived(scope === 'desktop' || hubConfigured(snapshot));
   const sources = $derived(scope === 'desktop' ? snapshot.config.sources : snapshot.remote.sources);
   const stamp = $derived(scope === 'desktop' ? snapshot.sources.map(s => `${s.source.id}:${s.last_attempt}`).join('|') : snapshot.remote.checked_at);
-  const titles: Record<ActivityKind, string> = { threshold: 'Seuil atteint', exhausted: 'Quota épuisé', recovery: 'Retour sous le seuil', collection_failed: 'Collecte échouée', collection_restored: 'Collecte rétablie' };
+  const titles = $derived<Record<ActivityKind, string>>({
+    threshold: tr('Seuil atteint', 'Threshold reached'),
+    exhausted: tr('Quota épuisé', 'Quota exhausted'),
+    recovery: tr('Retour sous le seuil', 'Back under the threshold'),
+    collection_failed: tr('Collecte échouée', 'Collection failed'),
+    collection_restored: tr('Collecte rétablie', 'Collection restored'),
+  });
   const events = $derived((data?.events ?? []).filter(e => (!source || e.source_id === source) && (category === 'all' || (category === 'collection') === e.kind.startsWith('collection_'))).slice().reverse());
   const names = $derived(new Map(sources.map(s => [s.id, s.label])));
   const options = $derived([...new Set((data?.events ?? []).map(e => e.source_id))]);
-  const name = (id: string) => names.get(id) ?? `Source retirée · ${id.slice(0, 8)}`;
-  const date = (at: string) => new Date(at).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const name = (id: string) => names.get(id) ?? tr(`Source retirée · ${id.slice(0, 8)}`, `Removed source · ${id.slice(0, 8)}`);
+  const date = (at: string) => new Date(at).toLocaleDateString(i18n.intl, { weekday: 'long', day: 'numeric', month: 'long' });
   async function load(clear = false) {
     const token = ++generation;
     if (clear) { data = null; source = ''; }
@@ -50,23 +57,23 @@
 </script>
 
 <div class="stack page">
-  <header><span class="eyebrow">Activité</span><h1>Ce qui a changé.</h1><p class="muted">Les moments utiles, enregistrés à la collecte.</p></header>
+  <header><span class="eyebrow">{tr('Activité', 'Activity')}</span><h1>{tr('Ce qui a changé.', 'What changed.')}</h1><p class="muted">{tr('Les moments utiles, enregistrés à la collecte.', 'The useful moments, recorded as they are collected.')}</p></header>
   <div class="toolbar">
-    <div class="scopes" aria-label="Origine de la chronologie"><button class="btn" class:primary={scope === 'desktop'} aria-pressed={scope === 'desktop'} type="button" onclick={() => scope = 'desktop'}><Icon name="desktop" size={15} />Cet ordinateur</button><button class="btn" class:primary={scope === 'hub'} aria-pressed={scope === 'hub'} type="button" onclick={() => scope = 'hub'}><Icon name="hub" size={15} />Votre Hub</button></div>
-    <button class="btn quiet small" type="button" disabled={loading || !ready} onclick={() => load()}><Icon name="refresh" size={14} />{loading ? 'Lecture…' : 'Relire'}</button>
+    <div class="scopes" aria-label={tr('Origine de la chronologie', 'Timeline source')}><button class="btn" class:primary={scope === 'desktop'} aria-pressed={scope === 'desktop'} type="button" onclick={() => scope = 'desktop'}><Icon name="desktop" size={15} />{tr('Cet ordinateur', 'This computer')}</button><button class="btn" class:primary={scope === 'hub'} aria-pressed={scope === 'hub'} type="button" onclick={() => scope = 'hub'}><Icon name="hub" size={15} />{tr('Votre Hub', 'Your Hub')}</button></div>
+    <button class="btn quiet small" type="button" disabled={loading || !ready} onclick={() => load()}><Icon name="refresh" size={14} />{loading ? tr('Lecture…', 'Reading…') : tr('Relire', 'Read again')}</button>
   </div>
-  <p class="faint small context">{scope === 'desktop' ? 'Chronologie partielle : uniquement les collectes réalisées pendant que Zanryo fonctionne sur ce PC. Aucun événement n’est reconstruit pour les périodes où il était éteint.' : 'Événements enregistrés par le Hub, y compris lorsque ce PC était éteint. Les mesures synchronisées conservent leur horodatage de collecte.'} Ces événements ne prouvent pas qu’une notification a été envoyée.</p>
+  <p class="faint small context">{scope === 'desktop' ? tr('Chronologie partielle : uniquement les collectes réalisées pendant que Zanryo fonctionne sur ce PC. Aucun événement n’est reconstruit pour les périodes où il était éteint.', 'Partial timeline: only the collections made while Zanryo runs on this PC. No event is rebuilt for the periods when it was off.') : tr('Événements enregistrés par le Hub, y compris lorsque ce PC était éteint. Les mesures synchronisées conservent leur horodatage de collecte.', 'Events recorded by the Hub, including when this PC was off. Synchronized measurements keep their collection timestamp.')} {tr('Ces événements ne prouvent pas qu’une notification a été envoyée.', 'These events do not prove that a notification was sent.')}</p>
   {#if !ready}
-    <section class="panel empty"><h2>Le Hub n’est pas connecté</h2><p class="muted small">La chronologie locale reste disponible sans serveur.</p><button class="btn" type="button" onclick={() => go('hub')}>Connecter le Hub</button></section>
+    <section class="panel empty"><h2>{tr('Le Hub n’est pas connecté', 'The Hub is not connected')}</h2><p class="muted small">{tr('La chronologie locale reste disponible sans serveur.', 'The local timeline stays available without a server.')}</p><button class="btn" type="button" onclick={() => go('hub')}>{tr('Connecter le Hub', 'Connect the Hub')}</button></section>
   {:else if unavailable}
-    <section class="panel empty"><h2>Chronologie indisponible sur ce Hub</h2><p class="muted small">Cette version ne publie pas d’événements persistants. Une mise à jour du Hub est nécessaire ; aucun événement n’est déduit de son cache.</p></section>
+    <section class="panel empty"><h2>{tr('Chronologie indisponible sur ce Hub', 'Timeline unavailable on this Hub')}</h2><p class="muted small">{tr('Cette version ne publie pas d’événements persistants. Une mise à jour du Hub est nécessaire ; aucun événement n’est déduit de son cache.', 'This version does not publish persistent events. A Hub update is required; no event is inferred from its cache.')}</p></section>
   {:else}
-    {#if problem}<p class="callout warn" role="alert">{problem}{data ? ' La dernière lecture reste affichée.' : ''}</p>{/if}
-    {#if !data && loading}<p class="muted" role="status">Lecture de la chronologie…</p>{/if}
+    {#if problem}<p class="callout warn" role="alert">{problem}{data ? tr(' La dernière lecture reste affichée.', ' The last reading stays on screen.') : ''}</p>{/if}
+    {#if !data && loading}<p class="muted" role="status">{tr('Lecture de la chronologie…', 'Reading the timeline…')}</p>{/if}
     {#if data}
       <section class="panel journal">
-        <div class="filters"><label class="field"><span class="label">Source</span><select class="input" bind:value={source}><option value="">Toutes les sources</option>{#each options as id}<option value={id}>{name(id)}</option>{/each}</select></label><label class="field"><span class="label">Événements</span><select class="input" bind:value={category}><option value="all">Tous</option><option value="quota">Quotas</option><option value="collection">Collecte</option></select></label></div>
-        {#if events.length === 0}<div class="empty"><h2>Rien à signaler pour l’instant</h2><p class="muted small">{data.events.length ? 'Aucun événement ne correspond à ces filtres.' : 'Les prochaines transitions observées apparaîtront ici. L’historique antérieur à cette fonction n’est pas reconstruit.'}</p></div>{/if}
+        <div class="filters"><label class="field"><span class="label">{tr('Source', 'Source')}</span><select class="input" bind:value={source}><option value="">{tr('Toutes les sources', 'All sources')}</option>{#each options as id}<option value={id}>{name(id)}</option>{/each}</select></label><label class="field"><span class="label">{tr('Événements', 'Events')}</span><select class="input" bind:value={category}><option value="all">{tr('Tous', 'All')}</option><option value="quota">{tr('Quotas', 'Quotas')}</option><option value="collection">{tr('Collecte', 'Collection')}</option></select></label></div>
+        {#if events.length === 0}<div class="empty"><h2>{tr('Rien à signaler pour l’instant', 'Nothing to report yet')}</h2><p class="muted small">{data.events.length ? tr('Aucun événement ne correspond à ces filtres.', 'No event matches these filters.') : tr('Les prochaines transitions observées apparaîtront ici. L’historique antérieur à cette fonction n’est pas reconstruit.', 'The next observed changes will appear here. Earlier history from before this feature is not rebuilt.')}</p></div>{/if}
         <ol>
           {#each events as event, i (event.id)}
             {@const good = event.kind === 'recovery' || event.kind === 'collection_restored'}
@@ -74,15 +81,15 @@
               {#if i === 0 || date(events[i - 1].at) !== date(event.at)}<p class="day">{date(event.at)}</p>{/if}
               <article class:good class:bad={event.kind === 'exhausted'}>
                 <div class="marker"><Icon name={good ? 'check' : event.kind === 'collection_failed' ? 'warn' : 'bell'} size={15} /></div>
-                <div class="entry"><div class="entry-head"><h3>{titles[event.kind]}</h3><time datetime={event.at} title={clock(event.at)}>{new Date(event.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</time></div><p class="source">{name(event.source_id)}{#if event.minutes} · {windowLength(event.minutes)}{/if}</p>
-                  {#if event.used !== null}<p class="detail">{percent(event.used)} % utilisé{#if event.threshold !== null} · seuil {percent(event.threshold)} %{/if}{#if event.bucket}<span class="mono"> · {event.bucket} / {event.window}</span>{/if}</p>{/if}
-                  {#if event.account}<p class="account">Compte {event.account.slice(0, 8)} · identité pseudonyme</p>{/if}
+                <div class="entry"><div class="entry-head"><h3>{titles[event.kind]}</h3><time datetime={event.at} title={clock(event.at)}>{new Date(event.at).toLocaleTimeString(i18n.intl, { hour: '2-digit', minute: '2-digit' })}</time></div><p class="source">{name(event.source_id)}{#if event.minutes} · {windowLength(event.minutes)}{/if}</p>
+                  {#if event.used !== null}<p class="detail">{percent(event.used)} {tr('% utilisé', '% used')}{#if event.threshold !== null} · {tr('seuil', 'threshold')} {percent(event.threshold)} %{/if}{#if event.bucket}<span class="mono"> · {event.bucket} / {event.window}</span>{/if}</p>{/if}
+                  {#if event.account}<p class="account">{tr('Compte', 'Account')} {event.account.slice(0, 8)} · {tr('identité pseudonyme', 'pseudonymous identity')}</p>{/if}
                 </div>
               </article>
             </li>
           {/each}
         </ol>
-        <p class="faint small retention">Au plus 500 événements sur 30 jours.{#if data.started_at}{' '}Enregistrement commencé le {clock(data.started_at)}.{/if}</p>
+        <p class="faint small retention">{tr('Au plus 500 événements sur 30 jours.', 'At most 500 events over 30 days.')}{#if data.started_at}{' '}{tr('Enregistrement commencé le ', 'Recording started on ')}{clock(data.started_at)}.{/if}</p>
       </section>
     {/if}
   {/if}

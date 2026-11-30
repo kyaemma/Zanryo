@@ -4,7 +4,7 @@
   import { app } from '$lib/store.svelte';
   import { ago, plural } from '$lib/format';
   import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
-  import { i18n, type LocaleChoice } from '$lib/i18n.svelte';
+  import { i18n, tr, type LocaleChoice } from '$lib/i18n.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
@@ -30,10 +30,10 @@
     { id: 'fr', label: 'Français' },
     { id: 'en', label: 'English' },
   ];
-  const gaugeModes: { id: GaugeStyle; label: string }[] = [
-    { id: 'bars', label: 'Barres' },
-    { id: 'rings', label: 'Anneaux' },
-  ];
+  const gaugeModes = $derived<{ id: GaugeStyle; label: string }[]>([
+    { id: 'bars', label: tr('Barres', 'Bars') },
+    { id: 'rings', label: tr('Anneaux', 'Rings') },
+  ]);
 
   let version = $state('');
   onMount(() => {
@@ -48,14 +48,14 @@
         config.interval_minutes = interval;
         config.timeout_seconds = timeout;
       },
-      'Collecte enregistrée.',
+      tr('Collecte enregistrée.', 'Collection saved.'),
     );
   };
 
   // ——— Envois au Hub en attente : n’apparaît que s’il y en a ———
   let confirmQueue = $state(false);
   const clearQueue = () =>
-    app.run('queue', async () => (app.snapshot = await backend.clearPending()), 'Envois abandonnés ; l’historique local est conservé.');
+    app.run('queue', async () => (app.snapshot = await backend.clearPending()), tr('Envois abandonnés ; l’historique local est conservé.', 'Pending sends given up; the local history is kept.'));
 
   // ——— Export / import : un fichier, un aperçu avant de remplacer ———
   let fileInput = $state<HTMLInputElement>();
@@ -85,16 +85,16 @@
     } catch {
       /* le bloc reste affiché jusqu’à la fermeture */
     }
-    app.notify(`Exporté dans ${result.value.folder}`);
+    app.notify(tr(`Exporté dans ${result.value.folder}`, `Exported to ${result.value.folder}`));
   }
   const reveal = () => last && app.run('reveal', () => backend.revealExport(last!.path));
   async function copyPath() {
     if (!last) return;
     try {
       await navigator.clipboard.writeText(last.path);
-      app.notify('Chemin copié.');
+      app.notify(tr('Chemin copié.', 'Path copied.'));
     } catch {
-      app.fail('Copie impossible : sélectionnez le chemin à la main.');
+      app.fail(tr('Copie impossible : sélectionnez le chemin à la main.', 'Copy failed: select the path by hand.'));
     }
   }
   async function pickFile(event: Event) {
@@ -102,7 +102,7 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    if (file.size > 128 * 1024) return app.fail('Fichier trop volumineux (128 Kio maximum).');
+    if (file.size > 128 * 1024) return app.fail(tr('Fichier trop volumineux (128 Kio maximum).', 'File too large (128 KiB maximum).'));
     const text = await file.text();
     const result = await app.run('preview', () => backend.previewImport(text));
     if (!result) return;
@@ -115,7 +115,7 @@
     await app.run(
       'import',
       async () => (app.snapshot = await backend.importConfig(text, true)),
-      'Configuration importée. Sources et Hub sont désactivés ; la clé est à saisir de nouveau.',
+      tr('Configuration importée. Sources et Hub sont désactivés ; la clé est à saisir de nouveau.', 'Configuration imported. Sources and Hub are turned off; the key must be entered again.'),
     );
     preview = null;
     importText = '';
@@ -124,38 +124,38 @@
 
 <div class="stack page">
   <header class="stack" style="gap: 4px">
-    <span class="eyebrow">Réglages</span>
-    <h1>Préférences</h1>
+    <span class="eyebrow">{tr('Réglages', 'Settings')}</span>
+    <h1>{tr('Préférences', 'Preferences')}</h1>
   </header>
 
   {#if readOnly}
     <p class="callout bad" role="alert">
       <Icon name="warn" size={16} />
-      <span>Stockage en lecture seule : aucune modification possible. {snapshot.storage_error ?? 'Réparez ou sauvegardez le fichier de données, puis relancez Zanryo.'}</span>
+      <span>{tr('Stockage en lecture seule : aucune modification possible. ', 'Storage is read-only: no changes are possible. ')}{snapshot.storage_error ?? tr('Réparez ou sauvegardez le fichier de données, puis relancez Zanryo.', 'Repair or back up the data file, then restart Zanryo.')}</span>
     </p>
   {/if}
 
   {#if snapshot.pending_count > 0 || snapshot.sync_error}
     <!-- La file d’envoi n’a d’intérêt que lorsqu’elle bloque : elle s’affiche seulement alors. -->
-    <section class="panel queue" aria-label="Envois au Hub en attente">
+    <section class="panel queue" aria-label={tr('Envois au Hub en attente', 'Pending sends to the Hub')}>
       <Icon name="warn" size={16} />
       <p class="grow small">
         {#if snapshot.pending_count > 0}
-          <strong>{plural(snapshot.pending_count, 'mesure locale attend', 'mesures locales attendent')} d’être envoyée{snapshot.pending_count > 1 ? 's' : ''} au Hub.</strong>
+          <strong>{plural(snapshot.pending_count, tr('mesure locale attend', 'local reading is waiting'), tr('mesures locales attendent', 'local readings are waiting'))}{tr(' d’être envoyée', ' to be sent')}{snapshot.pending_count > 1 ? tr('s', '') : ''}{tr(' au Hub.', ' to the Hub.')}</strong>
         {/if}
-        <span class="muted selectable">{snapshot.sync_error ?? 'Zanryo réessaie tout seul dès que le Hub répond.'}</span>
+        <span class="muted selectable">{snapshot.sync_error ?? tr('Zanryo réessaie tout seul dès que le Hub répond.', 'Zanryo retries on its own as soon as the Hub responds.')}</span>
       </p>
       {#if snapshot.pending_count > 0}
-        <button class="btn small" type="button" disabled={snapshot.hub_busy || readOnly || app.busy['queue']} onclick={() => (confirmQueue = true)}>Abandonner</button>
+        <button class="btn small" type="button" disabled={snapshot.hub_busy || readOnly || app.busy['queue']} onclick={() => (confirmQueue = true)}>{tr('Abandonner', 'Give up')}</button>
       {/if}
     </section>
   {/if}
 
   <section class="panel group" aria-labelledby="st-app">
-    <h2 id="st-app">Application</h2>
+    <h2 id="st-app">{tr('Application', 'Application')}</h2>
     <div class="line">
-      <span class="what"><strong>Langue</strong><span class="faint small">Auto suit la langue du système.</span></span>
-      <div class="seg" role="radiogroup" aria-label="Langue">
+      <span class="what"><strong>{tr('Langue', 'Language')}</strong><span class="faint small">{tr('Auto suit la langue du système.', 'Auto follows the system language.')}</span></span>
+      <div class="seg" role="radiogroup" aria-label={tr('Langue', 'Language')}>
         {#each languages as lang (lang.id)}
           <label class:on={i18n.choice === lang.id}>
             <input type="radio" name="ui-language" value={lang.id} checked={i18n.choice === lang.id} onchange={() => i18n.set(lang.id)} />
@@ -165,8 +165,8 @@
       </div>
     </div>
     <div class="line">
-      <span class="what"><strong>Jauges</strong><span class="faint small">Forme des quotas, partout dans Zanryo.</span></span>
-      <div class="seg" role="radiogroup" aria-label="Forme des jauges">
+      <span class="what"><strong>{tr('Jauges', 'Gauges')}</strong><span class="faint small">{tr('Forme des quotas, partout dans Zanryo.', 'How quotas are drawn, everywhere in Zanryo.')}</span></span>
+      <div class="seg" role="radiogroup" aria-label={tr('Forme des jauges', 'Gauge style')}>
         {#each gaugeModes as mode (mode.id)}
           <label class:on={prefs.gauge === mode.id}>
             <input type="radio" name="gauge-style" value={mode.id} checked={prefs.gauge === mode.id} onchange={() => prefs.setGauge(mode.id)} />
@@ -179,10 +179,10 @@
     <div class="line">
       <Toggle
         checked={snapshot.ui.close_to_tray && snapshot.ui.tray_available}
-        label="Fermer la fenêtre garde Zanryo dans la zone de notification"
+        label={tr('Fermer la fenêtre garde Zanryo dans la zone de notification', 'Closing the window keeps Zanryo in the notification area')}
         hint={snapshot.ui.tray_available
-          ? 'La collecte continue. Pour quitter : clic droit sur l’icône, « Quitter Zanryo ».'
-          : 'Icône de notification indisponible sur ce système : fermer la fenêtre quitte Zanryo.'}
+          ? tr('La collecte continue. Pour quitter : clic droit sur l’icône, « Quitter Zanryo ».', 'Collection continues. To quit: right-click the icon, “Quit Zanryo”.')
+          : tr('Icône de notification indisponible sur ce système : fermer la fenêtre quitte Zanryo.', 'The notification icon is unavailable on this system: closing the window quits Zanryo.')}
         disabled={!snapshot.ui.tray_available || app.busy['close-to-tray']}
         onchange={(value) => app.run('close-to-tray', async () => (app.snapshot = await backend.setCloseToTray(value)))}
       />
@@ -190,31 +190,31 @@
   </section>
 
   <form class="panel group" aria-labelledby="st-collect" onsubmit={saveCollect}>
-    <h2 id="st-collect">Collecte sur ce PC</h2>
+    <h2 id="st-collect">{tr('Collecte sur ce PC', 'Collection on this PC')}</h2>
     <div class="line">
-      <label class="what" for="st-interval"><strong>Lire les quotas toutes les</strong><span class="faint small">De 5 à 1 440 minutes.</span></label>
+      <label class="what" for="st-interval"><strong>{tr('Lire les quotas toutes les', 'Read quotas every')}</strong><span class="faint small">{tr('De 5 à 1 440 minutes.', 'From 5 to 1,440 minutes.')}</span></label>
       <span class="unit"><input id="st-interval" class="input" type="number" min="5" max="1440" step="1" bind:value={interval} disabled={readOnly} required /><span class="u">min</span></span>
     </div>
     <div class="line">
-      <label class="what" for="st-timeout"><strong>Abandonner une lecture après</strong><span class="faint small">De 1 à 60 secondes.</span></label>
+      <label class="what" for="st-timeout"><strong>{tr('Abandonner une lecture après', 'Give up a reading after')}</strong><span class="faint small">{tr('De 1 à 60 secondes.', 'From 1 to 60 seconds.')}</span></label>
       <span class="unit"><input id="st-timeout" class="input" type="number" min="1" max="60" step="1" bind:value={timeout} disabled={readOnly} required /><span class="u">s</span></span>
     </div>
     {#if collectDirty}
       <div class="line end">
-        <button class="btn quiet small" type="button" onclick={() => ((interval = savedInterval), (timeout = savedTimeout))}>Annuler</button>
-        <button class="btn primary small" disabled={!intervalOk || !timeoutOk || readOnly || app.busy['collect']}>Enregistrer</button>
+        <button class="btn quiet small" type="button" onclick={() => ((interval = savedInterval), (timeout = savedTimeout))}>{tr('Annuler', 'Cancel')}</button>
+        <button class="btn primary small" disabled={!intervalOk || !timeoutOk || readOnly || app.busy['collect']}>{tr('Enregistrer', 'Save')}</button>
       </div>
     {/if}
   </form>
 
   <section class="panel group" aria-labelledby="st-data">
-    <h2 id="st-data">Configuration</h2>
+    <h2 id="st-data">{tr('Configuration', 'Configuration')}</h2>
     <div class="line">
-      <span class="what"><strong>Sauvegarder ou transférer</strong><span class="faint small">Sources, réglages et adresse du Hub, dans un fichier JSON. Jamais de clé ni d’historique.</span></span>
+      <span class="what"><strong>{tr('Sauvegarder ou transférer', 'Back up or transfer')}</strong><span class="faint small">{tr('Sources, réglages et adresse du Hub, dans un fichier JSON. Jamais de clé ni d’historique.', 'Sources, settings and Hub address, in a JSON file. Never a key or history.')}</span></span>
       <div class="row">
-        <button class="btn small" type="button" disabled={app.busy['export']} onclick={doExport}><Icon name="download" size={14} />Exporter</button>
+        <button class="btn small" type="button" disabled={app.busy['export']} onclick={doExport}><Icon name="download" size={14} />{tr('Exporter', 'Export')}</button>
         <input bind:this={fileInput} type="file" accept=".json,application/json" hidden onchange={pickFile} />
-        <button class="btn small" type="button" disabled={readOnly || app.busy['preview']} onclick={() => fileInput?.click()}>Importer…</button>
+        <button class="btn small" type="button" disabled={readOnly || app.busy['preview']} onclick={() => fileInput?.click()}>{tr('Importer…', 'Import…')}</button>
       </div>
     </div>
     {#if last}
@@ -222,32 +222,32 @@
       <div class="export">
         <span class="file" aria-hidden="true"><Icon name="file" size={18} /></span>
         <div class="what">
-          <span class="faint small">Dernier export · {ago(last.at, app.now)}</span>
+          <span class="faint small">{tr('Dernier export · ', 'Last export · ')}{ago(last.at, app.now)}</span>
           <strong class="mono selectable name">{last.name}</strong>
           <span class="faint small mono selectable path" title={last.path}>{last.folder}</span>
         </div>
         <div class="row">
-          <button class="btn small" type="button" onclick={reveal}><Icon name="folder" size={14} />Afficher dans le dossier</button>
-          <button class="btn quiet small" type="button" aria-label="Copier le chemin du fichier" title="Copier le chemin" onclick={copyPath}><Icon name="copy" size={14} /></button>
+          <button class="btn small" type="button" onclick={reveal}><Icon name="folder" size={14} />{tr('Afficher dans le dossier', 'Show in folder')}</button>
+          <button class="btn quiet small" type="button" aria-label={tr('Copier le chemin du fichier', 'Copy the file path')} title={tr('Copier le chemin', 'Copy path')} onclick={copyPath}><Icon name="copy" size={14} /></button>
         </div>
       </div>
     {/if}
   </section>
 
-  <p class="faint small about">Zanryo Desktop{version ? ` v${version}` : ''} · open source</p>
+  <p class="faint small about">Zanryo Desktop{version ? ` v${version}` : ''} · {tr('open source', 'open source')}</p>
 </div>
 
-<ConfirmDialog bind:open={confirmQueue} title="Abandonner les envois en attente ?" confirmLabel="Abandonner" danger onconfirm={clearQueue}>
-  <p>Ces mesures ne seront pas envoyées au Hub. Elles restent dans l’historique de ce PC.</p>
+<ConfirmDialog bind:open={confirmQueue} title={tr('Abandonner les envois en attente ?', 'Give up pending sends?')} confirmLabel={tr('Abandonner', 'Give up')} danger onconfirm={clearQueue}>
+  <p>{tr('Ces mesures ne seront pas envoyées au Hub. Elles restent dans l’historique de ce PC.', 'These readings will not be sent to the Hub. They stay in this PC’s history.')}</p>
 </ConfirmDialog>
 
-<ConfirmDialog bind:open={confirmImport} title="Remplacer la configuration ?" confirmLabel="Remplacer" danger busy={!!app.busy['import']} onconfirm={doImport}>
+<ConfirmDialog bind:open={confirmImport} title={tr('Remplacer la configuration ?', 'Replace the configuration?')} confirmLabel={tr('Remplacer', 'Replace')} danger busy={!!app.busy['import']} onconfirm={doImport}>
   {#if preview}
     <p>
-      {plural(preview.sources.length, 'source', 'sources')}, lecture toutes les {preview.interval_minutes} min, Hub
-      <span class="selectable">{preview.hub.url || 'absent'}</span>.
+      {plural(preview.sources.length, tr('source', 'source'), tr('sources', 'sources'))}{tr(', lecture toutes les ', ', reading every ')}{preview.interval_minutes}{tr(' min, Hub', ' min, Hub')}
+      <span class="selectable">{preview.hub.url || tr('absent', 'none')}</span>.
     </p>
-    <p class="muted small">Tout est désactivé jusqu’à réactivation, la clé du Hub est à saisir de nouveau et les mesures locales sont effacées.</p>
+    <p class="muted small">{tr('Tout est désactivé jusqu’à réactivation, la clé du Hub est à saisir de nouveau et les mesures locales sont effacées.', 'Everything stays off until re-enabled, the Hub key must be entered again, and local readings are erased.')}</p>
   {/if}
 </ConfirmDialog>
 

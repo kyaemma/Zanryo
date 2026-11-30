@@ -4,6 +4,7 @@
   import { remoteSources } from '$lib/model';
   import { providerOf } from '$lib/providers';
   import { hubFlows, type HubFlow } from '$lib/hubFlow.svelte';
+  import { tr } from '$lib/i18n.svelte';
   import CopyCode from '$lib/ui/CopyCode.svelte';
   import FillRing from '$lib/ui/FillRing.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -30,26 +31,32 @@
 
   const chip = $derived(
     flow.stage === 'live'
-      ? { text: 'En direct', tone: 'ok' }
+      ? { text: tr('En direct', 'Live'), tone: 'ok' }
       : flow.stage === 'problem'
-        ? { text: 'À reprendre', tone: 'warn' }
+        ? { text: tr('À reprendre', 'To resume'), tone: 'warn' }
         : flow.stage === 'reading'
-          ? { text: 'Première lecture', tone: 'wait' }
+          ? { text: tr('Première lecture', 'First reading'), tone: 'wait' }
           : flow.stage === 'prepare'
-            ? { text: 'Préparation', tone: 'wait' }
-            : { text: 'À connecter', tone: 'wait' },
+            ? { text: tr('Préparation', 'Preparing'), tone: 'wait' }
+            : { text: tr('À connecter', 'To connect'), tone: 'wait' },
   );
   const subtitle = $derived(
     {
-      prepare: `Installation de ${p.name} sur le Hub`,
-      connect: device || pasting ? 'Connexion du compte' : 'Le Hub ouvre la connexion…',
-      reading: 'Compte autorisé · lecture des quotas',
-      live: 'Mon Hub · première mesure à l’instant',
-      problem: flow.problem === 'read' ? 'Compte connecté · aucune mesure' : 'Ajout interrompu',
+      prepare: tr(`Installation de ${p.name} sur le Hub`, `Installing ${p.name} on the Hub`),
+      connect: device || pasting ? tr('Connexion du compte', 'Connecting the account') : tr('Le Hub ouvre la connexion…', 'The Hub is opening the sign-in…'),
+      reading: tr('Compte autorisé · lecture des quotas', 'Account authorized · reading quotas'),
+      live: tr('Mon Hub · première mesure à l’instant', 'My Hub · first measurement just now'),
+      problem: flow.problem === 'read' ? tr('Compte connecté · aucune mesure', 'Account connected · no measurement') : tr('Ajout interrompu', 'Adding stopped'),
     }[flow.stage],
   );
   const retryLabel = $derived(
-    flow.problem === 'read' ? 'Lire les quotas' : flow.problem === 'login' ? 'Relancer la connexion' : flow.problem === 'prepare' ? 'Réessayer la préparation' : 'Réessayer',
+    flow.problem === 'read'
+      ? tr('Lire les quotas', 'Read quotas')
+      : flow.problem === 'login'
+        ? tr('Relancer la connexion', 'Restart sign-in')
+        : flow.problem === 'prepare'
+          ? tr('Réessayer la préparation', 'Retry preparation')
+          : tr('Réessayer', 'Retry'),
   );
 
   function safeHost(url: string): string {
@@ -72,7 +79,7 @@
   });
 </script>
 
-<article class="flow" class:live={flow.stage === 'live'} class:problem={flow.stage === 'problem'} style:--tone={p.tone} aria-label={`Ajout de ${flow.label}`}>
+<article class="flow" class:live={flow.stage === 'live'} class:problem={flow.stage === 'problem'} style:--tone={p.tone} aria-label={tr(`Ajout de ${flow.label}`, `Adding ${flow.label}`)}>
   {#if working}<span class="strip" aria-hidden="true"><i></i></span>{/if}
   <header class="top">
     <span class="markwrap">
@@ -88,42 +95,42 @@
     </div>
     <span class="chip {chip.tone}">{#if chip.tone === 'ok'}<Icon name="check" size={12} />{/if}{chip.text}</span>
     {#if flow.stage === 'live' || flow.stage === 'problem'}
-      <button class="btn quiet small icon" type="button" aria-label="Ranger la carte" title="Ranger" onclick={() => hubFlows.dismiss(flow)}><Icon name="close" size={14} /></button>
+      <button class="btn quiet small icon" type="button" aria-label={tr('Ranger la carte', 'Put the card away')} title={tr('Ranger', 'Put away')} onclick={() => hubFlows.dismiss(flow)}><Icon name="close" size={14} /></button>
     {/if}
   </header>
 
   {#if flow.stage === 'prepare'}
     <p class="step muted small">
-      {#if flow.version}<Icon name="check" size={14} /> CLI prête · {flow.version}{:else}Téléchargement et vérification de la version officielle…{/if}
+      {#if flow.version}<Icon name="check" size={14} />{tr(' CLI prête · ', ' CLI ready · ')}{flow.version}{:else}{tr('Téléchargement et vérification de la version officielle…', 'Downloading and verifying the official version…')}{/if}
     </p>
   {:else if flow.stage === 'connect'}
     {#if device && login?.user_code}
       <div class="step stack">
-        <span class="muted small">Saisissez ce code sur <strong>{host}</strong></span>
+        <span class="muted small">{tr('Saisissez ce code sur', 'Enter this code at')} <strong>{host}</strong></span>
         <div class="row wrap">
           <CopyCode code={login.user_code} />
-          <button class="btn primary" type="button" onclick={() => flow.openBrowser()}><Icon name="link" size={15} />Ouvrir {host}</button>
+          <button class="btn primary" type="button" onclick={() => flow.openBrowser()}><Icon name="link" size={15} />{tr('Ouvrir', 'Open')} {host}</button>
         </div>
       </div>
     {:else if pasting}
       <div class="step stack">
         <div class="row wrap">
-          <button class="btn primary" type="button" onclick={() => flow.openBrowser()}><Icon name="link" size={15} />Ouvrir {host || p.name}</button>
-          <span class="faint small">Autorisez {p.name}, puis collez le code obtenu.</span>
+          <button class="btn primary" type="button" onclick={() => flow.openBrowser()}><Icon name="link" size={15} />{tr('Ouvrir', 'Open')} {host || p.name}</button>
+          <span class="faint small">{tr('Autorisez', 'Authorize')} {p.name}{tr(', puis collez le code obtenu.', ', then paste the code you got.')}</span>
         </div>
         <form class="paste" onsubmit={submit}>
           <label class="field grow">
-            <span class="label">Code donné par {p.name}</span>
+            <span class="label">{tr('Code donné par', 'Code provided by')} {p.name}</span>
             <input class="input mono" type="password" bind:value={code} autocomplete="off" spellcheck="false" maxlength="1024" disabled={flow.busy} />
           </label>
-          <button class="btn" disabled={flow.busy || !code.trim()}>Valider</button>
+          <button class="btn" disabled={flow.busy || !code.trim()}>{tr('Valider', 'Confirm')}</button>
         </form>
       </div>
     {/if}
     {#if device || pasting}
       <div class="row foot">
-        {#if left !== null}<span class="faint small">Expire dans {countdown(left)}</span>{/if}
-        <button class="btn quiet small" type="button" disabled={flow.busy} onclick={() => flow.cancel()}>Annuler</button>
+        {#if left !== null}<span class="faint small">{tr('Expire dans', 'Expires in')} {countdown(left)}</span>{/if}
+        <button class="btn quiet small" type="button" disabled={flow.busy} onclick={() => flow.cancel()}>{tr('Annuler', 'Cancel')}</button>
       </div>
     {/if}
   {:else if flow.stage === 'reading'}
@@ -137,7 +144,7 @@
         <FillRing {gauge} health={source?.health} now={app.now} mode="fill" />
       {/each}
     </div>
-    <p class="liveline small"><span class="beat" aria-hidden="true"></span>Prochaine lecture dans {flow.interval ?? 15} min, même PC éteint</p>
+    <p class="liveline small"><span class="beat" aria-hidden="true"></span>{tr('Prochaine lecture dans', 'Next reading in')} {flow.interval ?? 15} {tr('min, même PC éteint', 'min, even when the PC is off')}</p>
   {:else if flow.stage === 'problem'}
     <div class="step stack">
       <p class="callout warn small selectable" role="alert"><Icon name="warn" size={15} /><span>{flow.error}</span></p>

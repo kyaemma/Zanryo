@@ -2,6 +2,7 @@
   import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { ago, plural } from '$lib/format';
+  import { tr } from '$lib/i18n.svelte';
   import { hubConfigured, localSources, shownRemote, summaryLine, tally } from '$lib/model';
   import { prefs } from '$lib/prefs.svelte';
   import { collectableIds, isRefreshing, refreshAll, refreshing } from '$lib/refresh';
@@ -40,11 +41,11 @@
 <div class="stack page">
   <header class="head">
     <div class="stack tight">
-      <span class="eyebrow">Aperçu</span>
-      <h1>Ce qu’il vous reste</h1>
+      <span class="eyebrow">{tr('Aperçu', 'Overview')}</span>
+      <h1>{tr('Ce qu’il vous reste', 'What you have left')}</h1>
       <p class="muted lede" aria-live="polite">
         {#if total === 0}
-          Rien à surveiller pour l’instant.
+          {tr('Rien à surveiller pour l’instant.', 'Nothing to watch for now.')}
         {:else}
           <GlobalStatus line={summary} />
         {/if}
@@ -53,13 +54,13 @@
     {#if local.length > 0 || hubReady}
       <div class="stack tight actions">
         <RefreshButton
-          label="Tout actualiser"
-          busyLabel="Actualisation…"
-          doneLabel="Actualisé"
+          label={tr('Tout actualiser', 'Refresh all')}
+          busyLabel={tr('Actualisation…', 'Refreshing…')}
+          doneLabel={tr('Actualisé', 'Refreshed')}
           busy={!!app.busy[refreshing.all]}
           flash={app.flash[refreshing.all]}
           disabled={busy || (!canCollect && !hubReady)}
-          hint="Relance la collecte des sources locales, puis relit les données déjà collectées par le Hub."
+          hint={tr('Relance la collecte des sources locales, puis relit les données déjà collectées par le Hub.', 'Runs collection again for local sources, then reads the data already collected by the Hub.')}
           onclick={refreshAll}
         />
       </div>
@@ -69,28 +70,28 @@
   {#if total === 0 && !hubUrlSet}
     <section class="panel welcome">
       <div class="stack" style="gap: 10px">
-        <h2 class="big">Rien n’est encore configuré</h2>
+        <h2 class="big">{tr('Rien n’est encore configuré', 'Nothing is set up yet')}</h2>
         <p class="muted">
-          Zanryo lit les quotas de vos abonnements (Codex, Claude Code, Antigravity, Grok Build) <strong>depuis cet ordinateur</strong>
-          et vous alerte tant qu’il tourne. Un Hub peut prendre le relais quand ce PC est éteint.
+          {tr('Zanryo lit les quotas de vos abonnements (Codex, Claude Code, Antigravity, Grok Build) ', 'Zanryo reads the quotas of your subscriptions (Codex, Claude Code, Antigravity, Grok Build) ')}<strong>{tr('depuis cet ordinateur', 'from this computer')}</strong>
+          {tr('et vous alerte tant qu’il tourne. Un Hub peut prendre le relais quand ce PC est éteint.', 'and alerts you while it runs. A Hub can take over when this PC is off.')}
         </p>
       </div>
       <div class="row wrap">
-        <button class="btn primary" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />Ajouter une source</button>
-        <button class="btn quiet" type="button" onclick={() => go('hub')}>Connecter un Hub</button>
+        <button class="btn primary" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />{tr('Ajouter une source', 'Add a source')}</button>
+        <button class="btn quiet" type="button" onclick={() => go('hub')}>{tr('Connecter un Hub', 'Connect a Hub')}</button>
       </div>
     </section>
   {/if}
 
   {#if total > 0 || hubUrlSet}
-    <section class="group" aria-label="Vos sources">
+    <section class="group" aria-label={tr('Vos sources', 'Your sources')}>
       {#if total > 0}
         <!-- Une seule grille : l’origine se lit sur l’écusson de chaque carte, cette ligne en donne la clé. -->
         <p class="legend faint small">
-          <span class="key"><span class="badge"><Icon name="desktop" size={11} /></span>{plural(local.length, 'sur ce PC', 'sur ce PC')}</span>
+          <span class="key"><span class="badge"><Icon name="desktop" size={11} /></span>{plural(local.length, tr('sur ce PC', 'on this PC'), tr('sur ce PC', 'on this PC'))}</span>
           {#if hubReady}
-            <span class="key"><span class="badge hub"><Icon name="hub" size={11} /></span>{plural(remote.length, 'via le Hub', 'via le Hub')}</span>
-            <span>Hub consulté {ago(snapshot.remote.checked_at, app.now)}</span>
+            <span class="key"><span class="badge hub"><Icon name="hub" size={11} /></span>{plural(remote.length, tr('via le Hub', 'via the Hub'), tr('via le Hub', 'via the Hub'))}</span>
+            <span>{tr('Hub consulté ', 'Hub checked ')}{ago(snapshot.remote.checked_at, app.now)}</span>
           {/if}
         </p>
       {/if}
@@ -98,7 +99,7 @@
       {#if hubReady && snapshot.remote.error}
         <p class="callout warn selectable" role="alert">
           <Icon name="warn" size={16} />
-          <span>{snapshot.remote.error}{remote.length > 0 ? ' Les valeurs du Hub affichées sont les dernières connues.' : ''} La collecte locale reste indépendante.</span>
+          <span>{snapshot.remote.error}{remote.length > 0 ? tr(' Les valeurs du Hub affichées sont les dernières connues.', ' The Hub values shown are the latest known ones.') : ''}{tr(' La collecte locale reste indépendante.', ' Local collection stays independent.')}</span>
         </p>
       {/if}
 
@@ -111,8 +112,8 @@
                   <button
                     class="btn quiet small"
                     type="button"
-                    aria-label={`Actualiser ${source.label}`}
-                    title="Actualiser"
+                    aria-label={tr(`Actualiser ${source.label}`, `Refresh ${source.label}`)}
+                    title={tr('Actualiser', 'Refresh')}
                     disabled={source.collecting || snapshot.read_only || busy || app.busy[`refresh:${source.id}`]}
                     onclick={() => refreshOne(source.id)}
                   >
@@ -128,10 +129,10 @@
       {#if hubReady && remote.length === 0 && !snapshot.remote.error}
         <div class="panel flat hub-empty">
           <div class="stack" style="gap: 6px">
-            <h3>Le Hub ne suit encore aucune source</h3>
-            <p class="muted small">Il collecte même lorsque ce PC est éteint.</p>
+            <h3>{tr('Le Hub ne suit encore aucune source', 'The Hub is not tracking any source yet')}</h3>
+            <p class="muted small">{tr('Il collecte même lorsque ce PC est éteint.', 'It collects even when this PC is off.')}</p>
           </div>
-          <button class="btn" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />Ajouter une source</button>
+          <button class="btn" type="button" onclick={() => go('sources')}><Icon name="plus" size={15} />{tr('Ajouter une source', 'Add a source')}</button>
         </div>
       {/if}
 
@@ -140,17 +141,17 @@
           <Icon name="hub" size={18} />
           <p class="small grow stack hub-text">
             {#if !hubUrlSet}
-              <strong>Hub non connecté</strong>
-              <span class="muted">Ajoutez un Hub pour une collecte continue, même lorsque ce PC est éteint.</span>
+              <strong>{tr('Hub non connecté', 'Hub not connected')}</strong>
+              <span class="muted">{tr('Ajoutez un Hub pour une collecte continue, même lorsque ce PC est éteint.', 'Add a Hub for continuous collection, even when this PC is off.')}</span>
             {:else if !snapshot.config.hub.enabled}
-              <strong>Hub désactivé</strong>
-              <span class="muted">Ses sources n’apparaissent pas ici tant qu’il est désactivé.</span>
+              <strong>{tr('Hub désactivé', 'Hub turned off')}</strong>
+              <span class="muted">{tr('Ses sources n’apparaissent pas ici tant qu’il est désactivé.', 'Its sources do not appear here while it is turned off.')}</span>
             {:else}
-              <strong>Hub sans clé</strong>
-              <span class="muted">Aucune clé n’est enregistrée pour cette session.</span>
+              <strong>{tr('Hub sans clé', 'Hub without a key')}</strong>
+              <span class="muted">{tr('Aucune clé n’est enregistrée pour cette session.', 'No key is saved for this session.')}</span>
             {/if}
           </p>
-          <button class="btn small" type="button" onclick={() => go('hub')}>{hubUrlSet ? 'Ouvrir le Hub' : 'Configurer'}</button>
+          <button class="btn small" type="button" onclick={() => go('hub')}>{hubUrlSet ? tr('Ouvrir le Hub', 'Open the Hub') : tr('Configurer', 'Set up')}</button>
         </div>
       {/if}
     </section>

@@ -288,7 +288,7 @@ func (s *Service) collectProvider(ctx context.Context, x providerSource) error {
 		_, err = s.Store.db.Exec("UPDATE managed_providers SET enabled=1 WHERE space=? AND source=?", x.space, x.ID)
 	}
 	if err != nil {
-		_ = s.Store.Failure(x.space, x.ID, x.Label, x.Provider, "hub", err.Error())
+		_ = s.reportFailure(ctx, x.space, x.ID, x.Label, x.Provider, err.Error())
 		return err
 	}
 	s.setManagedVerified(x.space, x.ID, true)
@@ -322,7 +322,7 @@ func (s *Service) pollProviders(ctx context.Context) {
 			continue
 		}
 		if x, e := s.Store.providerSource(id[0], id[1]); e == nil {
-			_ = s.collectProvider(ctx, x)
+			_ = s.collectProvider(scheduled(ctx), x)
 		}
 	}
 }

@@ -3,6 +3,7 @@
   import { checkLabel, defaultLabel, problemText } from '$lib/labels';
   import { renamer } from '$lib/rename.svelte';
   import Dialog from './Dialog.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   const target = $derived(renamer.target);
   const isHub = $derived(target !== null && target.origin !== 'local');
@@ -46,11 +47,11 @@
   }
 </script>
 
-<Dialog bind:open={renamer.open} title={isHub ? 'Nom d’affichage de la source' : 'Renommer la source'}>
+<Dialog bind:open={renamer.open} title={isHub ? tr('Nom d’affichage de la source', 'Display name of the source') : tr('Renommer la source', 'Rename source')}>
   {#if target}
     <form class="stack" onsubmit={submit}>
       <label class="field" for={inputId}>
-        <span class="label">Nom</span>
+        <span class="label">{tr('Nom', 'Name')}</span>
         <input
           id={inputId}
           class="input"
@@ -69,27 +70,35 @@
           {#if touched && problem}
             {problemText[problem]}
           {:else if empty && !unchanged}
-            Laissé vide, la source reprend son nom {isHub ? 'd’origine' : 'par défaut'} « {fallback} ».
+            {tr(
+              `Laissé vide, la source reprend son nom ${isHub ? 'd’origine' : 'par défaut'} « ${fallback} ».`,
+              `Left empty, the source goes back to its ${isHub ? 'original' : 'default'} name “${fallback}”.`
+            )}
           {:else if isHub}
-            Ce nom n’existe que dans Zanryo, sur cet ordinateur. Le Hub et vos autres appareils gardent le libellé d’origine
-            {#if target.hubLabel}« {target.hubLabel} »{:else}de la source{/if}.
+            {tr(
+              `Ce nom n’existe que dans Zanryo, sur cet ordinateur. Le Hub et vos autres appareils gardent le libellé d’origine ${target.hubLabel ? `« ${target.hubLabel} »` : 'de la source'}.`,
+              `This name only exists in Zanryo, on this computer. The Hub and your other devices keep the original label ${target.hubLabel ? `“${target.hubLabel}”` : 'of the source'}.`
+            )}
           {:else}
-            Seul le nom change : l’historique, le compte lu et les réglages de collecte restent intacts.
+            {tr(
+              'Seul le nom change : l’historique, le compte lu et les réglages de collecte restent intacts.',
+              'Only the name changes: the history, the account being read and the collection settings stay intact.'
+            )}
           {/if}
         </span>
       </label>
 
       {#if readOnly}
-        <p class="callout warn small">Stockage en lecture seule : le nom ne peut pas être enregistré pour l’instant.</p>
+        <p class="callout warn small">{tr('Stockage en lecture seule : le nom ne peut pas être enregistré pour l’instant.', 'Read-only storage: the name can’t be saved for now.')}</p>
       {/if}
 
       <div class="row actions">
         {#if canRestore}
-          <button class="btn quiet" type="button" disabled={busy || readOnly} onclick={restore}>Rétablir le nom d’origine</button>
+          <button class="btn quiet" type="button" disabled={busy || readOnly} onclick={restore}>{tr('Rétablir le nom d’origine', 'Restore original name')}</button>
         {/if}
         <span class="grow"></span>
-        <button class="btn" type="button" onclick={() => (renamer.open = false)}>Annuler</button>
-        <button class="btn primary" disabled={!canSave}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+        <button class="btn" type="button" onclick={() => (renamer.open = false)}>{tr('Annuler', 'Cancel')}</button>
+        <button class="btn primary" disabled={!canSave}>{busy ? tr('Enregistrement…', 'Saving…') : tr('Enregistrer', 'Save')}</button>
       </div>
     </form>
   {/if}

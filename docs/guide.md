@@ -2,13 +2,15 @@
 
 **English** · [Français](guide.fr.md) · [Back to the project page](../README.md)
 
-The app’s interface is currently in French. In this guide, **bold French labels** are what you see on screen, followed by their meaning.
+The interface is available in English and French. It follows your system language; change it in **Settings → Language**. The labels in this guide are the English ones.
 
 - [Choose your setup](#choose-your-setup)
 - [Install Desktop](#install-desktop)
-- [Add a local source](#add-a-local-source)
+- [Add a source on this computer](#add-a-source-on-this-computer)
 - [Install the Hub](#install-the-hub)
 - [Connect Desktop to your Hub](#connect-desktop-to-your-hub)
+- [Add a source to your Hub](#add-a-source-to-your-hub)
+- [Remove a source](#remove-a-source)
 - [Alerts](#alerts)
 - [Settings](#settings)
 - [Backups and updates](#backups-and-updates)
@@ -17,11 +19,11 @@ The app’s interface is currently in French. In this guide, **bold French label
 
 ## Choose your setup
 
-| Setup               | What you need           | When your computer is off                       |
-| ------------------- | ----------------------- | ----------------------------------------------- |
-| **Zanryo Lite**     | Desktop                 | Nothing is collected or sent                    |
-| **Lite + sync**     | Desktop and a Hub       | The Hub keeps what it received, with no new local readings |
-| **Zanryo Complete** | Desktop and a Hub       | The Hub keeps collecting and alerting           |
+| Setup               | What you need     | When your computer is off                                  |
+| ------------------- | ----------------- | ---------------------------------------------------------- |
+| **Zanryo Lite**     | Desktop           | Nothing is collected or sent                               |
+| **Lite + sync**     | Desktop and a Hub | The Hub keeps what it received, with no new local readings |
+| **Zanryo Complete** | Desktop and a Hub | The Hub keeps collecting and alerting                      |
 
 You can start with Lite and add a Hub later.
 
@@ -35,11 +37,13 @@ bun install
 bun run tauri dev
 ```
 
+To build the Windows installer instead: `bun run tauri build --bundles nsis`.
+
 Windows is the tested platform. The Linux app has not been validated yet: its tray offers a menu only, and a saved Hub key may not survive a logout or reboot. macOS is not supported.
 
-On first launch, choose **Zanryo Lite** or **Zanryo Complete**. **Passer pour l’instant** (skip for now) lets you decide later.
+On first launch, choose **Zanryo Lite** or **Zanryo Complete**, or **Skip for now** to decide later.
 
-## Add a local source
+## Add a source on this computer
 
 1. Install the provider’s CLI and sign in **in your terminal**. Zanryo does not sign you in for local sources.
 
@@ -50,13 +54,13 @@ On first launch, choose **Zanryo Lite** or **Zanryo Complete**. **Passer pour l�
    | Antigravity | Run `agy` and follow the Google sign-in (versions 1.1.11 to 1.5.19) |
    | Grok Build  | `grok login --device-auth`                                          |
 
-2. In Zanryo, add a source: choose the provider, then **Cet ordinateur** (this computer).
-3. Use **Vérifier la CLI** (check the CLI). If it is not found, set the path to the native executable. You can also set a dedicated profile folder, as an absolute path.
-4. Name the source and add it. The first reading starts right away.
+2. Open **Sources → This computer**, then **Add a source**, and choose the provider. Zanryo looks for its CLI right away (**CLI found** or **CLI missing**).
+3. If the CLI is not found, open **Advanced options** and set the path to the native executable. You can also set a dedicated profile folder, as an absolute path.
+4. Click **Add and read my quotas**. The first reading starts right away.
 
-Your quotas appear in **Aperçu** (overview). **Statistiques** shows their history, and **Activité** lists alert thresholds and collection events.
+Your quotas appear in **Overview**, together with the Hub’s: a small badge on each logo tells where a source is read (this PC or the Hub). **Statistics** shows their history, and **Activity** lists alert thresholds and collection events.
 
-See [provider support](../README.md#providers): some collectors are still experimental.
+Only care about some windows (say, the 5-hour one)? The eye button on a card chooses which windows it shows, here and in the tray. Collection and alerts are not affected.
 
 ## Install the Hub
 
@@ -91,72 +95,93 @@ The Hub listens on `127.0.0.1:7007` by default. To reach it from another machine
 
 ### Main variables
 
-| Variable        | Default                  | Purpose                                      |
-| --------------- | ------------------------ | -------------------------------------------- |
-| `HUB_LISTEN`    | `127.0.0.1:7007`         | Listening address, without Docker            |
-| `HUB_HOST_PORT` | `7007`                   | Published port, with Docker Compose          |
-| `HUB_DB`        | `./zanryo.db`            | Database path (`/data/zanryo.db` in Docker)  |
-| `HUB_INTERVAL`  | `15m`                    | Default collection interval, 5 min to 24 h   |
-| `HUB_TIMEOUT`   | `20s`                    | Collection timeout, 1 to 60 s                |
-| `HUB_RETENTION` | `2160h`                  | History retention (90 days)                  |
+| Variable        | Default          | Purpose                                     |
+| --------------- | ---------------- | ------------------------------------------- |
+| `HUB_LISTEN`    | `127.0.0.1:7007` | Listening address, without Docker           |
+| `HUB_HOST_PORT` | `7007`           | Published port, with Docker Compose         |
+| `HUB_DB`        | `./zanryo.db`    | Database path (`/data/zanryo.db` in Docker) |
+| `HUB_INTERVAL`  | `15m`            | Default collection interval, 5 min to 24 h  |
+| `HUB_TIMEOUT`   | `20s`            | Collection timeout, 1 to 60 s               |
+| `HUB_RETENTION` | `2160h`          | History retention (90 days)                 |
 
 The [Hub guide](../hub/README.md) covers the other options.
 
 ## Connect Desktop to your Hub
 
-1. Open **Hub → Connexion** (connection). Enter the Hub address, for example `http://127.0.0.1:7007`, enable the connection and click **Enregistrer** (save). Plain HTTP only works for localhost or a private address, after you accept the warning.
-2. Paste your key and click **Enregistrer la clé** (save the key). You can keep it in the system vault, or only until you close Zanryo.
-3. Click **Tester la connexion** (test the connection).
+1. Open **Hub → Connection**. Enter the Hub address and save. A bare address is completed for you: `192.168.1.10:7007` becomes `http://192.168.1.10:7007`, and a public name gets `https://`. Plain HTTP only works for localhost or a private address, once you tick **I accept using HTTP on my local network**.
+2. Paste your key and click **Save key**. You can keep it in the system vault, or only until you close Zanryo.
+3. Click **Test the connection**.
 
-### Let the Hub collect (Complete)
-
-1. Add a source, choose the provider, then **Mon Hub** (my Hub).
-2. If its CLI is missing, let the Hub prepare it. This built-in installation covers Linux x86-64 and needs about 1.5 GiB of free space for all four CLIs. On other systems, provide a compatible CLI yourself.
-3. Click **Ajouter et connecter le compte** (add and connect the account), then **Connecter le fournisseur** (connect the provider).
-4. Finish the official sign-in in your browser. Depending on the provider, you either type a device code on its website, or paste a one-time browser code back into Zanryo. For Codex, your ChatGPT account must allow device code sign-in.
-5. Click **Tester la connexion et les quotas** (test connection and quotas).
-
-A successful sign-in does not guarantee that the provider exposes your quotas. Autonomous collection starts after the first valid reading.
-
-To manage a source, open it from **Hub → Sources du Hub** (Hub sources). You can set its interval (5 to 1,440 minutes), reconnect the account, or pause it. Pausing stops its collection and alerts, and keeps its profile and history. Antigravity cannot be reconnected: pause the source and create a new one.
+Once the Hub answers, the **Hub** page opens on its alerts, and your Hub sources live in **Sources → My Hub**.
 
 ### Sync local readings
 
-In **Hub → Connexion**, turn on synchronization (**Synchroniser vos relevés locaux**). Desktop then sends new local readings to the Hub. Earlier history is not sent. The Hub marks these readings as reported by a client and not verified.
+In **Hub → Connection**, turn on **Send my future local measurements to the Hub**. Desktop then sends new local readings to the Hub. Earlier history is not sent. The Hub marks these readings as reported by a client and not verified.
 
-If the Hub already collects the same account, link your local source to it when you add the source (**Même compte que…**, same account as). The Hub then handles the alerts, so you don't get them twice.
+Readings this computer sends never show twice: its local cards are enough. Readings sent by **another** computer (another PC, or an old install) stay hidden until you turn on **Show readings from my other computers**, in the same place.
+
+If the Hub already collects the same account, link your local source to it when you add the source (**Is this account already tracked by the Hub?**). The Hub then handles the alerts, so you don't get them twice.
+
+## Add a source to your Hub
+
+This is Zanryo Complete: the Hub keeps its own CLI and session for the account, and collects even when your computer is off.
+
+1. Open **Sources → My Hub**, pick the provider and click **Add**. A card for the new source drops in at the top of the list and follows each step.
+2. If the provider’s CLI is not on the Hub yet, the Hub installs the official version and checks it. This built-in installation covers Linux x86-64 and needs about 1.5 GiB of free space for all four CLIs. On other systems, provide a compatible CLI yourself.
+3. Sign in to the account:
+   - **Codex and Grok Build** show a code. Copy it, click **Open** to reach the provider’s page, and enter the code there. For Codex, your ChatGPT account must allow device code sign-in.
+   - **Claude Code and Antigravity** open the provider’s page in your browser, then give you a one-time code: paste it into the card and click **Confirm**.
+4. Nothing else to do. Once the account is authorized, the Hub reads the quotas right away, the card fills its gauges and shows **Live**. The Hub then collects on its own, every 15 minutes by default.
+
+If the provider gave no quota, the card says so and offers **Read quotas** to try again.
+
+To manage a source later, click **Manage** next to it in **Sources → My Hub**. You can set its interval (5 to 1,440 minutes), reconnect the account, or pause it. Pausing stops its collection and alerts, and keeps its profile and history. Antigravity cannot be reconnected: pause the source and add a new one.
+
+A source that already had measures keeps showing its last state while the Hub retries a failed reading every minute. It turns **Stale data** only if nothing comes back within five minutes.
+
+## Remove a source
+
+Every card in **Overview** and every row in **Sources** has a delete button, with a confirmation that says what goes:
+
+- **A source on this computer** stops being read. Your provider session is not touched.
+- **A Hub source**: the Hub stops collecting it and deletes its history and the provider session it kept. To follow it again, you sign in to the account again.
+- **Readings from another computer** are deleted from the Hub. If that computer still sends them, they come back: stop sending from there first.
 
 ## Alerts
 
 Zanryo sends alerts to a **Discord webhook** or a **Telegram bot**. Open **Notifications** and choose who sends them:
 
-- **Cet ordinateur** (this computer): for local readings. It is off by default and works only while Zanryo is running, including from the tray.
-- **Votre Hub** (your Hub): for the readings in your Hub space. It keeps working when your computer is off. The same settings are in **Hub → Alertes**.
+- **This computer**: for local readings. It is off by default and works only while Zanryo is running, including from the tray.
+- **Your Hub**: for the readings in your Hub space. It keeps working when your computer is off. The same settings are in **Hub → Alerts**.
 
 Then:
 
 1. Add a destination. For Discord, create a webhook in the channel settings, under Integrations. For Telegram, create a bot with BotFather and get the chat ID; the bot must be able to write there.
 2. Choose the threshold. The default is 80% **used**.
 3. For each source, keep the global threshold, set a custom one, or turn its alerts off.
-4. On this computer, turn monitoring on.
+4. On this computer, turn standby on.
 
-**Tester la destination** (test the destination) sends one real test message. Saving settings never sends anything.
+**Test destination** sends one real test message. Saving settings never sends anything.
 
 If the same destination is configured on both this computer and the Hub for synced readings, check that only one of them is in charge.
 
-**Illustrated Discord cards** are optional and only available with a Hub that includes the renderer. Choose **Carte illustrée Accord** in the Hub alert settings. Telegram alerts, recovery messages and the destination test do not use these cards. See the [renderer guide](../hub/renderer/README.md) to install it.
+**Illustrated Discord cards** are optional and only available with a Hub that includes the renderer. Choose **Illustrated Accord card** in the Hub alert settings. Telegram alerts, recovery messages and the destination test do not use these cards. See the [renderer guide](../hub/renderer/README.md) to install it.
 
 ## Settings
 
-In **Réglages** (settings) you can:
+**Settings** fits on one screen:
 
-- show quotas as **Barres** (bars) or **Anneaux** (rings);
-- choose whether closing the window keeps Zanryo in the tray;
-- set the local collection interval (5 to 1,440 minutes, 15 by default) and timeout (1 to 60 seconds, 20 by default);
-- manage the Hub synchronization queue;
-- export or import your configuration.
+- **Language**: Auto (follows the system), Français or English.
+- **Gauges**: bars or rings, everywhere in Zanryo.
+- Whether closing the window keeps Zanryo in the tray.
+- **Read quotas every** 5 to 1,440 minutes (15 by default), and give up a reading after 1 to 60 seconds (20 by default), for sources on this computer.
+- **Export** and **Import…** your configuration.
 
-An export never contains keys, history or identities. An import replaces your configuration after a preview: it removes the Hub key, local readings, the queue and local alert destinations, and leaves sources and the Hub disabled.
+**Export** writes a `zanryo-config-<date>.json` file to your Downloads folder. A **Last export** block then shows the file and its folder, with **Show in folder** and a button to copy its path. An export never contains keys, history or identities.
+
+**Import…** shows a summary before replacing anything. It removes the Hub key, local readings, the send queue and local alert destinations, and leaves sources and the Hub disabled.
+
+When local readings are waiting to be sent to an unreachable Hub, a short notice appears at the top of Settings, with a button to drop them. They stay in this computer’s history.
 
 ## Backups and updates
 
@@ -177,12 +202,13 @@ An export never contains keys, history or identities. An import replaces your co
 
 ## Troubleshooting
 
-| Problem                                      | What to check                                                                                          |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| The CLI is not found                         | Select the native executable. On Windows, `.cmd`, `.bat` and `.ps1` shims are refused.                 |
-| A reading is stale                           | The last collection failed or the reading is too old. Open the source to see the error.                 |
-| Sign-in works but no quota appears           | The provider may not expose it. This was observed with Claude Code and Grok Build.                     |
-| The Hub refuses the key (401)                | Check that the key is complete (it starts with `zry_`) and not revoked.                                |
-| HTTP is refused                              | Use HTTPS, or a localhost or private IP address with the warning accepted.                             |
-| Alerts arrive twice                          | Link the local source to its Hub source, or keep a single sender.                                      |
-| No alerts when the PC is off                 | Only the Hub can send them, for readings it collects itself.                                           |
+| Problem                            | What to check                                                                                              |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| The CLI is not found               | Select the native executable. On Windows, `.cmd`, `.bat` and `.ps1` shims are refused.                     |
+| A source shows **Stale data**      | Its readings failed for more than five minutes, or the reading is too old. Open the source to see the error. |
+| Sign-in works but no quota appears | The provider may not expose it for this account. Click **Read quotas** on the card to try again.           |
+| The Hub refuses the key (401)      | Check that the key is complete (it starts with `zry_`) and not revoked.                                    |
+| HTTP is refused                    | Use HTTPS, or a localhost or private IP address with the warning accepted.                                 |
+| Unknown sources appear             | They come from another computer that syncs to your Hub. Turn off **Show readings from my other computers**, or delete them. |
+| Alerts arrive twice                | Link the local source to its Hub source, or keep a single sender.                                          |
+| No alerts when the PC is off       | Only the Hub can send them, for readings it collects itself.                                               |

@@ -7,6 +7,7 @@ export type GaugeStyle = 'bars' | 'rings';
 
 const GAUGE_KEY = 'zanryo.ui.gauge-style';
 const HIDDEN_KEY = 'zanryo.ui.hidden-windows';
+const OTHERS_KEY = 'zanryo.ui.other-desktops';
 
 function readHidden(raw: string | null): string[] {
   try {
@@ -40,6 +41,14 @@ class Prefs {
   hidden = $state<string[]>(readHidden(read(HIDDEN_KEY)));
   hiddenSet = $derived(new Set(this.hidden));
 
+  /** Relevés envoyés au Hub par d’autres ordinateurs : masqués tant qu’on ne les demande pas. */
+  otherDesktops = $state(read(OTHERS_KEY) === '1');
+
+  setOtherDesktops(shown: boolean): void {
+    this.otherDesktops = shown;
+    write(OTHERS_KEY, shown ? '1' : '0');
+  }
+
   setGauge(style: GaugeStyle): void {
     this.gauge = style;
     write(GAUGE_KEY, style);
@@ -64,6 +73,7 @@ class Prefs {
       addEventListener('storage', (event) => {
         if (event.key === GAUGE_KEY) this.gauge = event.newValue === 'rings' ? 'rings' : 'bars';
         if (event.key === HIDDEN_KEY) this.hidden = readHidden(event.newValue);
+        if (event.key === OTHERS_KEY) this.otherDesktops = event.newValue === '1';
       });
     } catch {
       /* hors navigateur : pas de synchronisation, sans conséquence */

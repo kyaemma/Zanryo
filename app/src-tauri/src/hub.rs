@@ -607,6 +607,16 @@ impl Hub {
             .await?;
         result.checked(provider)
     }
+    /// Supprime une source de l’espace : historique, réglages et, pour une source gérée, son profil.
+    pub async fn delete_source(&self, key: &str, id: &str, cancel: &CancellationToken) -> Result<()> {
+        if !valid_id(id) {
+            return Err("ID de source Hub invalide.".into());
+        }
+        let _: serde_json::Value = self
+            .request(key, Method::DELETE, &format!("/v1/sources/{id}"), None, 200, cancel)
+            .await?;
+        Ok(())
+    }
     pub async fn managed_detail(
         &self,
         key: &str,
@@ -776,6 +786,9 @@ impl Hub {
                 404 => return Err("Hub 404 : source introuvable.".into()),
                 408 => return Err("Hub 408 : délai dépassé ; réessayez plus tard.".into()),
                 429 => return Err("Hub 429 : trop de requêtes ; réessayez plus tard.".into()),
+                409 if path.starts_with("/v1/sources/") => {
+                    return Err("Une connexion ou une lecture est en cours pour cette source : réessayez dans un instant.".into());
+                }
                 409 => {
                     if path.starts_with("/v1/provider-sources/") && path.ends_with("/login") {
                         let mut bytes = Vec::new();

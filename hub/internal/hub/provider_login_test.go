@@ -121,6 +121,11 @@ exit 0
 	if err != nil || x.Enabled {
 		t.Fatal("login improperly enabled collection", err)
 	}
+	// The first read runs before "succeeded", without waiting for Desktop. This
+	// stub has no quota to give: the failure is recorded on the source instead.
+	if d, err := svc.managedDetail(space, "agy-test"); err != nil || d.LastAttempt == "" || d.Error == "" || d.Ready {
+		t.Fatalf("first read not recorded after login: %+v %v", d, err)
+	}
 	if _, err = s.createProvider(c, space, "cancel-test", "Agy cancel", "antigravity"); err != nil {
 		t.Fatal(err)
 	}

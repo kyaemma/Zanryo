@@ -2,6 +2,7 @@
   import type { QuotaSource } from '$lib/model';
   import { prefs } from '$lib/prefs.svelte';
   import { windowChoices } from '$lib/visibility';
+  import { tr } from '$lib/i18n.svelte';
 
   /** Une ligne par fenêtre mesurée de la source : cochée = affichée. */
   let { source }: { source: QuotaSource } = $props();
@@ -9,9 +10,9 @@
 </script>
 
 {#if choices.length === 0}
-  <p class="faint small">Aucune fenêtre mesurée pour l’instant : elles apparaîtront ici après la première lecture.</p>
+  <p class="faint small">{tr('Aucune fenêtre mesurée pour l’instant : elles apparaîtront ici après la première lecture.', 'No window measured yet: they will appear here after the first reading.')}</p>
 {:else}
-  <ul class="choices" aria-label={`Fenêtres affichées pour ${source.label}`}>
+  <ul class="choices" aria-label={tr(`Fenêtres affichées pour ${source.label}`, `Windows shown for ${source.label}`)}>
     {#each choices as choice (choice.id)}
       <li>
         <label class:off={prefs.hiddenSet.has(choice.id)}>

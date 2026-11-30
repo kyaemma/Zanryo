@@ -2,6 +2,7 @@
   import { backend, type SourceView } from '$lib/backend';
   import { app } from '$lib/store.svelte';
   import { ago, clock } from '$lib/format';
+  import { tr } from '$lib/i18n.svelte';
   import { localSources } from '$lib/model';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -58,15 +59,15 @@
     if (!labelDirty) return;
     if (!labelValid) {
       label = view.source.label;
-      app.fail('Le libellé doit contenir entre 1 et 120 octets.');
+      app.fail(tr('Le libellé doit contenir entre 1 et 120 octets.', 'The label must be between 1 and 120 bytes.'));
       return;
     }
-    const done = await app.run(`source:${id}`, async () => (app.snapshot = await backend.renameSource(id, label.trim())), 'Libellé enregistré.');
+    const done = await app.run(`source:${id}`, async () => (app.snapshot = await backend.renameSource(id, label.trim())), tr('Libellé enregistré.', 'Label saved.'));
     if (!done) label = view.source.label;
   }
   const refresh = () => app.run(`refresh:${id}`, async () => (app.snapshot = await backend.refresh(id)));
   const remove = () =>
-    app.saveConfig(`remove:${id}`, (config) => (config.sources = config.sources.filter((s) => s.id !== id)), 'Source retirée.');
+    app.saveConfig(`remove:${id}`, (config) => (config.sources = config.sources.filter((s) => s.id !== id)), tr('Source retirée.', 'Source removed.'));
 </script>
 
 <article class="panel row-card" class:off={!view.source.enabled}>
@@ -75,7 +76,7 @@
     <div class="grow stack" style="gap: 4px">
       <input
         class="ghost"
-        aria-label="Libellé de la source"
+        aria-label={tr('Libellé de la source', 'Source label')}
         maxlength="120"
         bind:value={label}
         disabled={readOnly}
@@ -91,13 +92,13 @@
       <p class="faint small">
         <StageChip {stage} />
         <span aria-hidden="true">·</span>
-        {#if view.collecting}Collecte en cours…{:else}dernier essai {ago(view.last_attempt, app.now)}{/if}
-        {#if view.latest}<span aria-hidden="true">·</span> mesure du {clock(view.latest.observed_at)}{/if}
+        {#if view.collecting}{tr('Collecte en cours…', 'Collecting…')}{:else}{tr('dernier essai ', 'last try ')}{ago(view.last_attempt, app.now)}{/if}
+        {#if view.latest}<span aria-hidden="true">·</span> {tr('mesure du ', 'reading from ')}{clock(view.latest.observed_at)}{/if}
       </p>
     </div>
     <div class="row">
       <button class="btn small" type="button" disabled={!view.source.enabled || view.collecting || readOnly || app.busy[`refresh:${id}`]} onclick={refresh}>
-        <Icon name="refresh" size={14} />{view.collecting || app.busy[`refresh:${id}`] ? 'Collecte…' : 'Actualiser'}
+        <Icon name="refresh" size={14} />{view.collecting || app.busy[`refresh:${id}`] ? tr('Collecte…', 'Collecting…') : tr('Actualiser', 'Refresh')}
       </button>
     </div>
   </div>
@@ -107,19 +108,19 @@
   <div class="row spread wrap">
     <Toggle
       checked={view.source.enabled}
-      label="Surveiller cette source"
+      label={tr('Surveiller cette source', 'Monitor this source')}
       hint={view.source.enabled
-        ? 'Zanryo tente une lecture selon l’intervalle des réglages. Une source surveillée peut quand même échouer.'
-        : 'En pause : la dernière mesure est conservée, signalée comme ancienne.'}
+        ? tr('Zanryo tente une lecture selon l’intervalle des réglages. Une source surveillée peut quand même échouer.', 'Zanryo tries a reading at the interval set in Settings. A monitored source can still fail.')
+        : tr('En pause : la dernière mesure est conservée, signalée comme ancienne.', 'Paused: the last reading is kept and marked as old.')}
       disabled={readOnly || app.busy[`source:${id}`]}
-      onchange={(value) => patch((s) => (s.enabled = value), value ? 'Surveillance reprise.' : 'Surveillance en pause.')}
+      onchange={(value) => patch((s) => (s.enabled = value), value ? tr('Surveillance reprise.', 'Monitoring resumed.') : tr('Surveillance en pause.', 'Monitoring paused.'))}
     />
     <div class="row">
       <button class="btn quiet small" type="button" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
-        <span class="chev" class:open={advanced}><Icon name="chevron" size={14} /></span>Avancé
+        <span class="chev" class:open={advanced}><Icon name="chevron" size={14} /></span>{tr('Avancé', 'Advanced')}
       </button>
       <button class="btn quiet small danger" type="button" disabled={readOnly} onclick={() => (confirmRemove = true)}>
-        <Icon name="trash" size={14} />Retirer
+        <Icon name="trash" size={14} />{tr('Retirer', 'Remove')}
       </button>
     </div>
   </div>
@@ -127,32 +128,31 @@
   {#if advanced}
     <div class="advanced stack">
       {#if hubSources.length || view.source.hub_source_id}
-        <label class="field"><span class="label">Responsable des alertes pour ce compte</span>
+        <label class="field"><span class="label">{tr('Responsable des alertes pour ce compte', 'Alert owner for this account')}</span>
           <select class="input" value={view.source.hub_source_id ?? ''} disabled={readOnly || app.busy[`source:${id}`]}
-            onchange={(event) => patch((s) => { s.hub_source_id = event.currentTarget.value || null; }, 'Responsable des alertes enregistré.')}>
-            <option value="">Cet ordinateur (ou le Hub si synchronisation activée)</option>
-            {#if view.source.hub_source_id && !hubSources.some((s) => s.id === view.source.hub_source_id)}<option value={view.source.hub_source_id}>Source Hub liée — actuellement indisponible</option>{/if}
-            {#each hubSources as source}<option value={source.id}>Hub — même compte que « {source.label} »</option>{/each}
+            onchange={(event) => patch((s) => { s.hub_source_id = event.currentTarget.value || null; }, tr('Responsable des alertes enregistré.', 'Alert owner saved.'))}>
+            <option value="">{tr('Cet ordinateur (ou le Hub si synchronisation activée)', 'This computer (or the Hub if sync is on)')}</option>
+            {#if view.source.hub_source_id && !hubSources.some((s) => s.id === view.source.hub_source_id)}<option value={view.source.hub_source_id}>{tr('Source Hub liée — actuellement indisponible', 'Linked Hub source — currently unavailable')}</option>{/if}
+            {#each hubSources as source}<option value={source.id}>{tr('Hub — même compte que « ', 'Hub — same account as “')}{source.label}{tr(' »', '”')}</option>{/each}
           </select>
-          <span class="hint">Une liaison conserve la collecte locale, mais réserve les alertes au Hub et empêche une seconde synchronisation. Elle reste active si le Hub est inaccessible.</span>
+          <span class="hint">{tr('Une liaison conserve la collecte locale, mais réserve les alertes au Hub et empêche une seconde synchronisation. Elle reste active si le Hub est inaccessible.', 'A link keeps local collection, but reserves alerts for the Hub and prevents a second sync. It stays active if the Hub is unreachable.')}</span>
         </label>
       {/if}
       <p class="faint small">
-        Zanryo lit une session fournisseur <strong>déjà authentifiée</strong> ; il ne connecte aucun compte. Laissez vide pour la
-        découverte automatique et le profil de cette machine.
+        {tr('Zanryo lit une session fournisseur ', 'Zanryo reads an already signed-in provider session; ')}<strong>{tr('déjà authentifiée', 'already signed in')}</strong>{tr(' ; il ne connecte aucun compte. Laissez vide pour la découverte automatique et le profil de cette machine.', '. It does not sign in any account. Leave empty for automatic discovery and this machine’s profile.')}
       </p>
       <label class="field">
-        <span class="label">Exécutable natif (facultatif)</span>
-        <input class="input mono" bind:value={binary} placeholder="Découverte automatique" disabled={readOnly} spellcheck="false" />
-        <span class="hint">Chemin vers le vrai exécutable ; les raccourcis .cmd, .bat et .ps1 sont refusés.</span>
+        <span class="label">{tr('Exécutable natif (facultatif)', 'Native executable (optional)')}</span>
+        <input class="input mono" bind:value={binary} placeholder={tr('Découverte automatique', 'Automatic discovery')} disabled={readOnly} spellcheck="false" />
+        <span class="hint">{tr('Chemin vers le vrai exécutable ; les raccourcis .cmd, .bat et .ps1 sont refusés.', 'Path to the real executable; .cmd, .bat and .ps1 shortcuts are refused.')}</span>
       </label>
       <label class="field">
-        <span class="label">Répertoire du profil (facultatif)</span>
-        <input class="input mono" bind:value={home} placeholder="Profil de cette machine" disabled={readOnly} spellcheck="false" />
-        <span class="hint">Chemin absolu d’un profil déjà connecté.</span>
+        <span class="label">{tr('Répertoire du profil (facultatif)', 'Profile directory (optional)')}</span>
+        <input class="input mono" bind:value={home} placeholder={tr('Profil de cette machine', 'This machine’s profile')} disabled={readOnly} spellcheck="false" />
+        <span class="hint">{tr('Chemin absolu d’un profil déjà connecté.', 'Absolute path to an already signed-in profile.')}</span>
       </label>
       {#if view.identity}
-        <p class="faint small">Empreinte pseudonyme ({view.latest?.identity_kind === 'profile' ? 'profil, compte non fourni' : view.latest?.identity_kind === 'cli_cache' ? 'identité annoncée par la CLI' : 'compte'}) : <span class="mono">{view.identity.slice(0, 12)}…</span> (aucune adresse e-mail n’est conservée).</p>
+        <p class="faint small">{tr('Empreinte pseudonyme (', 'Pseudonymous fingerprint (')}{view.latest?.identity_kind === 'profile' ? tr('profil, compte non fourni', 'profile, account not provided') : view.latest?.identity_kind === 'cli_cache' ? tr('identité annoncée par la CLI', 'identity reported by the CLI') : tr('compte', 'account')}{tr(') : ', '): ')}<span class="mono">{view.identity.slice(0, 12)}…</span>{tr(' (aucune adresse e-mail n’est conservée).', ' (no email address is stored).')}</p>
       {/if}
       <div class="row">
         <button
@@ -163,9 +163,9 @@
             patch((s) => {
               s.binary = binary.trim();
               if (!s.provider || s.provider === 'codex') s.codex_home = home.trim() || null; else s.profile_dir = home.trim() || null;
-            }, 'Réglages avancés enregistrés. Actualisez pour revérifier la source.')}
+            }, tr('Réglages avancés enregistrés. Actualisez pour revérifier la source.', 'Advanced settings saved. Refresh to check the source again.'))}
         >
-          Enregistrer
+          {tr('Enregistrer', 'Save')}
         </button>
         {#if advancedDirty}
           <button
@@ -174,7 +174,7 @@
             onclick={() => {
               binary = view.source.binary;
               home = (view.source.provider && view.source.provider !== 'codex' ? view.source.profile_dir : view.source.codex_home) ?? '';
-            }}>Rétablir</button
+            }}>{tr('Rétablir', 'Revert')}</button
           >
         {/if}
       </div>
@@ -182,10 +182,9 @@
   {/if}
 </article>
 
-<ConfirmDialog bind:open={confirmRemove} title="Retirer cette source ?" confirmLabel="Retirer la source" danger onconfirm={remove}>
+<ConfirmDialog bind:open={confirmRemove} title={tr('Retirer cette source ?', 'Remove this source?')} confirmLabel={tr('Retirer la source', 'Remove source')} danger onconfirm={remove}>
   <p>
-    <strong>{view.source.label}</strong> ne sera plus collectée et sa dernière mesure disparaîtra de l’écran. L’historique local déjà
-    enregistré et votre session {providerOf(info.provider).name} ne sont pas touchés.
+    <strong>{view.source.label}</strong>{tr(' ne sera plus collectée et sa dernière mesure disparaîtra de l’écran. L’historique local déjà enregistré et votre session ', ' will no longer be collected and its last reading will disappear from the screen. The saved local history and your session with ')}{providerOf(info.provider).name}{tr(' ne sont pas touchés.', ' are not touched.')}
   </p>
 </ConfirmDialog>
 

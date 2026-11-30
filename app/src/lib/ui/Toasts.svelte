@@ -3,6 +3,7 @@
   import { app } from '$lib/store.svelte';
   import { dur } from '$lib/motion';
   import Icon from './Icon.svelte';
+  import { tr } from '$lib/i18n.svelte';
 </script>
 
 <div class="toasts">
@@ -15,7 +16,7 @@
     >
       <Icon name={toast.kind === 'bad' ? 'warn' : 'check'} size={17} />
       <p class="selectable">{toast.text}</p>
-      <button type="button" aria-label="Masquer ce message" onclick={() => app.dismiss(toast.id)}><Icon name="close" size={14} /></button>
+      <button type="button" aria-label={tr('Masquer ce message', 'Dismiss this message')} onclick={() => app.dismiss(toast.id)}><Icon name="close" size={14} /></button>
     </div>
   {/each}
 </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { clock, percent } from '$lib/format';
   import { remaining } from '$lib/gauge';
+  import { tr } from '$lib/i18n.svelte';
   import { nearestIndex, niceTicks, tickLabel, valueOf, type Gap, type ResetMark, type SeriesPoint } from '$lib/stats';
 
   /**
@@ -83,7 +84,8 @@
 
   function describe(p: SeriesPoint): string {
     const rest = remaining(p.used);
-    return `${clock(new Date(p.t).toISOString())} : ${percent(rest ?? 0)} % restant, ${percent(p.used)} % utilisé`;
+    const when = clock(new Date(p.t).toISOString());
+    return tr(`${when} : ${percent(rest ?? 0)} % restant, ${percent(p.used)} % utilisé`, `${when}: ${percent(rest ?? 0)} % left, ${percent(p.used)} % used`);
   }
 
   function move(event: PointerEvent) {
@@ -127,7 +129,7 @@
     class="plot"
     role="application"
     tabindex="0"
-    aria-label={`${label}. Flèches gauche et droite : parcourir les ${points.length} mesures.`}
+    aria-label={tr(`${label}. Flèches gauche et droite : parcourir les ${points.length} mesures.`, `${label}. Left and right arrows: browse the ${points.length} readings.`)}
     onkeydown={key}
     onfocus={() => {
       focused = true;
@@ -185,26 +187,26 @@
     </svg>
 
     {#if points.length === 0}
-      <p class="none">Aucune mesure sur cette période.</p>
+      <p class="none">{tr('Aucune mesure sur cette période.', 'No readings in this period.')}</p>
     {/if}
 
     {#if current}
       <div class="tip" class:flip class:below style:left="{tipLeft}px" style:top="{below ? y(value(current)) + 12 : y(value(current)) - 12}px" role="presentation">
         <strong>{percent(value(current))}<small>%</small></strong>
-        <span class="what">{metric === 'used' ? 'utilisé' : 'restant'}</span>
+        <span class="what">{metric === 'used' ? tr('utilisé', 'used') : tr('restant', 'left')}</span>
         <span class="when">{clock(new Date(current.t).toISOString())}</span>
-        <span class="alt">{percent(metric === 'used' ? (remaining(current.used) ?? 0) : current.used)} % {metric === 'used' ? 'restant' : 'utilisé'}</span>
-        {#if current.resetsAt}<span class="alt">Réinitialisation prévue {clock(new Date(current.resetsAt).toISOString())}</span>{/if}
+        <span class="alt">{percent(metric === 'used' ? (remaining(current.used) ?? 0) : current.used)} % {metric === 'used' ? tr('restant', 'left') : tr('utilisé', 'used')}</span>
+        {#if current.resetsAt}<span class="alt">{tr('Réinitialisation prévue', 'Resets at')} {clock(new Date(current.resetsAt).toISOString())}</span>{/if}
       </div>
     {/if}
   </div>
 
   <p class="sr" role="status" aria-live="polite">{current ? describe(current) : ''}</p>
   <p class="legend faint small" aria-hidden="true">
-    <span><i class="swatch line"></i>Mesure relevée</span>
-    <span><i class="swatch gap"></i>Pas de mesure</span>
-    {#if visibleGaps.some((g) => g.trailing)}<span><i class="swatch old"></i>Depuis la dernière mesure</span>{/if}
-    {#if visibleResets.length}<span><i class="swatch reset"></i>Échéance ou baisse relevée</span>{/if}
+    <span><i class="swatch line"></i>{tr('Mesure relevée', 'Reading taken')}</span>
+    <span><i class="swatch gap"></i>{tr('Pas de mesure', 'No reading')}</span>
+    {#if visibleGaps.some((g) => g.trailing)}<span><i class="swatch old"></i>{tr('Depuis la dernière mesure', 'Since the last reading')}</span>{/if}
+    {#if visibleResets.length}<span><i class="swatch reset"></i>{tr('Échéance ou baisse relevée', 'Reset or drop recorded')}</span>{/if}
   </p>
 </div>
 

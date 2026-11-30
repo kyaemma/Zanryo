@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { backend } from '$lib/backend';
   import { app } from '$lib/store.svelte';
+  import { tr } from '$lib/i18n.svelte';
   import { railStatus } from '$lib/model';
   import { onboarding } from '$lib/onboarding.svelte';
   import { intro } from '$lib/intro.svelte';
@@ -24,18 +25,19 @@
   let view = $state<View>('overview');
 
   // L’ordre fixe aussi les raccourcis Ctrl+1 à Ctrl+6.
-  const items: { id: View; label: string; icon: IconName; group?: string }[] = [
-    { id: 'overview', label: 'Aperçu', icon: 'overview', group: 'Quotas' },
-    { id: 'stats', label: 'Statistiques', icon: 'chart' },
-    { id: 'activity', label: 'Activité', icon: 'activity' },
-    { id: 'sources', label: 'Sources locales', icon: 'sources' },
-    { id: 'hub', label: 'Hub', icon: 'hub', group: 'Connexion' },
-    { id: 'notifications', label: 'Notifications', icon: 'bell' },
-    { id: 'settings', label: 'Réglages', icon: 'settings' },
-  ];
-  const main = items.slice(0, -1);
+  // Labels en $derived : ils suivent un changement de langue.
+  const items = $derived<{ id: View; label: string; icon: IconName; group?: string }[]>([
+    { id: 'overview', label: tr('Aperçu', 'Overview'), icon: 'overview', group: tr('Quotas', 'Quotas') },
+    { id: 'stats', label: tr('Statistiques', 'Statistics'), icon: 'chart' },
+    { id: 'activity', label: tr('Activité', 'Activity'), icon: 'activity' },
+    { id: 'sources', label: tr('Sources', 'Sources'), icon: 'sources' },
+    { id: 'hub', label: 'Hub', icon: 'hub', group: tr('Connexion', 'Connection') },
+    { id: 'notifications', label: tr('Notifications', 'Notifications'), icon: 'bell' },
+    { id: 'settings', label: tr('Réglages', 'Settings'), icon: 'settings' },
+  ]);
+  const main = $derived(items.slice(0, -1));
   const shortcuts: View[] = ['overview', 'stats', 'sources', 'hub', 'notifications', 'settings', 'activity'];
-  const settings = items[items.length - 1];
+  const settings = $derived(items[items.length - 1]);
 
   const snapshot = $derived(app.snapshot);
   // Ce que le pied de navigation dit : ce qui est activé, pas si les chiffres sont récents.
@@ -123,7 +125,7 @@
     {/snippet}
 
     {#if snapshot || app.loadError}
-    <nav class="rail" aria-label="Navigation principale">
+    <nav class="rail" aria-label={tr('Navigation principale', 'Main navigation')}>
       <ul class="main">
         {#each main as item (item.id)}
           {@render entry(item)}
@@ -135,8 +137,8 @@
           {@render entry(settings)}
         </ul>
       {#if status}
-        <div class="status" aria-label="Sources suivies et connexion">
-          <p title={status.local}><Icon name="sources" size={14} /><span>{status.local}</span></p>
+        <div class="status" aria-label={tr('Sources suivies et connexion', 'Tracked sources and connection')}>
+          {#if status.local}<p title={status.local}><Icon name="sources" size={14} /><span>{status.local}</span></p>{/if}
           <p class={status.hubState} title={status.hub}><Icon name="hub" size={14} /><span>{status.hub}</span></p>
         </div>
       {/if}
@@ -150,7 +152,7 @@
           {#if snapshot.storage_error}
             <p class="callout bad selectable banner" role="alert">
               <Icon name="warn" size={16} />
-              <span>{snapshot.storage_error} Les données existantes sont conservées.</span>
+              <span>{snapshot.storage_error}{tr(' Les données existantes sont conservées.', ' Existing data is kept.')}</span>
             </p>
           {/if}
           {#key view}
@@ -160,9 +162,9 @@
               {:else if view === 'stats'}
                 <Stats {go} />
               {:else if view === 'sources'}
-                <Sources />
+                <Sources {go} />
               {:else if view === 'hub'}
-                <Hub />
+                <Hub {go} />
               {:else if view === 'notifications'}
                 <Notifications {go} />
               {:else if view === 'activity'}
@@ -174,19 +176,19 @@
           {/key}
         {:else if app.loadError}
           <div class="panel unavailable stack">
-            <span class="eyebrow">{app.native ? 'Backend indisponible' : 'Aperçu navigateur'}</span>
-            <h1>{app.native ? 'Impossible de lire les données' : 'Ouvrez Zanryo dans l’application'}</h1>
+            <span class="eyebrow">{app.native ? tr('Backend indisponible', 'Backend unavailable') : tr('Aperçu navigateur', 'Browser preview')}</span>
+            <h1>{app.native ? tr('Impossible de lire les données', 'Cannot read the data') : tr('Ouvrez Zanryo dans l’application', 'Open Zanryo in the app')}</h1>
             <p class="muted selectable">{app.loadError}</p>
             {#if !app.native}
               <p class="faint small">
-                Cette page n’affiche volontairement aucune donnée fictive : lancez <span class="mono">bun run tauri dev</span> ou l’application installée pour voir vos vrais quotas.
+                {tr('Cette page n’affiche volontairement aucune donnée fictive : lancez ', 'This page deliberately shows no fake data: run ')}<span class="mono">bun run tauri dev</span>{tr(' ou l’application installée pour voir vos vrais quotas.', ' or the installed app to see your real quotas.')}
               </p>
             {:else}
-              <div class="row"><button class="btn primary" type="button" onclick={() => app.reload()}><Icon name="refresh" size={15} />Réessayer</button></div>
+              <div class="row"><button class="btn primary" type="button" onclick={() => app.reload()}><Icon name="refresh" size={15} />{tr('Réessayer', 'Retry')}</button></div>
             {/if}
           </div>
         {:else}
-          <p class="muted loading"><Icon name="refresh" size={16} /> Connexion au backend natif…</p>
+          <p class="muted loading"><Icon name="refresh" size={16} />{tr(' Connexion au backend natif…', ' Connecting to the native backend…')}</p>
         {/if}
       </div>
     </main>

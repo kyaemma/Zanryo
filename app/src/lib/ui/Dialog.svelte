@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   let {
     open = $bindable(false),
@@ -38,7 +39,7 @@
     <div class="sheet">
       <header>
         <h2 id={titleId}>{title}</h2>
-        <button class="x" type="button" aria-label="Fermer" onclick={() => el?.close()}>
+        <button class="x" type="button" aria-label={tr('Fermer', 'Close')} onclick={() => el?.close()}>
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" /></svg>
         </button>
       </header>

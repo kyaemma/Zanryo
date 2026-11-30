@@ -1,4 +1,5 @@
 import type { Delivery, NotificationDestination } from './backend';
+import { tr } from './i18n.svelte';
 
 /** Mirrors the native validation for immediate feedback. Rust remains authoritative. */
 export const validDiscord = (value: string): boolean => !/\s/.test(value) && /^https:\/\/discord\.com\/api\/webhooks\/[0-9]{1,32}\/[A-Za-z0-9_-]{1,256}$/.test(value) && value.length <= 2048;
@@ -11,5 +12,11 @@ export function waitSeconds(destination: Pick<NotificationDestination, 'next_tes
   return Math.max(0, Math.ceil((Math.max(until, ...dates) - now) / 1000));
 }
 export function resultLabel(result: Delivery): string {
-  return ({ sent: 'Envoi accepté', failed: 'Envoi non confirmé', rate_limited: 'En attente', unavailable: 'Test indisponible', not_configured: 'Destination absente' })[result.status];
+  return ({
+    sent: tr('Envoi accepté', 'Delivery accepted'),
+    failed: tr('Envoi non confirmé', 'Delivery not confirmed'),
+    rate_limited: tr('En attente', 'Waiting'),
+    unavailable: tr('Test indisponible', 'Test unavailable'),
+    not_configured: tr('Destination absente', 'No destination'),
+  })[result.status];
 }

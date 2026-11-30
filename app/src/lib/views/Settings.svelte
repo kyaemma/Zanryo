@@ -1,23 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { backend, type Config } from '$lib/backend';
+  import { backend, type Config, type ExportedFile } from '$lib/backend';
   import { app } from '$lib/store.svelte';
-  import { plural } from '$lib/format';
+  import { ago, plural } from '$lib/format';
   import { prefs, type GaugeStyle } from '$lib/prefs.svelte';
+  import { i18n, tr, type LocaleChoice } from '$lib/i18n.svelte';
   import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
-  import ProviderMark from '$lib/ui/ProviderMark.svelte';
-  import WindowPicker from '$lib/ui/WindowPicker.svelte';
-  import { hubConfigured, localSources, remoteSources } from '$lib/model';
-  import { hiddenCount } from '$lib/visibility';
 
+  /** Réglages en lignes courtes : un intitulé, sa commande. Les choix par source vivent sur leurs cartes. */
   const snapshot = $derived(app.snapshot!);
   const readOnly = $derived(snapshot.read_only);
-  // Sources qui ont déjà des fenêtres mesurées : les autres n’ont encore rien à trier.
-  const measured = $derived(
-    [...localSources(snapshot), ...(hubConfigured(snapshot) ? remoteSources(snapshot) : [])].filter((s) => s.gauges.length > 0),
-  );
 
   const savedInterval = $derived(snapshot.config.interval_minutes);
   const savedTimeout = $derived(snapshot.config.timeout_seconds);
@@ -31,10 +25,15 @@
   const timeoutOk = $derived(Number.isInteger(timeout) && timeout >= 1 && timeout <= 60);
   const collectDirty = $derived(interval !== savedInterval || timeout !== savedTimeout);
 
-  const gaugeModes: { id: GaugeStyle; label: string; hint: string }[] = [
-    { id: 'bars', label: 'Barres', hint: 'Fines et lisibles : le pourcentage restant en grand, la barre dessous.' },
-    { id: 'rings', label: 'Anneaux', hint: 'Les jauges circulaires, avec le pourcentage restant au centre.' },
+  const languages: { id: LocaleChoice; label: string }[] = [
+    { id: 'auto', label: 'Auto' },
+    { id: 'fr', label: 'Français' },
+    { id: 'en', label: 'English' },
   ];
+  const gaugeModes = $derived<{ id: GaugeStyle; label: string }[]>([
+    { id: 'bars', label: tr('Barres', 'Bars') },
+    { id: 'rings', label: tr('Anneaux', 'Rings') },
+  ]);
 
   let version = $state('');
   onMount(() => {
@@ -49,41 +48,53 @@
         config.interval_minutes = interval;
         config.timeout_seconds = timeout;
       },
-      'Réglages de collecte enregistrés.',
+      tr('Collecte enregistrée.', 'Collection saved.'),
     );
   };
 
-  // ——— File de synchronisation ———
+  // ——— Envois au Hub en attente : n’apparaît que s’il y en a ———
   let confirmQueue = $state(false);
   const clearQueue = () =>
-    app.run('queue', async () => (app.snapshot = await backend.clearPending()), 'File abandonnée ; l’historique local est conservé.');
+    app.run('queue', async () => (app.snapshot = await backend.clearPending()), tr('Envois abandonnés ; l’historique local est conservé.', 'Pending sends given up; the local history is kept.'));
 
-  // ——— Export / import ———
-  let exported = $state('');
-  let transfer = $state('');
-  let preview = $state<Config | null>(null);
-  let previewText = $state('');
-  let confirmImport = $state(false);
+  // ——— Export / import : un fichier, un aperçu avant de remplacer ———
   let fileInput = $state<HTMLInputElement>();
+  let importText = $state('');
+  let preview = $state<Config | null>(null);
+  let confirmImport = $state(false);
 
-  const doExport = async () => {
-    const result = await app.run('export', () => backend.exportConfig(), 'Export prêt, sans aucun secret.');
-    if (result) exported = result.value;
-  };
-  function download() {
-    const url = URL.createObjectURL(new Blob([exported], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'zanryo-config-v1.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-  async function copyExport() {
+  // Dernier export, gardé sur cet ordinateur pour retrouver le fichier.
+  const LAST_EXPORT = 'zanryo.ui.last-export';
+  type LastExport = ExportedFile & { at: string };
+  function readLast(): LastExport | null {
     try {
-      await navigator.clipboard.writeText(exported);
-      app.notify('JSON copié.');
+      const value = JSON.parse(localStorage.getItem(LAST_EXPORT) ?? 'null');
+      return value && typeof value.path === 'string' && typeof value.name === 'string' ? value : null;
     } catch {
-      app.fail('Copie impossible : sélectionnez le texte à la main.');
+      return null;
+    }
+  }
+  let last = $state<LastExport | null>(readLast());
+
+  async function doExport() {
+    const result = await app.run('export', () => backend.exportConfigFile());
+    if (!result) return;
+    last = { ...result.value, at: new Date().toISOString() };
+    try {
+      localStorage.setItem(LAST_EXPORT, JSON.stringify(last));
+    } catch {
+      /* le bloc reste affiché jusqu’à la fermeture */
+    }
+    app.notify(tr(`Exporté dans ${result.value.folder}`, `Exported to ${result.value.folder}`));
+  }
+  const reveal = () => last && app.run('reveal', () => backend.revealExport(last!.path));
+  async function copyPath() {
+    if (!last) return;
+    try {
+      await navigator.clipboard.writeText(last.path);
+      app.notify(tr('Chemin copié.', 'Path copied.'));
+    } catch {
+      app.fail(tr('Copie impossible : sélectionnez le chemin à la main.', 'Copy failed: select the path by hand.'));
     }
   }
   async function pickFile(event: Event) {
@@ -91,411 +102,335 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    if (file.size > 128 * 1024) return app.fail('Fichier trop volumineux (128 Kio maximum).');
-    transfer = await file.text();
-    preview = null;
-  }
-  async function check() {
-    const text = transfer;
+    if (file.size > 128 * 1024) return app.fail(tr('Fichier trop volumineux (128 Kio maximum).', 'File too large (128 KiB maximum).'));
+    const text = await file.text();
     const result = await app.run('preview', () => backend.previewImport(text));
-    if (result) {
-      preview = result.value;
-      previewText = text;
-    } else preview = null;
+    if (!result) return;
+    importText = text;
+    preview = result.value;
+    confirmImport = true;
   }
-  const doImport = async () => {
-    const result = await app.run(
+  async function doImport() {
+    const text = importText;
+    await app.run(
       'import',
-      async () => (app.snapshot = await backend.importConfig(previewText, true)),
-      'Configuration importée. Sources et Hub sont désactivés ; la clé est à saisir de nouveau.',
+      async () => (app.snapshot = await backend.importConfig(text, true)),
+      tr('Configuration importée. Sources et Hub sont désactivés ; la clé est à saisir de nouveau.', 'Configuration imported. Sources and Hub are turned off; the key must be entered again.'),
     );
-    if (result) {
-      preview = null;
-      transfer = '';
-      previewText = '';
-    }
-  };
+    preview = null;
+    importText = '';
+  }
 </script>
 
 <div class="stack page">
   <header class="stack" style="gap: 4px">
-    <span class="eyebrow">Réglages</span>
-    <h1>Préférences et données</h1>
+    <span class="eyebrow">{tr('Réglages', 'Settings')}</span>
+    <h1>{tr('Préférences', 'Preferences')}</h1>
   </header>
 
   {#if readOnly}
     <p class="callout bad" role="alert">
       <Icon name="warn" size={16} />
-      <span>Le stockage est en lecture seule : aucune modification n’est possible. {snapshot.storage_error ?? 'Réparez ou sauvegardez le fichier de données, puis relancez Zanryo.'}</span>
+      <span>{tr('Stockage en lecture seule : aucune modification possible. ', 'Storage is read-only: no changes are possible. ')}{snapshot.storage_error ?? tr('Réparez ou sauvegardez le fichier de données, puis relancez Zanryo.', 'Repair or back up the data file, then restart Zanryo.')}</span>
     </p>
   {/if}
 
-  <section class="panel stack" aria-labelledby="st-look">
-    <div class="stack" style="gap: 3px">
-      <h2 id="st-look">Affichage des quotas</h2>
-      <p class="faint small">Forme des jauges, pour les sources locales comme pour celles du Hub. Réglage visuel, conservé sur cet ordinateur.</p>
-    </div>
-    <div class="modes" role="radiogroup" aria-label="Forme des jauges">
-      {#each gaugeModes as mode (mode.id)}
-        <label class="mode" class:on={prefs.gauge === mode.id}>
-          <input type="radio" name="gauge-style" value={mode.id} checked={prefs.gauge === mode.id} onchange={() => prefs.setGauge(mode.id)} />
-          <span class="demo" aria-hidden="true">
-            {#if mode.id === 'bars'}
-              <i class="b b1"></i><i class="b b2"></i>
-            {:else}
-              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="15" class="t" /><circle cx="20" cy="20" r="15" class="a" transform="rotate(-90 20 20)" /></svg>
-            {/if}
-          </span>
-          <span class="mt">
-            <strong>{mode.label}</strong>
-            <span class="faint small">{mode.hint}</span>
-          </span>
-          <span class="dot" aria-hidden="true"></span>
-        </label>
-      {/each}
-    </div>
-  </section>
-
-  <section class="panel stack" aria-labelledby="st-windows">
-    <div class="stack" style="gap: 3px">
-      <h2 id="st-windows">Fenêtres affichées</h2>
-      <p class="faint small">
-        Gardez seulement les quotas qui vous intéressent, dans l’aperçu comme dans la zone de notification. Réglage
-        visuel, conservé sur cet ordinateur : la collecte, les statistiques et les alertes ne changent pas.
-      </p>
-    </div>
-    {#if measured.length === 0}
-      <p class="faint small">Aucune fenêtre mesurée pour l’instant : elles apparaîtront ici après une première lecture.</p>
-    {:else}
-      <ul class="win-sources">
-        {#each measured as source (source.key)}
-          <li>
-            <div class="win-head">
-              <ProviderMark provider={source.provider} size={26} />
-              <strong>{source.label}</strong>
-              {#if source.origin !== 'local'}<span class="faint small">Hub</span>{/if}
-              <span class="grow"></span>
-              {#if hiddenCount(source, prefs.hiddenSet) > 0}
-                <button class="btn quiet small" type="button" onclick={() => prefs.showAllWindows(source.key)}>Tout afficher</button>
-              {/if}
-            </div>
-            <WindowPicker {source} />
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </section>
-
-  <section class="panel stack" aria-labelledby="st-tray">
-    <div class="stack" style="gap: 3px">
-      <h2 id="st-tray">Fenêtre et zone de notification</h2>
-      <p class="faint small">
-        {#if snapshot.ui.tray_available}
-          {snapshot.ui.tray_popover
-            ? 'Un clic sur l’icône de Zanryo ouvre un résumé de vos sources ; un clic droit propose « Ouvrir Zanryo » et « Quitter Zanryo ».'
-            : 'Le menu de l’icône propose « Ouvrir Zanryo » et « Quitter Zanryo ». Le résumé en mini-fenêtre n’est pas proposé sur ce système.'}
-        {:else}
-          L’icône de la zone de notification n’a pas pu être créée : fermer la fenêtre quitte donc Zanryo.
+  {#if snapshot.pending_count > 0 || snapshot.sync_error}
+    <!-- La file d’envoi n’a d’intérêt que lorsqu’elle bloque : elle s’affiche seulement alors. -->
+    <section class="panel queue" aria-label={tr('Envois au Hub en attente', 'Pending sends to the Hub')}>
+      <Icon name="warn" size={16} />
+      <p class="grow small">
+        {#if snapshot.pending_count > 0}
+          <strong>{plural(snapshot.pending_count, tr('mesure locale attend', 'local reading is waiting'), tr('mesures locales attendent', 'local readings are waiting'))}{tr(' d’être envoyée', ' to be sent')}{snapshot.pending_count > 1 ? tr('s', '') : ''}{tr(' au Hub.', ' to the Hub.')}</strong>
         {/if}
+        <span class="muted selectable">{snapshot.sync_error ?? tr('Zanryo réessaie tout seul dès que le Hub répond.', 'Zanryo retries on its own as soon as the Hub responds.')}</span>
       </p>
+      {#if snapshot.pending_count > 0}
+        <button class="btn small" type="button" disabled={snapshot.hub_busy || readOnly || app.busy['queue']} onclick={() => (confirmQueue = true)}>{tr('Abandonner', 'Give up')}</button>
+      {/if}
+    </section>
+  {/if}
+
+  <section class="panel group" aria-labelledby="st-app">
+    <h2 id="st-app">{tr('Application', 'Application')}</h2>
+    <div class="line">
+      <span class="what"><strong>{tr('Langue', 'Language')}</strong><span class="faint small">{tr('Auto suit la langue du système.', 'Auto follows the system language.')}</span></span>
+      <div class="seg" role="radiogroup" aria-label={tr('Langue', 'Language')}>
+        {#each languages as lang (lang.id)}
+          <label class:on={i18n.choice === lang.id}>
+            <input type="radio" name="ui-language" value={lang.id} checked={i18n.choice === lang.id} onchange={() => i18n.set(lang.id)} />
+            {lang.label}
+          </label>
+        {/each}
+      </div>
     </div>
-    <Toggle
-      checked={snapshot.ui.close_to_tray && snapshot.ui.tray_available}
-      label="Fermer la fenêtre réduit Zanryo dans la zone de notification"
-      hint={snapshot.ui.close_to_tray && snapshot.ui.tray_available
-        ? 'La collecte continue en arrière-plan. Pour arrêter Zanryo : clic droit sur l’icône, puis « Quitter Zanryo ».'
-        : 'Fermer la fenêtre quitte Zanryo et arrête la collecte. Réduire la fenêtre (–) ne l’arrête jamais.'}
-      disabled={!snapshot.ui.tray_available || app.busy['close-to-tray']}
-      onchange={(value) => app.run('close-to-tray', async () => (app.snapshot = await backend.setCloseToTray(value)))}
-    />
-    {#if snapshot.ui.tray_available && !snapshot.ui.tray_popover}
-      <p class="faint small">Comportement non vérifié sur ce système : certains bureaux Linux n’affichent pas les icônes de notification. Gardez-le désactivé si l’icône reste invisible.</p>
-    {/if}
+    <div class="line">
+      <span class="what"><strong>{tr('Jauges', 'Gauges')}</strong><span class="faint small">{tr('Forme des quotas, partout dans Zanryo.', 'How quotas are drawn, everywhere in Zanryo.')}</span></span>
+      <div class="seg" role="radiogroup" aria-label={tr('Forme des jauges', 'Gauge style')}>
+        {#each gaugeModes as mode (mode.id)}
+          <label class:on={prefs.gauge === mode.id}>
+            <input type="radio" name="gauge-style" value={mode.id} checked={prefs.gauge === mode.id} onchange={() => prefs.setGauge(mode.id)} />
+            {#if mode.id === 'bars'}<span class="glyph bars" aria-hidden="true"><i></i><i></i></span>{:else}<span class="glyph ring" aria-hidden="true"></span>{/if}
+            {mode.label}
+          </label>
+        {/each}
+      </div>
+    </div>
+    <div class="line">
+      <Toggle
+        checked={snapshot.ui.close_to_tray && snapshot.ui.tray_available}
+        label={tr('Fermer la fenêtre garde Zanryo dans la zone de notification', 'Closing the window keeps Zanryo in the notification area')}
+        hint={snapshot.ui.tray_available
+          ? tr('La collecte continue. Pour quitter : clic droit sur l’icône, « Quitter Zanryo ».', 'Collection continues. To quit: right-click the icon, “Quit Zanryo”.')
+          : tr('Icône de notification indisponible sur ce système : fermer la fenêtre quitte Zanryo.', 'The notification icon is unavailable on this system: closing the window quits Zanryo.')}
+        disabled={!snapshot.ui.tray_available || app.busy['close-to-tray']}
+        onchange={(value) => app.run('close-to-tray', async () => (app.snapshot = await backend.setCloseToTray(value)))}
+      />
+    </div>
   </section>
 
-  <form class="panel stack" onsubmit={saveCollect}>
-    <div class="stack" style="gap: 3px">
-      <h2>Collecte locale</h2>
-      <p class="faint small">Appliquée par le planificateur natif, y compris fenêtre réduite. Une mesure de plus de deux intervalles passe en « Données anciennes ».</p>
+  <form class="panel group" aria-labelledby="st-collect" onsubmit={saveCollect}>
+    <h2 id="st-collect">{tr('Collecte sur ce PC', 'Collection on this PC')}</h2>
+    <div class="line">
+      <label class="what" for="st-interval"><strong>{tr('Lire les quotas toutes les', 'Read quotas every')}</strong><span class="faint small">{tr('De 5 à 1 440 minutes.', 'From 5 to 1,440 minutes.')}</span></label>
+      <span class="unit"><input id="st-interval" class="input" type="number" min="5" max="1440" step="1" bind:value={interval} disabled={readOnly} required /><span class="u">min</span></span>
     </div>
-    <div class="pair">
-      <label class="field">
-        <span class="label">Intervalle (minutes)</span>
-        <input class="input" type="number" min="5" max="1440" step="1" bind:value={interval} disabled={readOnly} required />
-        <span class="hint">Entre 5 et 1 440. Par défaut 15.</span>
-      </label>
-      <label class="field">
-        <span class="label">Délai maximal (secondes)</span>
-        <input class="input" type="number" min="1" max="60" step="1" bind:value={timeout} disabled={readOnly} required />
-        <span class="hint">Entre 1 et 60. Par défaut 20.</span>
-      </label>
+    <div class="line">
+      <label class="what" for="st-timeout"><strong>{tr('Abandonner une lecture après', 'Give up a reading after')}</strong><span class="faint small">{tr('De 1 à 60 secondes.', 'From 1 to 60 seconds.')}</span></label>
+      <span class="unit"><input id="st-timeout" class="input" type="number" min="1" max="60" step="1" bind:value={timeout} disabled={readOnly} required /><span class="u">s</span></span>
     </div>
-    <div class="row">
-      <button class="btn primary" disabled={!collectDirty || !intervalOk || !timeoutOk || readOnly || app.busy['collect']}>Enregistrer</button>
-    </div>
+    {#if collectDirty}
+      <div class="line end">
+        <button class="btn quiet small" type="button" onclick={() => ((interval = savedInterval), (timeout = savedTimeout))}>{tr('Annuler', 'Cancel')}</button>
+        <button class="btn primary small" disabled={!intervalOk || !timeoutOk || readOnly || app.busy['collect']}>{tr('Enregistrer', 'Save')}</button>
+      </div>
+    {/if}
   </form>
 
-  <section class="panel stack" aria-labelledby="st-sync">
-    <div class="stack" style="gap: 3px">
-      <h2 id="st-sync">File de synchronisation vers le Hub</h2>
-      <p class="faint small">Les mesures locales à transmettre au Hub, réessayées avec la même identité et une attente croissante.</p>
-    </div>
-    <p>
-      {#if snapshot.pending_count === 0}
-        <strong>Aucune mesure en attente.</strong>
-      {:else}
-        <strong>{plural(snapshot.pending_count, 'mesure en attente', 'mesures en attente')}</strong>{#if snapshot.blocked_count}, dont {plural(snapshot.blocked_count, 'bloquée', 'bloquées')}{/if}.
-      {/if}
-      <span class="faint small"> · {plural(snapshot.history_count, 'mesure locale conservée', 'mesures locales conservées')} (30 jours, 1 000 au plus).</span>
-    </p>
-    {#if snapshot.sync_error}
-      <p class="callout warn selectable"><Icon name="warn" size={16} /><span>{snapshot.sync_error}</span></p>
-    {/if}
-    {#if snapshot.pending_count > 0}
+  <section class="panel group" aria-labelledby="st-data">
+    <h2 id="st-data">{tr('Configuration', 'Configuration')}</h2>
+    <div class="line">
+      <span class="what"><strong>{tr('Sauvegarder ou transférer', 'Back up or transfer')}</strong><span class="faint small">{tr('Sources, réglages et adresse du Hub, dans un fichier JSON. Jamais de clé ni d’historique.', 'Sources, settings and Hub address, in a JSON file. Never a key or history.')}</span></span>
       <div class="row">
-        <button class="btn danger" type="button" disabled={snapshot.hub_busy || readOnly || app.busy['queue']} onclick={() => (confirmQueue = true)}>Abandonner la file…</button>
-      </div>
-    {/if}
-  </section>
-
-  <section class="panel stack" aria-labelledby="st-move">
-    <div class="stack" style="gap: 3px">
-      <h2 id="st-move">Exporter et importer la configuration</h2>
-      <p class="faint small">Sources, libellés, intervalle, délai et adresse du Hub. Jamais de clé, d’historique, d’identité ni de coffre.</p>
-    </div>
-
-    <div class="stack" style="gap: 10px">
-      <h3>Exporter</h3>
-      <div class="row wrap">
-        <button class="btn" type="button" disabled={app.busy['export']} onclick={doExport}>Préparer l’export</button>
-        {#if exported}
-          <button class="btn" type="button" onclick={download}>Télécharger le JSON</button>
-          <button class="btn quiet" type="button" onclick={copyExport}><Icon name="copy" size={14} />Copier</button>
-        {/if}
-      </div>
-      {#if exported}
-        <textarea class="input mono" readonly rows="7" aria-label="Configuration exportée" value={exported}></textarea>
-      {/if}
-    </div>
-
-    <div class="stack sep" style="gap: 10px">
-      <h3>Importer</h3>
-      <p class="faint small">Vous verrez un aperçu avant tout remplacement.</p>
-      <div class="row wrap">
+        <button class="btn small" type="button" disabled={app.busy['export']} onclick={doExport}><Icon name="download" size={14} />{tr('Exporter', 'Export')}</button>
         <input bind:this={fileInput} type="file" accept=".json,application/json" hidden onchange={pickFile} />
-        <button class="btn" type="button" disabled={readOnly} onclick={() => fileInput?.click()}>Choisir un fichier…</button>
-        <span class="faint small">ou collez le JSON :</span>
+        <button class="btn small" type="button" disabled={readOnly || app.busy['preview']} onclick={() => fileInput?.click()}>{tr('Importer…', 'Import…')}</button>
       </div>
-      <textarea
-        class="input mono"
-        rows="5"
-        bind:value={transfer}
-        oninput={() => (preview = null)}
-        disabled={readOnly}
-        spellcheck="false"
-        aria-label="JSON à importer"
-        placeholder={'{ "version": 1, … }'}
-      ></textarea>
-      <div class="row">
-        <button class="btn primary" type="button" disabled={!transfer.trim() || readOnly || app.busy['preview']} onclick={check}>Vérifier avant d’importer</button>
-      </div>
-
-      {#if preview}
-        <div class="preview stack">
-          <p>
-            <strong>Aperçu valide :</strong>
-            {plural(preview.sources.length, 'source', 'sources')}, collecte toutes les {preview.interval_minutes} min, délai {preview.timeout_seconds} s, Hub {preview.hub.url || 'absent'}.
-          </p>
-          {#if preview.sources.length}
-            <ul>
-              {#each preview.sources as source (source.id)}
-                <li class="selectable"><strong>{source.label}</strong> <span class="faint">· {source.binary || 'binaire : découverte automatique'} · {source.codex_home || 'profil de la machine'}</span></li>
-              {/each}
-            </ul>
-          {/if}
-          <p class="callout warn">
-            <Icon name="warn" size={16} />
-            <span>L’import <strong>désactive toutes les sources et le Hub</strong> jusqu’à réactivation volontaire, oublie la clé du Hub et retire mesures et file locales. Adaptez les chemins s’ils viennent d’un autre système.</span>
-          </p>
-          <div class="row">
-            <button class="btn danger solid" type="button" disabled={transfer !== previewText || app.busy['import']} onclick={() => (confirmImport = true)}>Remplacer ma configuration…</button>
-            <button class="btn quiet" type="button" onclick={() => (preview = null)}>Annuler</button>
-          </div>
-        </div>
-      {/if}
     </div>
+    {#if last}
+      <!-- N’existe qu’après un premier export : où est parti le fichier, et comment le retrouver. -->
+      <div class="export">
+        <span class="file" aria-hidden="true"><Icon name="file" size={18} /></span>
+        <div class="what">
+          <span class="faint small">{tr('Dernier export · ', 'Last export · ')}{ago(last.at, app.now)}</span>
+          <strong class="mono selectable name">{last.name}</strong>
+          <span class="faint small mono selectable path" title={last.path}>{last.folder}</span>
+        </div>
+        <div class="row">
+          <button class="btn small" type="button" onclick={reveal}><Icon name="folder" size={14} />{tr('Afficher dans le dossier', 'Show in folder')}</button>
+          <button class="btn quiet small" type="button" aria-label={tr('Copier le chemin du fichier', 'Copy the file path')} title={tr('Copier le chemin', 'Copy path')} onclick={copyPath}><Icon name="copy" size={14} /></button>
+        </div>
+      </div>
+    {/if}
   </section>
 
-  <p class="faint small about">Zanryo Desktop {version && `v${version}`} · Open source · Les notifications natives et la zone de notification ne font pas encore partie de cette version.</p>
+  <p class="faint small about">Zanryo Desktop{version ? ` v${version}` : ''} · {tr('open source', 'open source')}</p>
 </div>
 
-<ConfirmDialog bind:open={confirmQueue} title="Abandonner la file de synchronisation ?" confirmLabel="Abandonner la file" danger busy={app.busy['queue']} onconfirm={clearQueue}>
-  <p>{plural(snapshot.pending_count, 'mesure ne sera', 'mesures ne seront')} jamais envoyée{snapshot.pending_count > 1 ? 's' : ''} au Hub. Les mesures locales et l’historique restent intacts ; seules les futures collectes seront transmises.</p>
+<ConfirmDialog bind:open={confirmQueue} title={tr('Abandonner les envois en attente ?', 'Give up pending sends?')} confirmLabel={tr('Abandonner', 'Give up')} danger onconfirm={clearQueue}>
+  <p>{tr('Ces mesures ne seront pas envoyées au Hub. Elles restent dans l’historique de ce PC.', 'These readings will not be sent to the Hub. They stay in this PC’s history.')}</p>
 </ConfirmDialog>
 
-<ConfirmDialog bind:open={confirmImport} title="Remplacer toute la configuration ?" confirmLabel="Confirmer le remplacement" danger busy={app.busy['import']} onconfirm={doImport}>
-  <p>La configuration actuelle sera remplacée par celle du fichier. Toutes les sources et le Hub seront désactivés ; la clé du Hub, les mesures et la file locales seront retirées.</p>
-  <p>Cette action ne peut pas être annulée, mais vous pouvez exporter la configuration actuelle avant.</p>
+<ConfirmDialog bind:open={confirmImport} title={tr('Remplacer la configuration ?', 'Replace the configuration?')} confirmLabel={tr('Remplacer', 'Replace')} danger busy={!!app.busy['import']} onconfirm={doImport}>
+  {#if preview}
+    <p>
+      {plural(preview.sources.length, tr('source', 'source'), tr('sources', 'sources'))}{tr(', lecture toutes les ', ', reading every ')}{preview.interval_minutes}{tr(' min, Hub', ' min, Hub')}
+      <span class="selectable">{preview.hub.url || tr('absent', 'none')}</span>.
+    </p>
+    <p class="muted small">{tr('Tout est désactivé jusqu’à réactivation, la clé du Hub est à saisir de nouveau et les mesures locales sont effacées.', 'Everything stays off until re-enabled, the Hub key must be entered again, and local readings are erased.')}</p>
+  {/if}
 </ConfirmDialog>
 
 <style>
-  .win-sources {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .win-sources li {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px 0;
-    border-top: 1px solid var(--line);
-  }
-  .win-sources li:first-child {
-    border-top: 0;
-    padding-top: 4px;
-  }
-  .win-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 30px;
-  }
   .page {
-    gap: 22px;
+    gap: 18px;
+    max-width: 760px;
   }
-  .pair {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 16px;
+  .group {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 20px;
   }
-  .modes {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 12px;
+  .group h2 {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin: 12px 0 2px;
   }
-  .mode {
-    position: relative;
+  /* Une ligne = un réglage : intitulé à gauche, commande à droite, filet entre deux. */
+  .line {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 14px 16px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--line);
-    background: var(--field);
-    cursor: pointer;
-    transition:
-      border-color 0.14s,
-      background 0.14s;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 13px 0;
+    border-top: 1px solid var(--line);
+    flex-wrap: wrap;
   }
-  .mode:hover {
-    border-color: var(--line-2);
-    background: var(--surface-2);
+  .group h2 + .line {
+    border-top: 0;
   }
-  .mode.on {
-    border-color: var(--accent-line);
-    background: var(--accent-wash);
+  .line.end {
+    justify-content: flex-end;
+    gap: 8px;
   }
-  .mode:has(input:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .mode input {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
-  }
-  .dot {
-    flex: none;
-    margin-left: auto;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    border: 1.5px solid var(--line-2);
-    transition:
-      border-color 0.14s,
-      background 0.14s;
-  }
-  .mode.on .dot {
-    border-color: var(--accent);
-    background: radial-gradient(circle, var(--accent) 0 38%, transparent 42%);
-  }
-  .mt {
+  .what {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    flex: 1 1 260px;
   }
-  /* Aperçus abstraits : aucune valeur, juste la forme. */
-  .demo {
-    flex: none;
-    width: 64px;
-    height: 44px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 9px;
+  .what strong {
+    font-weight: 600;
+    font-size: 13.5px;
   }
-  .b {
-    display: block;
-    height: 5px;
-    border-radius: 1px;
-    background: var(--line);
-    position: relative;
-    overflow: hidden;
-  }
-  .b::after {
-    content: '';
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: var(--w);
-    background: var(--text-2);
-  }
-  .b1 {
-    --w: 78%;
-  }
-  .b2 {
-    --w: 42%;
-  }
-  .demo svg {
-    width: 44px;
-    height: 44px;
-    margin-inline: auto;
-  }
-  .demo circle {
-    fill: none;
-    stroke-width: 4.5;
-  }
-  .demo .t {
-    stroke: var(--line);
-  }
-  .demo .a {
-    stroke: var(--text-2);
-    stroke-dasharray: 66 95;
-  }
-  .sep {
-    padding-top: 18px;
-    border-top: 1px solid var(--line);
-  }
-  .preview {
-    padding: 16px 18px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--line-2);
-    background: var(--field);
-    gap: 12px;
-  }
-  .preview ul {
-    margin: 0;
-    padding-left: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  .unit {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-2);
     font-size: 13px;
   }
+  .unit .u {
+    width: 24px;
+  }
+  .unit .input {
+    width: 84px;
+    text-align: right;
+  }
+  .seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--field);
+  }
+  .seg label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 13px;
+    border-radius: 4px;
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .seg label.on {
+    background: var(--surface-2);
+    color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .seg label:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .seg input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+  }
+  .glyph.bars {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 16px;
+  }
+  .glyph.bars i {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .glyph.bars i + i {
+    width: 60%;
+    opacity: 0.6;
+  }
+  .glyph.ring {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 3px solid var(--line-2);
+    border-top-color: var(--accent);
+    border-right-color: var(--accent);
+  }
+  .export {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--field);
+    flex-wrap: wrap;
+    animation: rise 0.3s var(--ease);
+  }
+  .export .file {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--accent-hi);
+    background: var(--accent-wash);
+  }
+  .export .what {
+    flex: 1 1 220px;
+  }
+  .export .name {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .export .path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  .queue {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
+  }
+  .queue > :global(svg) {
+    color: var(--warn);
+    flex: none;
+  }
+  .queue p {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
   .about {
-    text-align: center;
-    padding-bottom: 8px;
+    margin: 0 2px;
   }
 </style>

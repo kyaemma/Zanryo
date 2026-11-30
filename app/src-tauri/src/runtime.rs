@@ -519,6 +519,21 @@ impl Runtime {
     }
     /// Local display alias for a Hub source; `None` (or the original label) restores the original.
     /// The Hub itself is never renamed and other devices keep seeing its own label.
+    /// Après suppression d’une source sur le Hub : son nom local et les liens « même compte » disparaissent.
+    pub async fn forget_hub_source(&self, source_id: &str) -> Result<()> {
+        let mut s = self.state.lock().await;
+        let mut next = s.data.clone();
+        next.hub_aliases.retain(|a| a.source_id != source_id);
+        for source in &mut next.config.sources {
+            if source.hub_source_id.as_deref() == Some(source_id) {
+                source.hub_source_id = None;
+            }
+        }
+        if next.hub_aliases == s.data.hub_aliases && next.config.sources == s.data.config.sources {
+            return Ok(());
+        }
+        self.commit(&mut s, next)
+    }
     pub async fn set_hub_alias(&self, source_id: &str, label: Option<&str>) -> Result<()> {
         if !valid_id(source_id) {
             return Err("ID de source Hub invalide.".into());

@@ -5,6 +5,7 @@
   import type { Stage } from '$lib/sourceState';
   import { app } from '$lib/store.svelte';
   import Icon from './Icon.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   /**
    * Message d’état d’une source et sa prochaine action. « Rechercher la CLI » relance la vraie
@@ -35,24 +36,26 @@
     {#if stage.message}<p>{stage.message}</p>{/if}
     {#if notFound}
       <p class="again">
-        Toujours introuvable. Si vous venez d’installer {providerOf(source.provider).cli}, redémarrez Zanryo pour qu’il la voie&nbsp;; sinon indiquez
-        son chemin dans les options avancées de la source.
+        {tr(
+          `Toujours introuvable. Si vous venez d’installer ${providerOf(source.provider).cli}, redémarrez Zanryo pour qu’il la voie ; sinon indiquez son chemin dans les options avancées de la source.`,
+          `Still not found. If you just installed ${providerOf(source.provider).cli}, restart Zanryo so it can see it; otherwise, enter its path in the advanced options of the source.`
+        )}
       </p>
     {/if}
     {#if (local && stage.action) || stage.technical}
       <div class="actions">
         {#if local && stage.action === 'detect'}
           <button class="btn small" type="button" disabled={blocked} onclick={detect}>
-            <Icon name="refresh" size={14} />{app.busy[`detect:${source.id}`] ? 'Recherche…' : 'Rechercher la CLI'}
+            <Icon name="refresh" size={14} />{app.busy[`detect:${source.id}`] ? tr('Recherche…', 'Searching…') : tr('Rechercher la CLI', 'Look for the CLI')}
           </button>
         {:else if local && stage.action === 'retry'}
           <button class="btn small" type="button" disabled={blocked} onclick={retry}>
-            <Icon name="refresh" size={14} />{busy ? 'Lecture…' : 'Réessayer'}
+            <Icon name="refresh" size={14} />{busy ? tr('Lecture…', 'Reading…') : tr('Réessayer', 'Try again')}
           </button>
         {/if}
         {#if stage.technical}
           <details>
-            <summary>Détails techniques</summary>
+            <summary>{tr('Détails techniques', 'Technical details')}</summary>
             <p>{stage.technical.help}</p>
             <code class="selectable">{stage.technical.code}</code>
           </details>

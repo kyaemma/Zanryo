@@ -5,7 +5,7 @@ Les nouvelles sources Claude Code Desktop et Hub utilisent la CLI native Anthrop
 ## Connexion
 
 - Sur cet ordinateur, installez Claude Code puis lancez `claude auth login --claudeai` dans un terminal. Le profil par défaut suffit. Pour un profil dédié, donnez le même `CLAUDE_CONFIG_DIR` au terminal et à la source Zanryo.
-- Sur le Hub, créez la source depuis Desktop, puis exécutez la commande affichée avec le compte système du Hub dans son terminal ou via SSH. Ouvrez le lien de la CLI dans votre navigateur. Si elle affiche une invite de saisie, collez le code du navigateur directement dans le terminal de Claude Code. Revenez dans Desktop pour tester la collecte. Les identifiants restent dans le profil géré par la CLI sur le Hub. [Authentification à distance dans Claude Code](https://code.claude.com/docs/en/troubleshoot-install#oauth-login-fails-in-wsl2-ssh-or-containers)
+- Sur le Hub, ajoutez la source depuis Desktop (**Sources → Mon Hub**). Le Hub lance `claude auth login --claudeai` dans le profil géré ; ouvrez le lien depuis la carte, autorisez Claude, puis collez dans la carte le code à usage unique fourni par le navigateur. Le Hub lit les quotas dès l’autorisation. Les identifiants restent dans le profil géré par le Hub.
 
 ## Collecte structurée
 

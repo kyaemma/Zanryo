@@ -340,10 +340,11 @@ fn open_popover(app: &AppHandle, icon: Rect) {
     }
 }
 
-/// Windows 11 rounds the popover like its own flyouts and drops the grey 1 px frame it draws
+/// Windows 11 rounds the window like its own flyouts and drops the grey 1 px frame it draws
 /// around undecorated windows; the native shadow stays. Older Windows ignores both attributes.
+/// Used for the popover and the main window.
 #[cfg(windows)]
-fn round_corners(window: &tauri::WebviewWindow) {
+pub fn round_corners(window: &tauri::WebviewWindow) {
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
         DwmSetWindowAttribute,
@@ -371,7 +372,7 @@ fn round_corners(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(not(windows))]
-fn round_corners(_: &tauri::WebviewWindow) {}
+pub fn round_corners(_: &tauri::WebviewWindow) {}
 
 /// The popover page calls this once mounted: the window is then shown with its content ready.
 pub fn ready(app: &AppHandle) {

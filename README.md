@@ -29,9 +29,9 @@ Zanryo answers one question: **how much of your AI subscription is left, and whe
 It follows your quota windows (5 hours, 7 days, and so on), keeps their history and can alert you on Discord or Telegram before you run out. An old reading is marked as stale, and a missing one is never turned into a zero.
 
 <p align="center">
-  <img src="docs/validation/complete-20261110/overview-real-quotas.png" alt="Zanryo Desktop overview showing quotas collected by a Hub for several providers" width="900">
+  <img src="docs/images/overview.webp" alt="Zanryo Desktop overview: Codex and Claude read on this computer, Claude, Antigravity and Grok Build collected by a Hub" width="900">
   <br>
-  <sub>Sources collected by a test Hub. The interface is currently in French.</sub>
+  <sub>Example sources. The interface is available in English and French.</sub>
 </p>
 
 ## Desktop and Hub
@@ -84,20 +84,21 @@ Zanryo asks each provider’s CLI for your subscription limits, without running 
 
 ## Highlights
 
-- Remaining quota and reset countdown for each window, as bars or rings.
+- Remaining quota and reset countdown for each window, as bars or rings, local and Hub sources side by side.
+- Add a source to your Hub in a few clicks from Desktop: the Hub installs the CLI, you sign in once, and it reads the quotas on its own from then on.
 - Statistics and an activity timeline built from real readings.
 - Discord and Telegram alerts, with a threshold for each source.
 - A self-hosted Hub with private spaces by access key: no accounts, no Zanryo cloud.
-- Optional illustrated alert cards for Discord.
+- An interface in English and French, and optional illustrated alert cards for Discord.
 
 ## Providers
 
-| Provider        | Status (as of November 10, 2026)                                    |
-| --------------- | ------------------------------------------------------------------- |
-| **Codex**       | ✅ Working                                                          |
-| **Antigravity** | ✅ Working through the Hub; local Windows collection not verified   |
-| **Claude Code** | 🧪 Experimental: no usable quota on the tested account              |
-| **Grok Build**  | 🧪 Experimental: no quota percentage in the Hub response            |
+| Provider        | Status (as of November 30, 2026)                               |
+| --------------- | -------------------------------------------------------------- |
+| **Codex**       | ✅ Working, on Desktop and through the Hub                     |
+| **Claude Code** | ✅ Working, on Desktop and through the Hub                     |
+| **Antigravity** | ✅ Working through the Hub; local Windows collection not verified |
+| **Grok Build**  | ✅ Working through the Hub (included weekly quota)             |
 
 These collectors rely on CLI interfaces that can change. [Proofs and limits](docs/complete-provider-proofs.md).
 
@@ -107,7 +108,7 @@ Your data stays on your computer and on the Hub you host. Provider session files
 
 ## Status
 
-Zanryo is in **early development**. There are no prebuilt releases yet, so you build it from source. Windows is the tested desktop platform, the Linux app is not validated yet, and macOS is not supported. Interfaces and storage formats may still change.
+Zanryo is in **early development**. There are no prebuilt releases yet, so you build it from source (`bun run tauri build --bundles nsis` gives a Windows installer). Windows is the tested desktop platform, the Linux app is not validated yet, and macOS is not supported. Interfaces and storage formats may still change.
 
 ## Documentation
 

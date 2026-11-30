@@ -110,7 +110,7 @@ describe('résumé de l’aperçu', () => {
     const down = snapshot({ remote: { ...snapshot().remote, error: 'Hub indisponible' } });
     assert.equal(railStatus(down).hub, 'Hub injoignable');
     const none = snapshot({ sources: [], has_hub_key: false });
-    assert.deepEqual(railStatus(none), { local: 'Aucune source locale', hub: 'Hub non connecté', hubState: 'off' });
+    assert.deepEqual(railStatus(none), { local: '', hub: 'Hub non connecté', hubState: 'off' });
     const paused = snapshot({ sources: [view('a', 'A'), view('b', 'B', {}, false), view('c', 'C', {}, false)] });
     assert.equal(railStatus(paused).local, '1 source locale · 2 en pause');
     assert.equal(railStatus(snapshot({ sources: [view('b', 'B', {}, false)] })).local, '1 source locale en pause');

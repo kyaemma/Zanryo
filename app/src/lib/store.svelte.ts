@@ -1,4 +1,6 @@
 import { backend, type Config, type Snapshot } from './backend';
+import { tr } from './i18n.svelte';
+import { translateError } from './backendErrors';
 
 export interface Toast {
   id: number;
@@ -11,9 +13,9 @@ const isNative = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 
 /** Les rejets IPC sont des chaînes françaises assainies ; tout le reste reçoit un message neutre. */
 function message(e: unknown): string {
-  if (typeof e === 'string') return e;
-  if (e instanceof Error && e.message) return e.message;
-  return 'Opération impossible.';
+  if (typeof e === 'string') return translateError(e);
+  if (e instanceof Error && e.message) return translateError(e.message);
+  return tr('Opération impossible.', 'Operation failed.');
 }
 
 class App {
@@ -36,7 +38,7 @@ class App {
    */
   start({ poll = true }: { poll?: boolean } = {}): () => void {
     if (!this.native) {
-      this.loadError = 'Le backend natif n’est pas disponible dans un navigateur.';
+      this.loadError = tr('Le backend natif n’est pas disponible dans un navigateur.', 'The native backend is not available in a browser.');
       return () => {};
     }
     let disposed = false;
@@ -115,7 +117,7 @@ class App {
       (await this.run(
         key,
         async () => {
-          if (!this.snapshot) throw 'Backend indisponible.';
+          if (!this.snapshot) throw tr('Backend indisponible.', 'Backend unavailable.');
           const config = structuredClone($state.snapshot(this.snapshot.config));
           change(config);
           this.snapshot = await backend.saveConfig(config);

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
   import Logo from '$lib/ui/Logo.svelte';
+  import { tr } from '$lib/i18n.svelte';
   import OnboardHub from './OnboardHub.svelte';
   import OnboardLocal from './OnboardLocal.svelte';
 
@@ -12,24 +13,24 @@
 
   // Deux façons de faire de même valeur : les deux collectent et alertent. Seule différence réelle,
   // ce qui se passe quand ce PC est éteint. Aucune n’est présentée comme une version réduite.
-  const choices: { path: Path; icon: IconName; title: string; text: string; gets: string[]; needs: string }[] = [
+  const choices = $derived<{ path: Path; icon: IconName; title: string; text: string; gets: string[]; needs: string }[]>([
     {
       path: 'local',
       icon: 'desktop',
-      title: 'Sur cet ordinateur',
-      text: 'Zanryo lit les CLI connectées ici et vous alerte tant qu’il tourne, même réduit dans la zone de notification.',
-      gets: ['Alertes', 'Collecte automatique'],
-      needs: 'Rien à installer',
+      title: tr('Sur cet ordinateur', 'On this computer'),
+      text: tr('Zanryo lit les CLI connectées ici et vous alerte tant qu’il tourne, même réduit dans la zone de notification.', 'Zanryo reads the CLIs signed in here and alerts you while it runs, even minimized to the notification area.'),
+      gets: [tr('Alertes', 'Alerts'), tr('Collecte automatique', 'Automatic collection')],
+      needs: tr('Rien à installer', 'Nothing to install'),
     },
     {
       path: 'hub',
       icon: 'hub',
-      title: 'Avec un Hub',
-      text: 'Votre Hub auto-hébergé collecte aussi lorsque ce PC est éteint, et prépare les CLI pour vous.',
-      gets: ['Alertes', 'Collecte même PC éteint'],
-      needs: 'Serveur requis',
+      title: tr('Avec un Hub', 'With a Hub'),
+      text: tr('Votre Hub auto-hébergé collecte aussi lorsque ce PC est éteint, et prépare les CLI pour vous.', 'Your self-hosted Hub also collects when this PC is off, and prepares the CLIs for you.'),
+      gets: [tr('Alertes', 'Alerts'), tr('Collecte même PC éteint', 'Collection even when this PC is off')],
+      needs: tr('Serveur requis', 'Server required'),
     },
-  ];
+  ]);
 </script>
 
 <div class="onboard">
@@ -44,8 +45,8 @@
         {#if path === 'choose'}
           <section class="choose" aria-labelledby="ob-choose">
             <div class="title">
-              <h1 id="ob-choose">Comment voulez-vous suivre vos quotas&nbsp;?</h1>
-              <p class="muted">Les deux surveillent vos quotas et vous alertent. Vous pourrez passer de l’un à l’autre, ou combiner les deux, à tout moment.</p>
+              <h1 id="ob-choose">{tr('Comment voulez-vous suivre vos quotas', 'How do you want to track your quotas')}&nbsp;?</h1>
+              <p class="muted">{tr('Les deux surveillent vos quotas et vous alertent. Vous pourrez passer de l’un à l’autre, ou combiner les deux, à tout moment.', 'Both watch your quotas and alert you. You can switch between them, or combine them, at any time.')}</p>
             </div>
 
             <div class="choices">
@@ -63,7 +64,7 @@
               {/each}
             </div>
 
-            <button class="btn quiet later" type="button" onclick={finish}>Passer pour l’instant</button>
+            <button class="btn quiet later" type="button" onclick={finish}>{tr('Passer pour l’instant', 'Skip for now')}</button>
           </section>
         {:else if path === 'local'}
           <OnboardLocal back={() => (path = 'choose')} {finish} other={() => (path = 'hub')} />

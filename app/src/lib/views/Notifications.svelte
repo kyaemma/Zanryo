@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
+  import { tr } from '$lib/i18n.svelte';
   import type { View } from '$lib/nav';
   import Icon from '$lib/ui/Icon.svelte';
   import NotificationSettings from './NotificationSettings.svelte';
@@ -19,10 +20,10 @@
 </script>
 
 <div class="stack page">
-  <header><span class="eyebrow">Notifications</span><h1>Gardez une longueur d’avance.</h1><p class="muted">Vos quotas évoluent. Choisissez où recevoir le signal.</p></header>
-  <div class="emitters" role="tablist" aria-label="Émetteur des notifications" tabindex="-1" onkeydown={switchKey}>
-    <button class:active={scope === 'desktop'} role="tab" id="emitter-desktop" aria-selected={scope === 'desktop'} aria-controls="notification-panel" tabindex={scope === 'desktop' ? 0 : -1} type="button" onclick={() => scope = 'desktop'}><Icon name="desktop" size={20} /><span><strong>Cet ordinateur</strong><small>Sources locales · Zanryo ouvert</small></span><i class:on={active} title={active ? 'Veille activée' : 'Veille en pause'}></i></button>
-    <button class:active={scope === 'hub'} role="tab" id="emitter-hub" aria-selected={scope === 'hub'} aria-controls="notification-panel" tabindex={scope === 'hub' ? 0 : -1} type="button" onclick={() => scope = 'hub'}><Icon name="hub" size={20} /><span><strong>Votre Hub</strong><small>À distance · même PC éteint</small></span><i class:on={connected} title={connected ? 'Hub configuré' : 'Hub non connecté'}></i></button>
+  <header><span class="eyebrow">Notifications</span><h1>{tr('Gardez une longueur d’avance.', 'Stay one step ahead.')}</h1><p class="muted">{tr('Vos quotas évoluent. Choisissez où recevoir le signal.', 'Your quotas change. Choose where to receive the signal.')}</p></header>
+  <div class="emitters" role="tablist" aria-label={tr('Émetteur des notifications', 'Notification sender')} tabindex="-1" onkeydown={switchKey}>
+    <button class:active={scope === 'desktop'} role="tab" id="emitter-desktop" aria-selected={scope === 'desktop'} aria-controls="notification-panel" tabindex={scope === 'desktop' ? 0 : -1} type="button" onclick={() => scope = 'desktop'}><Icon name="desktop" size={20} /><span><strong>{tr('Cet ordinateur', 'This computer')}</strong><small>{tr('Sources locales · Zanryo ouvert', 'Local sources · Zanryo open')}</small></span><i class:on={active} title={active ? tr('Veille activée', 'Standby on') : tr('Veille en pause', 'Standby paused')}></i></button>
+    <button class:active={scope === 'hub'} role="tab" id="emitter-hub" aria-selected={scope === 'hub'} aria-controls="notification-panel" tabindex={scope === 'hub' ? 0 : -1} type="button" onclick={() => scope = 'hub'}><Icon name="hub" size={20} /><span><strong>{tr('Votre Hub', 'Your Hub')}</strong><small>{tr('À distance · même PC éteint', 'Remote · even when this PC is off')}</small></span><i class:on={connected} title={connected ? tr('Hub configuré', 'Hub configured') : tr('Hub non connecté', 'Hub not connected')}></i></button>
   </div>
   <div id="notification-panel" role="tabpanel" aria-labelledby={`emitter-${scope}`}>
     {#key scope}<NotificationSettings {scope} connect={() => go('hub')} />{/key}

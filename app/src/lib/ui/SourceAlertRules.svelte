@@ -8,6 +8,7 @@
   import Dialog from './Dialog.svelte';
   import Icon from './Icon.svelte';
   import ProviderMark from './ProviderMark.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   let { scope, threshold, supported = false }: { scope: 'desktop' | 'hub'; threshold: number; supported?: boolean } = $props();
   const id = $props.id();
@@ -75,54 +76,54 @@
     await app.run(`source-rule-${scope}`, async () => {
       if (local) app.snapshot = await backend.setSourceAlertRule(sourceId, next);
       else remoteRules = await backend.setHubSourceAlertRule(sourceId, next);
-    }, 'Règle enregistrée. Aucun message envoyé.');
+    }, tr('Règle enregistrée. Aucun message envoyé.', 'Rule saved. No message sent.'));
   }
 </script>
 
 <section class="panel rules" aria-labelledby={`${id}-heading`} aria-busy={loading || busy}>
   <div class="heading">
     <span class="heading-icon"><Icon name="bell" size={18} /></span>
-    <div><h2 id={`${id}-heading`}>À chaque source son rythme</h2><p class="faint small">Une source, une règle. Chaque fenêtre est évaluée séparément.</p></div>
+    <div><h2 id={`${id}-heading`}>{tr('À chaque source son rythme', 'Each source, its own rhythm')}</h2><p class="faint small">{tr('Une source, une règle. Chaque fenêtre est évaluée séparément.', 'One source, one rule. Each window is checked separately.')}</p></div>
   </div>
   {#if !local && !supported}
-    <div class="state"><Icon name="info" size={18} /><p>Ce Hub ne propose pas les règles par source. Son seuil global de {percent(threshold)} % reste applicable ; une mise à jour du Hub est nécessaire.</p></div>
+    <div class="state"><Icon name="info" size={18} /><p>{tr(`Ce Hub ne propose pas les règles par source. Son seuil global de ${percent(threshold)} % reste applicable ; une mise à jour du Hub est nécessaire.`, `This Hub does not offer per-source rules. Its global threshold of ${percent(threshold)} % still applies; a Hub update is needed.`)}</p></div>
   {:else if loading}
-    <div class="state" role="status"><Icon name="refresh" size={18} /><p>Lecture des règles du Hub…</p></div>
+    <div class="state" role="status"><Icon name="refresh" size={18} /><p>{tr('Lecture des règles du Hub…', 'Reading the Hub rules…')}</p></div>
   {:else if problem}
-    <p class="callout warn" role="alert">{problem}</p><div><button class="btn small" type="button" onclick={load}>Relire les règles</button></div>
+    <p class="callout warn" role="alert">{problem}</p><div><button class="btn small" type="button" onclick={load}>{tr('Relire les règles', 'Reload rules')}</button></div>
   {:else if !source}
-    <div class="state"><Icon name="sources" size={20} /><p>Ajoutez une source pour personnaliser son seuil. Le seuil global reste la règle par défaut.</p></div>
+    <div class="state"><Icon name="sources" size={20} /><p>{tr('Ajoutez une source pour personnaliser son seuil. Le seuil global reste la règle par défaut.', 'Add a source to customize its threshold. The global threshold stays the default rule.')}</p></div>
   {:else}
     {@const provider = providerOf(source.provider)}
     <div class="source-card">
-      <button bind:this={trigger} class="source-trigger" type="button" aria-haspopup="dialog" aria-expanded={choosing} aria-label={`Choisir la source, actuellement ${source.label}`} disabled={busy} onclick={openPicker}>
+      <button bind:this={trigger} class="source-trigger" type="button" aria-haspopup="dialog" aria-expanded={choosing} aria-label={tr(`Choisir la source, actuellement ${source.label}`, `Choose source, currently ${source.label}`)} disabled={busy} onclick={openPicker}>
         <ProviderMark provider={source.provider} size={40} />
         <span class="identity"><span class="provider">{provider.name}{#if provider.maker !== provider.name}<span aria-hidden="true"> / </span>{provider.maker}{/if}</span><strong>{source.label}</strong><span class="origin"><Icon name={source.origin === 'hub' ? 'hub' : 'desktop'} size={12} />{alertOrigin(source)}</span></span>
-        <span class="change">Changer<Icon name="chevron" size={15} /></span>
+        <span class="change">{tr('Changer', 'Change')}<Icon name="chevron" size={15} /></span>
       </button>
       <div class="windows">
-        <span class="windows-label">Fenêtres connues</span>
+        <span class="windows-label">{tr('Fenêtres connues', 'Known windows')}</span>
         {#if windows.length}
-          <ul aria-label="Fenêtres connues de la source">{#each windows as window (window.key)}<li title={window.detail}><span>{window.label}</span>{#if windows.some(other => other.key !== window.key && other.label === window.label)}<small>{window.detail}</small>{/if}</li>{/each}</ul>
-        {:else}<span class="faint small">Aucune fenêtre reçue pour le moment.</span>{/if}
-        {#if source.hubLabel}<p class="faint small">Nom sur le Hub : {source.hubLabel}</p>{/if}
+          <ul aria-label={tr('Fenêtres connues de la source', 'Known windows for this source')}>{#each windows as window (window.key)}<li title={window.detail}><span>{window.label}</span>{#if windows.some(other => other.key !== window.key && other.label === window.label)}<small>{window.detail}</small>{/if}</li>{/each}</ul>
+        {:else}<span class="faint small">{tr('Aucune fenêtre reçue pour le moment.', 'No window received yet.')}</span>{/if}
+        {#if source.hubLabel}<p class="faint small">{tr(`Nom sur le Hub : ${source.hubLabel}`, `Name on the Hub: ${source.hubLabel}`)}</p>{/if}
       </div>
     </div>
 
     <fieldset class="policies" disabled={busy || readOnly} aria-describedby={`${id}-scope`}>
-      <legend>Politique pour toute la source</legend>
+      <legend>{tr('Politique pour toute la source', 'Policy for the whole source')}</legend>
       <div class="policy-grid">
         <label class="policy" class:chosen={mode === 'inherit'}>
           <input type="radio" name={`${id}-policy`} value="inherit" bind:group={mode} />
-          <span class="policy-title">Seuil global</span><strong class="policy-value">{percent(threshold)}<small> %</small></strong><span class="policy-detail">Hérité des réglages {local ? 'Desktop' : 'du Hub'}.</span>
+          <span class="policy-title">{tr('Seuil global', 'Global threshold')}</span><strong class="policy-value">{percent(threshold)}<small> %</small></strong><span class="policy-detail">{tr(`Hérité des réglages ${local ? 'Desktop' : 'du Hub'}.`, `Inherited from ${local ? 'Desktop' : 'the Hub'} settings.`)}</span>
         </label>
         <label class="policy" class:chosen={mode === 'custom'}>
           <input type="radio" name={`${id}-policy`} value="custom" bind:group={mode} />
-          <span class="policy-title">Personnalisé</span><strong class="policy-value">{mode === 'custom' ? valid ? percent(value!) : '—' : savedMode === 'custom' ? percent(savedValue) : 'Au choix'}{#if mode === 'custom' ? valid : savedMode === 'custom'}<small> %</small>{/if}</strong><span class="policy-detail">Un seuil propre à cette source.</span>
+          <span class="policy-title">{tr('Personnalisé', 'Custom')}</span><strong class="policy-value">{mode === 'custom' ? valid ? percent(value!) : '—' : savedMode === 'custom' ? percent(savedValue) : tr('Au choix', 'Your choice')}{#if mode === 'custom' ? valid : savedMode === 'custom'}<small> %</small>{/if}</strong><span class="policy-detail">{tr('Un seuil propre à cette source.', 'A threshold specific to this source.')}</span>
         </label>
         <label class="policy" class:chosen={mode === 'mute'}>
           <input type="radio" name={`${id}-policy`} value="mute" bind:group={mode} />
-          <span class="policy-title">Désactivées</span><strong class="policy-value quiet-value">Aucun envoi</strong><span class="policy-detail">Collecte et chronologie conservées.</span>
+          <span class="policy-title">{tr('Désactivées', 'Disabled')}</span><strong class="policy-value quiet-value">{tr('Aucun envoi', 'No alerts')}</strong><span class="policy-detail">{tr('Collecte et chronologie conservées.', 'Collection and timeline kept.')}</span>
         </label>
       </div>
     </fieldset>
@@ -130,35 +131,35 @@
     <div class="behavior" class:muted-rule={mode === 'mute'}>
       {#if mode === 'custom'}
         <div class="custom-control">
-          <label class="field" for={`${id}-value`}><span class="label">Alerter à partir de</span><span class="number"><input id={`${id}-value`} class="input" type="number" min="0.5" max="100" step="0.5" bind:value={value} disabled={busy || readOnly} aria-invalid={!valid} aria-describedby={`${id}-scope ${!valid ? `${id}-invalid` : ''}`} /><span>% utilisé</span></span></label>
-          <span class="margin faint small">{valid ? `${percent(100 - value!)} % de marge restante` : ''}</span>
+          <label class="field" for={`${id}-value`}><span class="label">{tr('Alerter à partir de', 'Alert at')}</span><span class="number"><input id={`${id}-value`} class="input" type="number" min="0.5" max="100" step="0.5" bind:value={value} disabled={busy || readOnly} aria-invalid={!valid} aria-describedby={`${id}-scope ${!valid ? `${id}-invalid` : ''}`} /><span>{tr('% utilisé', '% used')}</span></span></label>
+          <span class="margin faint small">{valid ? tr(`${percent(100 - value!)} % de marge restante`, `${percent(100 - value!)} % headroom left`) : ''}</span>
         </div>
-        {#if !valid}<p id={`${id}-invalid`} class="invalid small" role="alert">Choisissez un seuil supérieur à 0 et inférieur ou égal à 100 %.</p>{/if}
+        {#if !valid}<p id={`${id}-invalid`} class="invalid small" role="alert">{tr('Choisissez un seuil supérieur à 0 et inférieur ou égal à 100 %.', 'Choose a threshold above 0 and up to 100 %.')}</p>{/if}
       {/if}
-      <p id={`${id}-scope`} class="scope-note"><Icon name={mode === 'mute' ? 'info' : 'link'} size={15} /><span>{#if mode === 'mute'}Aucune alerte automatique pour cette source. La collecte et la chronologie continuent.{:else}Le même seuil{mode === 'inherit' ? ` de ${percent(threshold)} %` : ''} s’applique à <strong>toutes ses fenêtres</strong>, présentes et futures. Chaque fenêtre est évaluée séparément.{/if}</span></p>
+      <p id={`${id}-scope`} class="scope-note"><Icon name={mode === 'mute' ? 'info' : 'link'} size={15} /><span>{#if mode === 'mute'}{tr('Aucune alerte automatique pour cette source. La collecte et la chronologie continuent.', 'No automatic alert for this source. Collection and the timeline keep going.')}{:else}{tr(`Le même seuil${mode === 'inherit' ? ` de ${percent(threshold)} %` : ''} s’applique à `, `The same threshold${mode === 'inherit' ? ` of ${percent(threshold)} %` : ''} applies to `)}<strong>{tr('toutes ses fenêtres', 'all its windows')}</strong>{tr(', présentes et futures. Chaque fenêtre est évaluée séparément.', ', current and future. Each window is checked separately.')}{/if}</span></p>
     </div>
     <div class="footer">
-      <div class="save-note" aria-live="polite"><span class:pending={dirty}>{busy ? 'Enregistrement…' : dirty ? 'Modification non enregistrée' : `Règle enregistrée : ${alertPolicy(rule, threshold)}`}</span><span class="faint">Enregistrer n’envoie aucune notification.</span></div>
-      <button class="btn small" class:primary={dirty} type="button" onclick={save} disabled={busy || !dirty || (mode === 'custom' && !valid) || readOnly}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+      <div class="save-note" aria-live="polite"><span class:pending={dirty}>{busy ? tr('Enregistrement…', 'Saving…') : dirty ? tr('Modification non enregistrée', 'Unsaved change') : tr(`Règle enregistrée : ${alertPolicy(rule, threshold)}`, `Rule saved: ${alertPolicy(rule, threshold)}`)}</span><span class="faint">{tr('Enregistrer n’envoie aucune notification.', 'Saving sends no notification.')}</span></div>
+      <button class="btn small" class:primary={dirty} type="button" onclick={save} disabled={busy || !dirty || (mode === 'custom' && !valid) || readOnly}>{busy ? tr('Enregistrement…', 'Saving…') : tr('Enregistrer', 'Save')}</button>
     </div>
-    {#if readOnly}<p class="faint small">Stockage en lecture seule : les règles peuvent être consultées, mais pas modifiées.</p>{/if}
+    {#if readOnly}<p class="faint small">{tr('Stockage en lecture seule : les règles peuvent être consultées, mais pas modifiées.', 'Read-only storage: rules can be viewed but not changed.')}</p>{/if}
   {/if}
 </section>
 
-<Dialog bind:open={choosing} title="Choisir une source">
-  <p class="faint small">{local ? 'Règles appliquées par cet ordinateur.' : 'Règles appliquées par votre Hub, y compris aux sources synchronisées.'}</p>
-  {#if dirty}<p class="callout warn small">Changer de source abandonne la modification non enregistrée.</p>{/if}
-  <label class="field"><span class="label">Rechercher une source</span><input bind:this={search} class="input" type="search" bind:value={query} placeholder="Nom, fournisseur ou origine…" onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choosing = false; } }} /></label>
-  <div class="source-list" aria-label="Sources disponibles">
+<Dialog bind:open={choosing} title={tr('Choisir une source', 'Choose a source')}>
+  <p class="faint small">{local ? tr('Règles appliquées par cet ordinateur.', 'Rules applied by this computer.') : tr('Règles appliquées par votre Hub, y compris aux sources synchronisées.', 'Rules applied by your Hub, including synced sources.')}</p>
+  {#if dirty}<p class="callout warn small">{tr('Changer de source abandonne la modification non enregistrée.', 'Switching source discards the unsaved change.')}</p>{/if}
+  <label class="field"><span class="label">{tr('Rechercher une source', 'Search sources')}</span><input bind:this={search} class="input" type="search" bind:value={query} placeholder={tr('Nom, fournisseur ou origine…', 'Name, provider or origin…')} onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choosing = false; } }} /></label>
+  <div class="source-list" aria-label={tr('Sources disponibles', 'Available sources')}>
     {#each matches as item (item.id)}
       {@const provider = providerOf(item.provider)}
       {@const policy = rules.find(rule => rule.source_id === item.id)}
       <button type="button" class="source-option" class:current={item.id === selected} aria-current={item.id === selected ? 'true' : undefined} onclick={() => choose(item.id)}>
         <ProviderMark provider={item.provider} size={32} />
-        <span class="option-copy"><strong>{item.label}</strong><span>{provider.name}{#if provider.maker !== provider.name} · {provider.maker}{/if}</span><span>{alertOrigin(item)}</span><span class="option-windows">{alertWindows(item).map(window => window.label).join(' · ') || 'Fenêtres encore inconnues'}</span><span class="policy-tag" class:silent={policy?.enabled === false}>{alertPolicy(policy, threshold)}</span></span>
+        <span class="option-copy"><strong>{item.label}</strong><span>{provider.name}{#if provider.maker !== provider.name} · {provider.maker}{/if}</span><span>{alertOrigin(item)}</span><span class="option-windows">{alertWindows(item).map(window => window.label).join(' · ') || tr('Fenêtres encore inconnues', 'Windows not known yet')}</span><span class="policy-tag" class:silent={policy?.enabled === false}>{alertPolicy(policy, threshold)}</span></span>
         {#if item.id === selected}<Icon name="check" size={16} />{/if}
       </button>
-    {:else}<p class="no-results" role="status">Aucune source ne correspond à « {query} ».</p>{/each}
+    {:else}<p class="no-results" role="status">{tr(`Aucune source ne correspond à « ${query} ».`, `No source matches “${query}”.`)}</p>{/each}
   </div>
 </Dialog>
 

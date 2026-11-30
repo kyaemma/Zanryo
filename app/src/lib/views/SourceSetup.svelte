@@ -4,6 +4,7 @@
   import { app, errorMessage } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
   import { providerOf } from '$lib/providers';
+  import { tr } from '$lib/i18n.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import ProviderMark from '$lib/ui/ProviderMark.svelte';
   import DeviceCode from './DeviceCode.svelte';
@@ -14,7 +15,7 @@
    * détection native) ; le compte et les quotas ne peuvent être prouvés que par une lecture, et le
    * formulaire le dit. `embedded` : parcours d’accueil « Sur cet ordinateur », sans titre ni choix du Hub.
    */
-  let { target = 'local', added, embedded = false }: { target?: 'local' | 'hub'; added?: (id: string, target: 'local' | 'hub') => void; embedded?: boolean } = $props();
+  let { target = 'local', added, embedded = false, toHub }: { target?: 'local' | 'hub'; added?: (id: string, target: 'local' | 'hub') => void; embedded?: boolean; toHub?: () => void } = $props();
   let location = $state<'local' | 'hub'>('local');
   onMount(() => {
     location = target;
@@ -43,28 +44,28 @@
   const unavailable = $derived(location === 'hub' && (!hubReady || (installations ? installation?.status !== 'ready' : provider !== 'codex')));
 
   /** Connexion à faire une fois dans la CLI officielle : une phrase, une commande. */
-  const connect: Record<ProviderId, { text: string; command: string; more: string }> = {
+  const connect = $derived<Record<ProviderId, { text: string; command: string; more: string }>>({
     codex: {
-      text: 'Connectez-vous une fois avec votre abonnement, dans un terminal :',
+      text: tr('Connectez-vous une fois avec votre abonnement, dans un terminal :', 'Sign in once with your subscription, in a terminal:'),
       command: 'codex login',
-      more: 'Zanryo lit ensuite la session de la CLI en lecture seule ; il ne voit jamais votre mot de passe.',
+      more: tr('Zanryo lit ensuite la session de la CLI en lecture seule ; il ne voit jamais votre mot de passe.', 'Zanryo then reads the CLI session in read-only mode; it never sees your password.'),
     },
     claude: {
-      text: 'Connectez-vous une fois avec votre abonnement, dans un terminal :',
+      text: tr('Connectez-vous une fois avec votre abonnement, dans un terminal :', 'Sign in once with your subscription, in a terminal:'),
       command: 'claude auth login --claudeai',
-      more: 'Une version récente de Claude Code, qui fournit des quotas structurés, est nécessaire ; un cache sans preuve de fraîcheur est refusé. Une clé API ne remplace pas la connexion à l’abonnement.',
+      more: tr('Une version récente de Claude Code, qui fournit des quotas structurés, est nécessaire ; un cache sans preuve de fraîcheur est refusé. Une clé API ne remplace pas la connexion à l’abonnement.', 'A recent version of Claude Code, which provides structured quotas, is required; a cache without proof of freshness is refused. An API key does not replace signing in to the subscription.'),
     },
     antigravity: {
-      text: 'Lancez agy une fois dans un terminal, ouvrez l’adresse affichée, puis collez le code d’autorisation :',
+      text: tr('Lancez agy une fois dans un terminal, ouvrez l’adresse affichée, puis collez le code d’autorisation :', 'Run agy once in a terminal, open the address shown, then paste the authorization code:'),
       command: 'agy',
-      more: 'La lecture /usage exige agy 1.1.11 ou plus récent et les commandes slash activées. L’identité du compte n’est pas fournie par cette méthode.',
+      more: tr('La lecture /usage exige agy 1.1.11 ou plus récent et les commandes slash activées. L’identité du compte n’est pas fournie par cette méthode.', 'Reading /usage requires agy 1.1.11 or later with slash commands enabled. This method does not provide the account identity.'),
     },
     grok: {
-      text: 'Connectez-vous une fois avec votre abonnement, dans un terminal :',
+      text: tr('Connectez-vous une fois avec votre abonnement, dans un terminal :', 'Sign in once with your subscription, in a terminal:'),
       command: 'grok login --device-auth',
-      more: 'Seul le quota inclus dans l’abonnement est suivi ; les crédits achetés et l’API xAI restent distincts.',
+      more: tr('Seul le quota inclus dans l’abonnement est suivi ; les crédits achetés et l’API xAI restent distincts.', 'Only the quota included in the subscription is tracked; purchased credits and the xAI API stay separate.'),
     },
-  };
+  });
 
   // Détection locale : 'checking' tant que la commande native n’a pas répondu ; 'unknown' hors application native.
   type Detection = 'checking' | 'found' | 'absent' | 'unknown';
@@ -103,7 +104,7 @@
       if (current) installations = result;
     }).catch(async () => {
       try { const result = await backend.hubProviderCapabilities(); if (current) caps = result; } catch { /* Legacy Hub or unavailable. */ }
-      if (current) capsError = 'Ce Hub ne propose pas la préparation et la connexion intégrées. Mettez-le à jour pour ajouter ces fournisseurs depuis Desktop. Le parcours Codex existant reste disponible.';
+      if (current) capsError = tr('Ce Hub ne propose pas la préparation et la connexion intégrées. Mettez-le à jour pour ajouter ces fournisseurs depuis Desktop. Le parcours Codex existant reste disponible.', 'This Hub does not offer built-in preparation and sign-in. Update it to add these providers from Desktop. The existing Codex path stays available.');
     });
     return () => { current = false; };
   });
@@ -133,7 +134,7 @@
   }
   async function copy() {
     try { await navigator.clipboard.writeText(connect[provider].command); copied = true; setTimeout(() => (copied = false), 1800); }
-    catch { app.fail('Copie impossible : sélectionnez la commande pour la copier.'); }
+    catch { app.fail(tr('Copie impossible : sélectionnez la commande pour la copier.', 'Copy failed: select the command to copy it.')); }
   }
   async function create(event: SubmitEvent) {
     event.preventDefault();
@@ -148,7 +149,7 @@
         app.snapshot = await backend.saveConfig(config);
         added?.(id, 'local');
         // Rien n’est encore lu : la carte de la source montre la suite (lecture, puis résultat).
-        if (!embedded) app.notify(`${name} ajoutée. Son état s’affiche dans la liste.`);
+        if (!embedded) app.notify(tr(`${name} ajoutée. Son état s’affiche dans la liste.`, `${name} added. Its status shows in the list.`));
       } else if (provider === 'codex') {
         deviceSource = await backend.createHubCodexSource(id, name);
         if (installations) { managedSource = {id, label: name, provider}; managedOpen = true; }
@@ -168,20 +169,20 @@
   const blocked = $derived(busy || unavailable || snapshot.read_only || full);
 </script>
 
-<form class="setup stack" class:panel={!embedded} onsubmit={create} aria-labelledby={embedded ? undefined : 'setup-title'} aria-label={embedded ? 'Ajouter une source' : undefined}>
+<form class="setup stack" class:panel={!embedded} onsubmit={create} aria-labelledby={embedded ? undefined : 'setup-title'} aria-label={embedded ? tr('Ajouter une source', 'Add a source') : undefined}>
   {#if !embedded}
     <div class="row spread wrap head">
-      <h2 id="setup-title">Ajouter une source</h2>
+      <h2 id="setup-title">{tr('Ajouter une source', 'Add a source')}</h2>
       {#if location === 'local'}
-        <button class="btn quiet small" type="button" disabled={busy} onclick={() => (location = 'hub')}>Collecter plutôt avec un Hub<Icon name="chevron" size={14} /></button>
+        <button class="btn quiet small" type="button" disabled={busy} onclick={() => (toHub ? toHub() : (location = 'hub'))}>{tr('Collecter plutôt avec le Hub', 'Collect with the Hub instead')}<Icon name="chevron" size={14} /></button>
       {:else}
-        <button class="btn quiet small" type="button" disabled={busy} onclick={() => (location = 'local')}>Collecter sur cet ordinateur<Icon name="chevron" size={14} /></button>
+        <button class="btn quiet small" type="button" disabled={busy} onclick={() => (location = 'local')}>{tr('Collecter sur cet ordinateur', 'Collect on this computer')}<Icon name="chevron" size={14} /></button>
       {/if}
     </div>
   {/if}
 
   <fieldset class="providers" disabled={busy}>
-    <legend class="label">Fournisseur{location === 'hub' ? ' · collecte par le Hub' : ''}</legend>
+    <legend class="label">{tr('Fournisseur', 'Provider')}{location === 'hub' ? tr(' · collecte par le Hub', ' · collected by the Hub') : ''}</legend>
     {#each providers as id (id)}
       <label class="prov" class:sel={provider === id}>
         <input class="sr" type="radio" name="provider" value={id} bind:group={provider} />
@@ -189,9 +190,9 @@
         <span class="prov-text">
           <strong>{providerOf(id).name}</strong>
           {#if location === 'local'}
-            {#if detected[id] === 'found'}<span class="det ok">CLI trouvée</span>
-            {:else if detected[id] === 'absent'}<span class="det warn">CLI absente</span>
-            {:else if detected[id] === 'checking'}<span class="det">Recherche…</span>{/if}
+            {#if detected[id] === 'found'}<span class="det ok">{tr('CLI trouvée', 'CLI found')}</span>
+            {:else if detected[id] === 'absent'}<span class="det warn">{tr('CLI absente', 'CLI missing')}</span>
+            {:else if detected[id] === 'checking'}<span class="det">{tr('Recherche…', 'Searching…')}</span>{/if}
           {/if}
         </span>
       </label>
@@ -199,71 +200,71 @@
   </fieldset>
 
   {#if location === 'hub'}
-    <p class="faint small">Le Hub possède sa propre session et collecte même cet ordinateur éteint. Vos identifiants locaux ne sont pas transférés.</p>
-    {#if !hubReady}<p class="callout warn small">Connectez et activez d’abord votre Hub dans les réglages Hub.</p>
+    <p class="faint small">{tr('Le Hub possède sa propre session et collecte même cet ordinateur éteint. Vos identifiants locaux ne sont pas transférés.', 'The Hub has its own session and collects even when this computer is off. Your local credentials are not transferred.')}</p>
+    {#if !hubReady}<p class="callout warn small">{tr('Connectez et activez d’abord votre Hub dans les réglages Hub.', 'First connect and turn on your Hub in the Hub settings.')}</p>
     {:else}
       {#if capsError}<p class="callout warn small">{capsError}</p>
-      {:else if installations === null}<p class="faint small" role="status">Vérification des capacités du Hub…</p>
-      {:else if installation?.status === 'ready'}<p class="callout ok small">CLI prête sur le Hub{installation.version ? ` · ${installation.version}` : ''}. Vous pouvez connecter votre compte.</p>
-      {:else if installation?.status === 'installing'}<p class="callout small" role="status">Préparation sur le Hub… Vous pouvez fermer cette fenêtre ; l’installation continue.</p>
+      {:else if installations === null}<p class="faint small" role="status">{tr('Vérification des capacités du Hub…', 'Checking the Hub’s capabilities…')}</p>
+      {:else if installation?.status === 'ready'}<p class="callout ok small">{tr('CLI prête sur le Hub', 'CLI ready on the Hub')}{installation.version ? ` · ${installation.version}` : ''}{tr('. Vous pouvez connecter votre compte.', '. You can now connect your account.')}</p>
+      {:else if installation?.status === 'installing'}<p class="callout small" role="status">{tr('Préparation sur le Hub… Vous pouvez fermer cette fenêtre ; l’installation continue.', 'Preparing on the Hub… You can close this window; the installation continues.')}</p>
       {:else if installation?.installable}
-        <p class="faint small">{installation.status === 'failed' ? 'La préparation a échoué. Vérifiez la connexion Internet et l’espace disponible sur le Hub, puis réessayez.' : 'La CLI n’est pas encore installée. Le Hub téléchargera la version officielle vérifiée et la conservera dans son stockage.'}</p>
-        <div><button class="btn" type="button" onclick={prepare} disabled={busy}>{installation.status === 'failed' ? 'Réessayer la préparation' : `Préparer ${providerOf(provider).name} sur le Hub`}</button></div>
-      {:else}<p class="callout warn small">La préparation de ce fournisseur n’est pas disponible sur l’architecture de ce Hub.</p>{/if}
+        <p class="faint small">{installation.status === 'failed' ? tr('La préparation a échoué. Vérifiez la connexion Internet et l’espace disponible sur le Hub, puis réessayez.', 'Preparation failed. Check the Internet connection and the free space on the Hub, then try again.') : tr('La CLI n’est pas encore installée. Le Hub téléchargera la version officielle vérifiée et la conservera dans son stockage.', 'The CLI is not installed yet. The Hub will download the verified official version and keep it in its storage.')}</p>
+        <div><button class="btn" type="button" onclick={prepare} disabled={busy}>{installation.status === 'failed' ? tr('Réessayer la préparation', 'Try preparation again') : tr(`Préparer ${providerOf(provider).name} sur le Hub`, `Prepare ${providerOf(provider).name} on the Hub`)}</button></div>
+      {:else}<p class="callout warn small">{tr('La préparation de ce fournisseur n’est pas disponible sur l’architecture de ce Hub.', 'Preparing this provider is not available on this Hub’s architecture.')}</p>{/if}
     {/if}
   {:else}
     <!-- Trois vérifications distinctes : CLI présente, compte connecté, quota lisible. Seule la première est connue avant la lecture. -->
-    <ol class="checks" aria-label="Vérifications">
+    <ol class="checks" aria-label={tr('Vérifications', 'Checks')}>
       <li class="check">
         {#if found === 'found'}<span class="ico ok"><Icon name="check" size={14} /></span>
         {:else if found === 'absent'}<span class="ico warn"><Icon name="warn" size={14} /></span>
         {:else}<span class="ico idle" aria-hidden="true"></span>{/if}
         <div class="stack tight" role="status">
-          {#if found === 'found'}<strong>CLI <span class="mono">{cli}</span> trouvée</strong>
+          {#if found === 'found'}<strong>CLI <span class="mono">{cli}</span> {tr('trouvée', 'found')}</strong>
           {:else if found === 'absent'}
-            <strong>La CLI <span class="mono">{cli}</span> est introuvable sur cet ordinateur</strong>
+            <strong>{tr('La CLI ', 'The CLI ')}<span class="mono">{cli}</span>{tr(' est introuvable sur cet ordinateur', ' is not found on this computer')}</strong>
             <span class="faint small">
-              {rechecked ? 'Toujours introuvable. ' : ''}Vous venez de l’installer&nbsp;? Redémarrez Zanryo pour qu’il la voie, ou indiquez son chemin dans les options avancées.
+              {rechecked ? tr('Toujours introuvable. ', 'Still not found. ') : ''}{tr('Vous venez de l’installer', 'Just installed it')}&nbsp;{tr('? Redémarrez Zanryo pour qu’il la voie, ou indiquez son chemin dans les options avancées.', '? Restart Zanryo so it can find it, or enter its path under advanced options.')}
             </span>
-          {:else if found === 'checking'}<span class="muted">Recherche de la CLI <span class="mono">{cli}</span>…</span>
-          {:else}<span class="muted">CLI <span class="mono">{cli}</span> : vérifiée lors de la première lecture.</span>{/if}
+          {:else if found === 'checking'}<span class="muted">{tr('Recherche de la CLI ', 'Looking for the CLI ')}<span class="mono">{cli}</span>…</span>
+          {:else}<span class="muted">CLI <span class="mono">{cli}</span>{tr(' : vérifiée lors de la première lecture.', ': checked on the first reading.')}</span>{/if}
         </div>
         {#if app.native && found !== 'found'}
-          <button class="btn small" type="button" disabled={busy || found === 'checking'} onclick={redetect}><Icon name="refresh" size={14} />Redétecter</button>
+          <button class="btn small" type="button" disabled={busy || found === 'checking'} onclick={redetect}><Icon name="refresh" size={14} />{tr('Redétecter', 'Detect again')}</button>
         {/if}
       </li>
       <li class="check">
         <span class="ico idle" aria-hidden="true"></span>
         <div class="stack tight">
-          <span>Connexion au compte <span class="faint small">· vérifiée lors de la première lecture</span></span>
+          <span>{tr('Connexion au compte', 'Account sign-in')} <span class="faint small">{tr('· vérifiée lors de la première lecture', '· checked on the first reading')}</span></span>
           <span class="faint small">{connect[provider].text}</span>
           <span class="cmd">
             <code class="mono selectable">{connect[provider].command}</code>
-            <button class="btn small quiet" type="button" onclick={copy} aria-label={`Copier la commande ${connect[provider].command}`}>
-              <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copié' : 'Copier'}
+            <button class="btn small quiet" type="button" onclick={copy} aria-label={tr(`Copier la commande ${connect[provider].command}`, `Copy the command ${connect[provider].command}`)}>
+              <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? tr('Copié', 'Copied') : tr('Copier', 'Copy')}
             </button>
           </span>
-          <details class="more"><summary>En savoir plus</summary><p class="faint small">{connect[provider].more}</p></details>
+          <details class="more"><summary>{tr('En savoir plus', 'Learn more')}</summary><p class="faint small">{connect[provider].more}</p></details>
         </div>
       </li>
       <li class="check">
         <span class="ico idle" aria-hidden="true"></span>
-        <span>Quotas d’abonnement <span class="faint small">· vérifiés lors de la première lecture</span></span>
+        <span>{tr('Quotas d’abonnement', 'Subscription quotas')} <span class="faint small">{tr('· vérifiés lors de la première lecture', '· checked on the first reading')}</span></span>
       </li>
     </ol>
 
     {#if provider === 'antigravity'}
-      <p class="note small"><Icon name="info" size={15} /><span>L’IDE Antigravity ne suffit pas&nbsp;: Zanryo lit pour l’instant la CLI officielle <span class="mono">agy</span>, qui s’installe à part.</span></p>
+      <p class="note small"><Icon name="info" size={15} /><span>{tr('L’IDE Antigravity ne suffit pas', 'The Antigravity IDE is not enough')}&nbsp;{tr(': Zanryo lit pour l’instant la CLI officielle ', ': for now Zanryo reads the official CLI ')}<span class="mono">agy</span>{tr(', qui s’installe à part.', ', which is installed separately.')}</span></p>
     {/if}
   {/if}
 
   <div class="name-row">
-    <label class="field grow"><span class="label">Nom de la source <span class="faint">(facultatif)</span></span>
-      <input class="input" bind:value={label} maxlength="120" placeholder={`${providerOf(provider).name} perso`} disabled={busy} />
+    <label class="field grow"><span class="label">{tr('Nom de la source', 'Source name')} <span class="faint">{tr('(facultatif)', '(optional)')}</span></span>
+      <input class="input" bind:value={label} maxlength="120" placeholder={tr(`${providerOf(provider).name} perso`, `My ${providerOf(provider).name}`)} disabled={busy} />
     </label>
     {#if location === 'local'}
       <button class="btn quiet small adv" type="button" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
-        Options avancées<span class="chev" class:open={advanced}><Icon name="chevron" size={14} /></span>
+        {tr('Options avancées', 'Advanced options')}<span class="chev" class:open={advanced}><Icon name="chevron" size={14} /></span>
       </button>
     {/if}
   </div>
@@ -271,20 +272,20 @@
   {#if location === 'local'}
     {#if advanced}
       <div class="advanced stack">
-        <label class="field"><span class="label">Exécutable natif</span><input class="input mono" bind:value={binary} placeholder="Découverte automatique" disabled={busy} spellcheck="false" />
-          <span class="hint">Chemin complet vers le vrai exécutable (pas un raccourci .cmd, .bat ou .ps1). Puis « Redétecter ».</span></label>
-        <label class="field"><span class="label">{provider === 'codex' ? 'CODEX_HOME' : provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : provider === 'grok' ? 'GROK_HOME' : 'Répertoire HOME du profil'}</span>
-          <input class="input mono" bind:value={profile} placeholder="Profil de cet ordinateur (chemin absolu facultatif)" disabled={busy} spellcheck="false" />
+        <label class="field"><span class="label">{tr('Exécutable natif', 'Native executable')}</span><input class="input mono" bind:value={binary} placeholder={tr('Découverte automatique', 'Automatic discovery')} disabled={busy} spellcheck="false" />
+          <span class="hint">{tr('Chemin complet vers le vrai exécutable (pas un raccourci .cmd, .bat ou .ps1). Puis « Redétecter ».', 'Full path to the real executable (not a .cmd, .bat or .ps1 shortcut). Then “Detect again”.')}</span></label>
+        <label class="field"><span class="label">{provider === 'codex' ? 'CODEX_HOME' : provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : provider === 'grok' ? 'GROK_HOME' : tr('Répertoire HOME du profil', 'Profile HOME directory')}</span>
+          <input class="input mono" bind:value={profile} placeholder={tr('Profil de cet ordinateur (chemin absolu facultatif)', 'This computer’s profile (optional absolute path)')} disabled={busy} spellcheck="false" />
         </label>
       </div>
     {/if}
     {#if matchingHubSources.length}
-      <label class="field"><span class="label">Ce compte est-il déjà suivi par le Hub ?</span>
+      <label class="field"><span class="label">{tr('Ce compte est-il déjà suivi par le Hub ?', 'Is this account already tracked by the Hub?')}</span>
         <select class="input" bind:value={hubSourceId} disabled={busy}>
-          <option value="">Compte distinct — suivre les réglages de synchronisation</option>
-          {#each matchingHubSources as source}<option value={source.id}>Même compte que « {source.label} » — alertes sur le Hub</option>{/each}
+          <option value="">{tr('Compte distinct — suivre les réglages de synchronisation', 'Separate account — follow the sync settings')}</option>
+          {#each matchingHubSources as source}<option value={source.id}>{tr('Même compte que « ', 'Same account as “')}{source.label}{tr(' » — alertes sur le Hub', '” — alerts on the Hub')}</option>{/each}
         </select>
-        <span class="hint">Pour le même compte, le Hub seul alerte. L’historique local reste disponible ; cette source ne sera pas synchronisée en double.</span>
+        <span class="hint">{tr('Pour le même compte, le Hub seul alerte. L’historique local reste disponible ; cette source ne sera pas synchronisée en double.', 'For the same account, only the Hub alerts. Local history stays available; this source will not be synced twice.')}</span>
       </label>
     {/if}
   {/if}
@@ -293,14 +294,14 @@
   <div class="foot">
     {#if location === 'local'}
       <button class="btn primary" disabled={blocked || found === 'absent' || found === 'checking'}>
-        <Icon name="plus" size={15} />{busy ? 'En cours…' : 'Ajouter et lire mes quotas'}
+        <Icon name="plus" size={15} />{busy ? tr('En cours…', 'In progress…') : tr('Ajouter et lire mes quotas', 'Add and read my quotas')}
       </button>
       {#if found === 'absent'}
-        <span class="faint small grow">Disponible dès que la CLI est trouvée.</span>
-        <button class="btn quiet small" type="submit" disabled={blocked}>Ajouter quand même</button>
+        <span class="faint small grow">{tr('Disponible dès que la CLI est trouvée.', 'Available as soon as the CLI is found.')}</span>
+        <button class="btn quiet small" type="submit" disabled={blocked}>{tr('Ajouter quand même', 'Add anyway')}</button>
       {/if}
     {:else}
-      <button class="btn primary" disabled={blocked}><Icon name="plus" size={15} />{busy ? 'En cours…' : 'Ajouter et connecter le compte'}</button>
+      <button class="btn primary" disabled={blocked}><Icon name="plus" size={15} />{busy ? tr('En cours…', 'In progress…') : tr('Ajouter et connecter le compte', 'Add and sign in the account')}</button>
     {/if}
   </div>
 </form>

@@ -4,7 +4,8 @@ import { ago, windowLength } from './format';
 import { describeGauge, type Level } from './gauge';
 import { stageOf, type StageKind, type StageTone } from './sourceState';
 import { allHidden, withVisibleGauges } from './visibility';
-import { hubConfigured, localSources, remoteSources, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
+import { hubConfigured, localSources, shownRemote, summaryLine, tally, type Health, type SummaryLine, type Origin, type QuotaSource } from './model';
+import { tr } from './i18n.svelte';
 
 /**
  * Vue compacte pour la mini-fenêtre de la zone de notification. Elle lit le même snapshot que
@@ -45,14 +46,15 @@ export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_G
   const sorted = [...source.gauges].sort((a, b) => Number(a.stale) - Number(b.stale) || b.used - a.used || a.minutes - b.minutes);
   const gauges = sorted.slice(0, maxGauges).map((gauge) => {
     const view = describeGauge(gauge, source.health, now);
+    const reset = view.reset?.text ?? tr('Réinitialisation inconnue', 'Reset time unknown');
     return {
       key: gauge.key,
       window: windowLength(gauge.minutes),
       left: view.left,
       level: view.level,
       stale: view.stale,
-      title: `${view.length} · ${view.reset?.text ?? 'Réinitialisation inconnue'}${view.staleNote ? ` · ${view.staleNote}` : ''}`,
-      reset: view.reset?.text ?? 'Réinitialisation inconnue',
+      title: `${view.length} · ${reset}${view.staleNote ? ` · ${view.staleNote}` : ''}`,
+      reset,
     };
   });
   return {
@@ -61,7 +63,7 @@ export function trayRow(source: QuotaSource, now: number, maxGauges = MAX_TRAY_G
     origin: source.origin,
     provider: source.provider,
     health: source.health,
-    measured: source.observedAt ? `mesure ${ago(source.observedAt, now)}` : null,
+    measured: source.observedAt ? tr(`mesure ${ago(source.observedAt, now)}`, `measured ${ago(source.observedAt, now)}`) : null,
     gauges,
     more: Math.max(0, sorted.length - gauges.length),
     error: source.error ? collectionIssue(source.error).title : null,
@@ -81,16 +83,16 @@ export interface TrayView {
  * `hidden` : fenêtres masquées dans l’application. Une source dont toutes les fenêtres mesurées sont
  * masquées n’a plus de ligne ; le résumé, lui, compte toujours toutes les sources.
  */
-export function trayView(snapshot: Snapshot, now: number, hidden: ReadonlySet<string> = new Set()): TrayView {
+export function trayView(snapshot: Snapshot, now: number, hidden: ReadonlySet<string> = new Set(), otherDesktops = false): TrayView {
   const local = localSources(snapshot);
   // Sans Hub activé et clé en mémoire, ses sources ne sont pas montrées : même règle que l’aperçu.
-  const remote = hubConfigured(snapshot) ? remoteSources(snapshot) : [];
+  const remote = hubConfigured(snapshot) ? shownRemote(snapshot, otherDesktops) : [];
   const all = [...local, ...remote];
   const line = summaryLine(tally(all), true);
   let notice: TrayView['notice'] = null;
-  if (snapshot.storage_error) notice = { kind: 'bad', text: 'Stockage en erreur : les données existantes sont conservées.' };
-  else if (remote.length > 0 && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable : dernières valeurs connues.' };
-  else if (hubConfigured(snapshot) && snapshot.remote.error) notice = { kind: 'warn', text: 'Hub injoignable.' };
+  if (snapshot.storage_error) notice = { kind: 'bad', text: tr('Stockage en erreur : les données existantes sont conservées.', 'Storage error: existing data is kept.') };
+  else if (remote.length > 0 && snapshot.remote.error) notice = { kind: 'warn', text: tr('Hub injoignable : dernières valeurs connues.', 'Hub unreachable: last known values shown.') };
+  else if (hubConfigured(snapshot) && snapshot.remote.error) notice = { kind: 'warn', text: tr('Hub injoignable.', 'Hub unreachable.') };
   const rows = all.filter((s) => !allHidden(s, hidden)).map((s) => trayRow(withVisibleGauges(s, hidden), now));
   return { summary: line, rows, notice };
 }

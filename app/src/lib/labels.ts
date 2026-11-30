@@ -1,6 +1,7 @@
 import type { Snapshot } from './backend';
 import { localSources, remoteSources, type QuotaSource } from './model';
 import { providerOf } from './providers';
+import { tr } from './i18n.svelte';
 
 /** Octets UTF-8, comme la validation native (1 à 120). */
 export const labelBytes = (label: string) => new TextEncoder().encode(label).length;
@@ -11,10 +12,10 @@ export type RenameTarget = Pick<QuotaSource, 'key' | 'id' | 'label' | 'hubLabel'
 export type LabelProblem = 'empty' | 'long' | 'control' | 'duplicate';
 
 export const problemText: Record<LabelProblem, string> = {
-  empty: 'Le nom ne peut pas être vide.',
-  long: 'Le nom est trop long (120 octets au maximum).',
-  control: 'Le nom ne peut pas contenir de caractère de contrôle.',
-  duplicate: 'Un autre élément de cette liste porte déjà ce nom : ajoutez un détail pour les distinguer.',
+  get empty() { return tr('Le nom ne peut pas être vide.', 'The name cannot be empty.'); },
+  get long() { return tr('Le nom est trop long (120 octets au maximum).', 'The name is too long (120 bytes maximum).'); },
+  get control() { return tr('Le nom ne peut pas contenir de caractère de contrôle.', 'The name cannot contain control characters.'); },
+  get duplicate() { return tr('Un autre élément de cette liste porte déjà ce nom : ajoutez un détail pour les distinguer.', 'Another item in this list already has this name: add a detail to tell them apart.'); },
 };
 
 /** Les libellés se comparent sans tenir compte de la casse, comme côté natif. */

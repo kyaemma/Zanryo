@@ -8,12 +8,14 @@
   import Gauge from './Gauge.svelte';
   import Icon from './Icon.svelte';
   import ProviderMark from './ProviderMark.svelte';
+  import RemoveSource from './RemoveSource.svelte';
   import StageChip from './StageChip.svelte';
   import SourceStatus from './SourceStatus.svelte';
   import { stageOf } from '$lib/sourceState';
   import { visibleGauges } from '$lib/visibility';
   import Dialog from './Dialog.svelte';
   import WindowPicker from './WindowPicker.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   let {
     source,
@@ -22,12 +24,13 @@
     footer,
   }: { source: QuotaSource; now: number; actions?: Snippet; footer?: Snippet } = $props();
 
+  // L’origine se lit sur l’icône posée contre le logo ; le texte reste pour l’infobulle et les lecteurs d’écran.
   const originNote = $derived(
     source.origin === 'local'
-      ? 'Cet ordinateur'
+      ? tr('Cet ordinateur', 'This computer')
       : source.origin === 'hub'
-        ? 'Collectée par le Hub'
-        : 'Synchronisée depuis un Desktop',
+        ? tr('Collectée par le Hub', 'Collected by the Hub')
+        : tr('Autre ordinateur, via le Hub', 'Another computer, via the Hub'),
   );
   const provider = $derived(providerOf(source.provider));
   const stage = $derived(stageOf(source));
@@ -45,15 +48,20 @@
 
 <section class="panel source" class:dim={source.health === 'disabled'} aria-label={source.label}>
   <header>
-    <ProviderMark provider={source.provider} size={34} />
+    <span class="markwrap" title={originNote}>
+      <ProviderMark provider={source.provider} size={34} />
+      <span class="origin" class:hub={source.origin !== 'local'} aria-hidden="true">
+        <Icon name={source.origin === 'local' ? 'desktop' : 'hub'} size={11} />
+      </span>
+    </span>
     <div class="grow">
       <h3>
         <span class="selectable">{source.label}</span>
         <button
           class="rename"
           type="button"
-          aria-label={`Renommer ${source.label}`}
-          title={source.origin === 'local' ? 'Renommer la source' : 'Nom d’affichage (local à cet ordinateur)'}
+          aria-label={tr(`Renommer ${source.label}`, `Rename ${source.label}`)}
+          title={source.origin === 'local' ? tr('Renommer la source', 'Rename source') : tr('Nom d’affichage (local à cet ordinateur)', 'Display name (local to this computer)')}
           onclick={() => renamer.start(source)}
         >
           <Icon name="edit" size={13} />
@@ -62,15 +70,12 @@
       <p class="meta">
         <!-- Un statut n’apparaît que lorsqu’il y a quelque chose à signaler ; l’aperçu résume la fraîcheur globale. -->
         {#if stage.kind !== 'ok'}<StageChip {stage} />{/if}
-        <span>{originNote}</span>
+        {#if source.origin === 'client'}<span>{tr('Autre ordinateur', 'Another computer')}</span><span aria-hidden="true">·</span>{:else}<span class="sr-only">{originNote}</span>{/if}
         {#if source.hubLabel}
+          <span title={tr('Libellé d’origine sur le Hub', 'Original label on the Hub')}>{tr(`Hub : « ${source.hubLabel} »`, `Hub: “${source.hubLabel}”`)}</span>
           <span aria-hidden="true">·</span>
-          <span title="Libellé d’origine sur le Hub">Hub : « {source.hubLabel} »</span>
         {/if}
-        {#if source.observedAt}
-          <span aria-hidden="true">·</span>
-          <span>mesure {ago(source.observedAt, now)}</span>
-        {/if}
+        <span>{source.observedAt ? tr(`mesure ${ago(source.observedAt, now)}`, `measured ${ago(source.observedAt, now)}`) : tr('aucune mesure', 'no reading yet')}</span>
         {#if footer}
           <span aria-hidden="true">·</span>
           {@render footer()}
@@ -78,20 +83,21 @@
       </p>
     </div>
     <div class="row">
-      {#if source.collecting && stage.kind !== 'reading'}<span class="busy"><Icon name="refresh" size={14} />Collecte…</span>{/if}
+      {#if source.collecting && stage.kind !== 'reading'}<span class="busy"><Icon name="refresh" size={14} />{tr('Collecte…', 'Collecting…')}</span>{/if}
       {#if source.gauges.length > 0}
         <button
           class="btn quiet small"
           class:filtered={hiddenN > 0}
           type="button"
-          aria-label={`Fenêtres affichées pour ${source.label}`}
-          title="Fenêtres affichées"
+          aria-label={tr(`Fenêtres affichées pour ${source.label}`, `Windows shown for ${source.label}`)}
+          title={tr('Fenêtres affichées', 'Windows shown')}
           onclick={() => (picking = true)}
         >
           <Icon name="eye" size={15} />
         </button>
       {/if}
       {@render actions?.()}
+      <RemoveSource {source} />
     </div>
   </header>
 
@@ -107,27 +113,33 @@
   {#if hiddenN > 0}
     <p class="masked" class:alone={shown.length === 0}>
       <Icon name="eye" size={13} />
-      {shown.length === 0 ? 'Toutes les fenêtres sont masquées' : hiddenN === 1 ? '1 fenêtre masquée' : `${hiddenN} fenêtres masquées`}
-      <button class="link" type="button" onclick={() => prefs.showAllWindows(source.key)}>Tout afficher</button>
+      {shown.length === 0
+        ? tr('Toutes les fenêtres sont masquées', 'All windows are hidden')
+        : hiddenN === 1
+          ? tr('1 fenêtre masquée', '1 window hidden')
+          : tr(`${hiddenN} fenêtres masquées`, `${hiddenN} windows hidden`)}
+      <button class="link" type="button" onclick={() => prefs.showAllWindows(source.key)}>{tr('Tout afficher', 'Show all')}</button>
     </p>
   {/if}
 
-  <Dialog bind:open={picking} title="Fenêtres affichées">
+  <Dialog bind:open={picking} title={tr('Fenêtres affichées', 'Windows shown')}>
     <div class="stack">
       <p class="faint small">
-        Choisissez les fenêtres de « {source.label} » à garder sur cet ordinateur. C’est un réglage d’affichage : la
-        collecte, les statistiques et les alertes restent inchangées.
+        {tr(
+          `Choisissez les fenêtres de « ${source.label} » à garder sur cet ordinateur. C’est un réglage d’affichage : la collecte, les statistiques et les alertes restent inchangées.`,
+          `Choose the windows of “${source.label}” to keep on this computer. This only changes the display: collection, statistics and alerts stay the same.`
+        )}
       </p>
       <WindowPicker {source} />
       <div class="row picker-actions">
         <span class="grow"></span>
-        <button class="btn primary" type="button" onclick={() => (picking = false)}>Terminé</button>
+        <button class="btn primary" type="button" onclick={() => (picking = false)}>{tr('Terminé', 'Done')}</button>
       </div>
     </div>
   </Dialog>
 
   {#if source.provenance}
-    <details class="faint small"><summary>Origine de la mesure</summary><p class="selectable">{source.provenance}</p></details>
+    <details class="faint small"><summary>{tr('Origine de la mesure', 'Measurement origin')}</summary><p class="selectable">{source.provenance}</p></details>
   {/if}
 </section>
 
@@ -151,8 +163,41 @@
     row-gap: 1px;
     align-items: center;
   }
-  header > :global(.mark) {
+  .markwrap {
     grid-row: 1 / span 2;
+    position: relative;
+    display: grid;
+  }
+  /* Origine de la source : un petit écusson contre le logo, ordinateur ou Hub. */
+  .origin {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    width: 19px;
+    height: 19px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--surface-2);
+    color: var(--text-2);
+    box-shadow:
+      0 0 0 2px var(--surface),
+      inset 0 0 0 1px var(--line-2);
+  }
+  .origin.hub {
+    color: var(--accent-hi);
+    background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+    box-shadow:
+      0 0 0 2px var(--surface),
+      inset 0 0 0 1px var(--accent-line);
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   header > .grow {
     display: contents;

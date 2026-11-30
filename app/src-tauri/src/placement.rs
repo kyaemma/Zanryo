@@ -1,5 +1,7 @@
 //! Where the tray popover goes. Pure integer geometry in physical pixels so it can be tested
 //! without a window system: the shell only feeds it the tray icon rectangle and the work area.
+// The panel helpers only run on Linux; elsewhere they stay compiled for their tests.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {

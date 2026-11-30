@@ -1,11 +1,12 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   /** `current` : index de l’étape en cours ; `steps.length` signifie « tout est fait ». */
   let { steps, current }: { steps: string[]; current: number } = $props();
 </script>
 
-<ol class="stepper" aria-label="Progression">
+<ol class="stepper" aria-label={tr('Progression', 'Progress')}>
   {#each steps as step, i (step)}
     <li class:done={i < current} class:now={i === current} aria-current={i === current ? 'step' : undefined}>
       <span class="dot" aria-hidden="true">{#if i < current}<Icon name="check" size={12} />{:else}{i + 1}{/if}</span>

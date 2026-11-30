@@ -3,6 +3,7 @@
   import { app } from '$lib/store.svelte';
   import { intro } from '$lib/intro.svelte';
   import { onboarding } from '$lib/onboarding.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   // Les contrôles n’existent que sous Tauri ; l’aperçu navigateur n’affiche que l’identité.
   type Win = Awaited<ReturnType<typeof load>>;
@@ -40,10 +41,10 @@
 
   {#if win}
     <div class="controls">
-      <button type="button" aria-label="Réduire" title="Réduire" onclick={() => win?.minimize()}>
+      <button type="button" aria-label={tr('Réduire', 'Minimize')} title={tr('Réduire', 'Minimize')} onclick={() => win?.minimize()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1" /></svg>
       </button>
-      <button type="button" aria-label={maximized ? 'Restaurer' : 'Agrandir'} title={maximized ? 'Restaurer' : 'Agrandir'} onclick={() => win?.toggleMaximize()}>
+      <button type="button" aria-label={maximized ? tr('Restaurer', 'Restore') : tr('Agrandir', 'Maximize')} title={maximized ? tr('Restaurer', 'Restore') : tr('Agrandir', 'Maximize')} onclick={() => win?.toggleMaximize()}>
         {#if maximized}
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
             <path d="M2.5 2.5V.5h7v7h-2" />
@@ -53,7 +54,7 @@
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" /></svg>
         {/if}
       </button>
-      <button type="button" class="close" aria-label="Fermer" title="Fermer" onclick={() => win?.close()}>
+      <button type="button" class="close" aria-label={tr('Fermer', 'Close')} title={tr('Fermer', 'Close')} onclick={() => win?.close()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1" /></svg>
       </button>
     </div>

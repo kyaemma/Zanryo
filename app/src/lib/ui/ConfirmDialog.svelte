@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Dialog from './Dialog.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   let {
     open = $bindable(false),
@@ -24,7 +25,7 @@
 <Dialog bind:open {title}>
   <div class="stack body">{@render children()}</div>
   <div class="row actions">
-    <button class="btn" type="button" onclick={() => (open = false)}>Annuler</button>
+    <button class="btn" type="button" onclick={() => (open = false)}>{tr('Annuler', 'Cancel')}</button>
     <button
       class="btn"
       class:primary={!danger}

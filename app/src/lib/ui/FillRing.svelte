@@ -3,6 +3,7 @@
   import { cubicOut } from 'svelte/easing';
   import type { Health, QuotaGauge } from '$lib/model';
   import { describeGauge } from '$lib/gauge';
+  import { tr } from '$lib/i18n.svelte';
 
   /**
    * Anneau compact d’une fenêtre de quota. `ghost` : lecture en cours, sans chiffre. `fill` : l’anneau
@@ -31,7 +32,7 @@
   });
 </script>
 
-<figure class="fill {v.level}" class:stale={v.stale} aria-label={mode === 'ghost' ? 'Lecture en cours' : v.aria}>
+<figure class="fill {v.level}" class:stale={v.stale} aria-label={mode === 'ghost' ? tr('Lecture en cours', 'Reading in progress') : v.aria}>
   <span class="ring" style:width="{size}px" style:height="{size}px">
     <svg width={size} height={size} viewBox="0 0 {size} {size}" aria-hidden="true">
       <circle class="track" cx={size / 2} cy={size / 2} {r} stroke-width={stroke} />
@@ -51,7 +52,7 @@
         <span class="bone"></span><span class="bone short"></span>
       {:else}
         {#if size < 56}<b class="pct">{v.left === null ? '—' : `${Math.round(shown.current)} %`}</b>{/if}
-        <strong>{v.length || 'Fenêtre'}</strong>
+        <strong>{v.length || tr('Fenêtre', 'Window')}</strong>
         {#if size >= 56 && v.reset}<span>{v.reset.text}</span>{/if}
       {/if}
     </figcaption>

@@ -3,6 +3,7 @@
   import { prefs } from '$lib/prefs.svelte';
   import { providerOf } from '$lib/providers';
   import ProviderMark from './ProviderMark.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   /**
    * Première lecture : la carte de la source est déjà dessinée, seuls les chiffres manquent.
@@ -13,21 +14,21 @@
   const name = $derived(providerOf(source.provider).name);
 </script>
 
-<section class="panel preview" role="status" aria-label={`Lecture de « ${source.label} »`}>
+<section class="panel preview" role="status" aria-label={tr(`Lecture de « ${source.label} »`, `Reading “${source.label}”`)}>
   <header>
     <ProviderMark provider={source.provider} size={34} />
     <div class="grow">
       <h3>{source.label}</h3>
-      <p class="meta"><span class="spinner" aria-hidden="true"></span>Cet ordinateur · lecture en cours</p>
+      <p class="meta"><span class="spinner" aria-hidden="true"></span>{tr('Cet ordinateur · lecture en cours', 'This computer · reading in progress')}</p>
     </div>
-    <span class="lock" title={`Votre session ${name} est consultée en lecture seule.`}>
+    <span class="lock" title={tr(`Votre session ${name} est consultée en lecture seule.`, `Your ${name} session is read-only.`)}>
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
         <rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />
       </svg>
-      Lecture seule
+      {tr('Lecture seule', 'Read only')}
     </span>
   </header>
-  <span class="sr-only">Votre session {name} est consultée en lecture seule.</span>
+  <span class="sr-only">{tr(`Votre session ${name} est consultée en lecture seule.`, `Your ${name} session is read-only.`)}</span>
 
   <div class="gauges" class:bars={prefs.gauge === 'bars'} aria-hidden="true">
     {#each [0, 1] as i (i)}

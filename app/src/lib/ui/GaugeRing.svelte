@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { Health, QuotaGauge } from '$lib/model';
   import { describeGauge } from '$lib/gauge';
+  import { tr } from '$lib/i18n.svelte';
   import { percent } from '$lib/format';
   import Icon from './Icon.svelte';
 
-  let { gauge, health, now, emptyText = 'Aucun quota reçu pour l’instant', detail = false }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string; detail?: boolean } = $props();
+  let { gauge, health, now, emptyText, detail = false }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string; detail?: boolean } = $props();
 
   const R = 45;
   const C = 2 * Math.PI * R;
@@ -24,14 +25,14 @@
     <div class="center">
       {#if v.left !== null}
         <span class="num">{percent(v.left)}<small>%</small></span>
-        <span class="unit">{gauge?.used === 100 && !v.stale ? 'épuisé' : v.stale ? 'dernier restant' : 'restant'}</span>
+        <span class="unit">{gauge?.used === 100 && !v.stale ? tr('épuisé', 'used up') : v.stale ? tr('dernier restant', 'last known left') : tr('restant', 'left')}</span>
       {:else}
         <span class="num dash">—</span>
-        <span class="unit">sans mesure</span>
+        <span class="unit">{tr('sans mesure', 'not measured')}</span>
       {/if}
     </div>
     {#if v.stale}
-      <span class="badge" title="Données anciennes : la valeur affichée est la dernière connue"><Icon name="warn" size={13} /></span>
+      <span class="badge" title={tr('Données anciennes : la valeur affichée est la dernière connue', 'Stale data: the value shown is the last known one')}><Icon name="warn" size={13} /></span>
     {/if}
   </div>
 
@@ -44,8 +45,8 @@
       {#if v.staleNote}<span class="warn">{v.staleNote}</span>{/if}
       {#if gauge.note}<span class="warn selectable">{gauge.note}</span>{/if}
     {:else}
-      <strong>Aucune fenêtre</strong>
-      <span class="reset">{emptyText}</span>
+      <strong>{tr('Aucune fenêtre', 'No window')}</strong>
+      <span class="reset">{emptyText ?? tr('Aucun quota reçu pour l’instant', 'No quota received yet')}</span>
     {/if}
   </figcaption>
 </figure>

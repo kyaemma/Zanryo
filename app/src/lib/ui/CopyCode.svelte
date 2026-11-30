@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '$lib/store.svelte';
   import Icon from './Icon.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   /** Code d’appareil en grand, copiable d’un clic. Le retour « Copié » ne déplace rien autour. */
   let { code }: { code: string } = $props();
@@ -20,7 +21,8 @@
       area.select();
       const ok = document.execCommand('copy');
       area.remove();
-      if (!ok) return app.fail('Copie impossible : sélectionnez le code pour le copier.');
+      if (!ok)
+        return app.fail(tr('Copie impossible : sélectionnez le code pour le copier.', 'Copy failed: select the code to copy it.'));
     }
     copied = true;
     clearTimeout(timer);
@@ -31,13 +33,13 @@
 
 <div class="code" class:copied>
   <b class="mono selectable" aria-label={`Code ${code.split('').join(' ')}`}>{code}</b>
-  <button class="btn small copy" type="button" onclick={copy} aria-label={`Copier le code ${code}`}>
+  <button class="btn small copy" type="button" onclick={copy} aria-label={tr(`Copier le code ${code}`, `Copy code ${code}`)}>
     <span class="swap" aria-hidden="true">
-      <span class="face" class:out={copied}><Icon name="copy" size={14} />Copier</span>
-      <span class="face ok" class:out={!copied}><Icon name="check" size={14} />Copié</span>
+      <span class="face" class:out={copied}><Icon name="copy" size={14} />{tr('Copier', 'Copy')}</span>
+      <span class="face ok" class:out={!copied}><Icon name="check" size={14} />{tr('Copié', 'Copied')}</span>
     </span>
   </button>
-  <span class="sr" role="status">{copied ? 'Code copié' : ''}</span>
+  <span class="sr" role="status">{copied ? tr('Code copié', 'Code copied') : ''}</span>
 </div>
 
 <style>

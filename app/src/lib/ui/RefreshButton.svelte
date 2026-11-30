@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   /**
    * Bouton d’actualisation : le chargement est réel (`busy` suit l’appel natif) et le résultat reste
@@ -9,7 +10,7 @@
   let {
     label,
     busyLabel,
-    doneLabel = 'Terminé',
+    doneLabel,
     busy = false,
     flash,
     disabled = false,
@@ -33,7 +34,8 @@
   const hintId = $props.id();
   const showDone = $derived(!busy && flash === 'ok');
   const showFailed = $derived(!busy && flash === 'bad');
-  const status = $derived(busy ? busyLabel : showDone ? doneLabel : showFailed ? 'Échec de l’actualisation' : '');
+  const doneText = $derived(doneLabel ?? tr('Terminé', 'Done'));
+  const status = $derived(busy ? busyLabel : showDone ? doneText : showFailed ? tr('Échec de l’actualisation', 'Refresh failed') : '');
 </script>
 
 <button
@@ -52,7 +54,7 @@
   <span class="ico" class:spin={busy}>
     <Icon name={showDone ? 'check' : showFailed ? 'warn' : 'refresh'} size={small ? 14 : 15} />
   </span>
-  {busy ? busyLabel : showDone ? doneLabel : showFailed ? 'Échec' : label}
+  {busy ? busyLabel : showDone ? doneText : showFailed ? tr('Échec', 'Failed') : label}
 </button>
 {#if hint}<span id={hintId} class="sr">{hint}</span>{/if}
 <span class="sr" role="status" aria-live="polite">{status}</span>

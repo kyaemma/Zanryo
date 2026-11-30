@@ -2,9 +2,10 @@
   import type { Health, QuotaGauge } from '$lib/model';
   import { describeGauge } from '$lib/gauge';
   import { percent } from '$lib/format';
+  import { tr } from '$lib/i18n.svelte';
   import Icon from './Icon.svelte';
 
-  let { gauge, health, now, emptyText = 'Aucun quota reçu pour l’instant', detail = false }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string; detail?: boolean } = $props();
+  let { gauge, health, now, emptyText, detail = false }: { gauge: QuotaGauge | null; health: Health; now: number; emptyText?: string; detail?: boolean } = $props();
 
   const v = $derived(describeGauge(gauge, health, now));
 </script>
@@ -16,16 +17,16 @@
         <strong>{v.length}</strong>
         {#if detail}<span class="cap mono">{gauge.bucket}</span>{/if}
       {:else}
-        <strong>Aucune fenêtre</strong>
+        <strong>{tr('Aucune fenêtre', 'No window')}</strong>
       {/if}
     </div>
     <div class="val">
       {#if v.left !== null}
         <span class="num">{percent(v.left)}<small>%</small></span>
-        <span class="unit">{gauge?.used === 100 && !v.stale ? 'épuisé' : v.stale ? 'dernier restant' : 'restant'}</span>
+        <span class="unit">{gauge?.used === 100 && !v.stale ? tr('épuisé', 'used up') : v.stale ? tr('dernier restant', 'last known left') : tr('restant', 'left')}</span>
       {:else}
         <span class="num dash">—</span>
-        <span class="unit">sans mesure</span>
+        <span class="unit">{tr('sans mesure', 'not measured')}</span>
       {/if}
     </div>
   </div>
@@ -41,7 +42,7 @@
       <span class="reset" class:past={v.reset.past}>{v.reset.text}</span>
       {#if v.reset.at}<span class="at">{v.reset.at}</span>{/if}
     {:else}
-      <span class="reset">{emptyText}</span>
+      <span class="reset">{emptyText ?? tr('Aucun quota reçu pour l’instant', 'No quota received yet')}</span>
     {/if}
   </div>
   {#if v.staleNote}

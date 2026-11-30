@@ -15,6 +15,7 @@
   import { visibleGauges } from '$lib/visibility';
   import Dialog from './Dialog.svelte';
   import WindowPicker from './WindowPicker.svelte';
+  import { tr } from '$lib/i18n.svelte';
 
   let {
     source,
@@ -26,10 +27,10 @@
   // L’origine se lit sur l’icône posée contre le logo ; le texte reste pour l’infobulle et les lecteurs d’écran.
   const originNote = $derived(
     source.origin === 'local'
-      ? 'Cet ordinateur'
+      ? tr('Cet ordinateur', 'This computer')
       : source.origin === 'hub'
-        ? 'Collectée par le Hub'
-        : 'Autre ordinateur, via le Hub',
+        ? tr('Collectée par le Hub', 'Collected by the Hub')
+        : tr('Autre ordinateur, via le Hub', 'Another computer, via the Hub'),
   );
   const provider = $derived(providerOf(source.provider));
   const stage = $derived(stageOf(source));
@@ -59,8 +60,8 @@
         <button
           class="rename"
           type="button"
-          aria-label={`Renommer ${source.label}`}
-          title={source.origin === 'local' ? 'Renommer la source' : 'Nom d’affichage (local à cet ordinateur)'}
+          aria-label={tr(`Renommer ${source.label}`, `Rename ${source.label}`)}
+          title={source.origin === 'local' ? tr('Renommer la source', 'Rename source') : tr('Nom d’affichage (local à cet ordinateur)', 'Display name (local to this computer)')}
           onclick={() => renamer.start(source)}
         >
           <Icon name="edit" size={13} />
@@ -69,12 +70,12 @@
       <p class="meta">
         <!-- Un statut n’apparaît que lorsqu’il y a quelque chose à signaler ; l’aperçu résume la fraîcheur globale. -->
         {#if stage.kind !== 'ok'}<StageChip {stage} />{/if}
-        {#if source.origin === 'client'}<span>Autre ordinateur</span><span aria-hidden="true">·</span>{:else}<span class="sr-only">{originNote}</span>{/if}
+        {#if source.origin === 'client'}<span>{tr('Autre ordinateur', 'Another computer')}</span><span aria-hidden="true">·</span>{:else}<span class="sr-only">{originNote}</span>{/if}
         {#if source.hubLabel}
-          <span title="Libellé d’origine sur le Hub">Hub : « {source.hubLabel} »</span>
+          <span title={tr('Libellé d’origine sur le Hub', 'Original label on the Hub')}>{tr(`Hub : « ${source.hubLabel} »`, `Hub: “${source.hubLabel}”`)}</span>
           <span aria-hidden="true">·</span>
         {/if}
-        <span>{source.observedAt ? `mesure ${ago(source.observedAt, now)}` : 'aucune mesure'}</span>
+        <span>{source.observedAt ? tr(`mesure ${ago(source.observedAt, now)}`, `measured ${ago(source.observedAt, now)}`) : tr('aucune mesure', 'no reading yet')}</span>
         {#if footer}
           <span aria-hidden="true">·</span>
           {@render footer()}
@@ -82,14 +83,14 @@
       </p>
     </div>
     <div class="row">
-      {#if source.collecting && stage.kind !== 'reading'}<span class="busy"><Icon name="refresh" size={14} />Collecte…</span>{/if}
+      {#if source.collecting && stage.kind !== 'reading'}<span class="busy"><Icon name="refresh" size={14} />{tr('Collecte…', 'Collecting…')}</span>{/if}
       {#if source.gauges.length > 0}
         <button
           class="btn quiet small"
           class:filtered={hiddenN > 0}
           type="button"
-          aria-label={`Fenêtres affichées pour ${source.label}`}
-          title="Fenêtres affichées"
+          aria-label={tr(`Fenêtres affichées pour ${source.label}`, `Windows shown for ${source.label}`)}
+          title={tr('Fenêtres affichées', 'Windows shown')}
           onclick={() => (picking = true)}
         >
           <Icon name="eye" size={15} />
@@ -112,27 +113,33 @@
   {#if hiddenN > 0}
     <p class="masked" class:alone={shown.length === 0}>
       <Icon name="eye" size={13} />
-      {shown.length === 0 ? 'Toutes les fenêtres sont masquées' : hiddenN === 1 ? '1 fenêtre masquée' : `${hiddenN} fenêtres masquées`}
-      <button class="link" type="button" onclick={() => prefs.showAllWindows(source.key)}>Tout afficher</button>
+      {shown.length === 0
+        ? tr('Toutes les fenêtres sont masquées', 'All windows are hidden')
+        : hiddenN === 1
+          ? tr('1 fenêtre masquée', '1 window hidden')
+          : tr(`${hiddenN} fenêtres masquées`, `${hiddenN} windows hidden`)}
+      <button class="link" type="button" onclick={() => prefs.showAllWindows(source.key)}>{tr('Tout afficher', 'Show all')}</button>
     </p>
   {/if}
 
-  <Dialog bind:open={picking} title="Fenêtres affichées">
+  <Dialog bind:open={picking} title={tr('Fenêtres affichées', 'Windows shown')}>
     <div class="stack">
       <p class="faint small">
-        Choisissez les fenêtres de « {source.label} » à garder sur cet ordinateur. C’est un réglage d’affichage : la
-        collecte, les statistiques et les alertes restent inchangées.
+        {tr(
+          `Choisissez les fenêtres de « ${source.label} » à garder sur cet ordinateur. C’est un réglage d’affichage : la collecte, les statistiques et les alertes restent inchangées.`,
+          `Choose the windows of “${source.label}” to keep on this computer. This only changes the display: collection, statistics and alerts stay the same.`
+        )}
       </p>
       <WindowPicker {source} />
       <div class="row picker-actions">
         <span class="grow"></span>
-        <button class="btn primary" type="button" onclick={() => (picking = false)}>Terminé</button>
+        <button class="btn primary" type="button" onclick={() => (picking = false)}>{tr('Terminé', 'Done')}</button>
       </div>
     </div>
   </Dialog>
 
   {#if source.provenance}
-    <details class="faint small"><summary>Origine de la mesure</summary><p class="selectable">{source.provenance}</p></details>
+    <details class="faint small"><summary>{tr('Origine de la mesure', 'Measurement origin')}</summary><p class="selectable">{source.provenance}</p></details>
   {/if}
 </section>
 

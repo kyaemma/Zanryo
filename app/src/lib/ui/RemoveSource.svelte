@@ -10,14 +10,25 @@
   /** Bouton « Supprimer » d’une source, quelle que soit son origine, avec une confirmation qui dit ce qui part. */
   let { source }: { source: QuotaSource } = $props();
   let open = $state(false);
+  let removal: { source: QuotaSource; snapshotRevision: number; hubContextRevision: number } | null = null;
   const busyKey = $derived(`remove:${source.key}`);
   const provider = $derived(providerOf(source.provider).name);
 
+  function confirmRemoval() {
+    const snapshot = app.snapshot;
+    if (!snapshot) return;
+    removal = { source, snapshotRevision: snapshot.snapshot_revision, hubContextRevision: snapshot.hub_context_revision };
+    open = true;
+  }
+
   async function remove() {
-    if (source.origin === 'local') {
-      await app.changeConfig(busyKey, { kind: 'remove_source', id: source.id }, tr(`${source.label} retirée.`, `${source.label} removed.`));
+    if (!removal) return;
+    const { source: selected, snapshotRevision, hubContextRevision } = removal;
+    const key = `remove:${selected.key}`;
+    if (selected.origin === 'local') {
+      await app.changeConfig(key, { kind: 'remove_source', id: selected.id }, tr(`${selected.label} retirée.`, `${selected.label} removed.`), snapshotRevision);
     } else {
-      await app.run(busyKey, async () => (app.snapshot = await backend.deleteHubSource(source.id)), tr(`${source.label} supprimée du Hub.`, `${source.label} deleted from the Hub.`));
+      await app.run(key, async () => (app.snapshot = await backend.deleteHubSource(selected.id, hubContextRevision)), tr(`${selected.label} supprimée du Hub.`, `${selected.label} deleted from the Hub.`));
     }
     open = false;
   }
@@ -29,7 +40,7 @@
   aria-label={tr(`Supprimer ${source.label}`, `Remove ${source.label}`)}
   title={tr('Supprimer', 'Remove')}
   disabled={app.snapshot?.read_only || !!app.busy[busyKey]}
-  onclick={() => (open = true)}
+  onclick={confirmRemoval}
 >
   <Icon name="trash" size={14} />
 </button>

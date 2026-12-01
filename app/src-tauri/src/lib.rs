@@ -92,12 +92,12 @@ async fn hub_managed_source(
     Ok(result)
 }
 #[tauri::command]
-async fn delete_hub_source(id: String, runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
-    let (hub, key, revision) = runtime.hub_context().await?;
-    hub.delete_source(&key, &id, &runtime.cancel).await?;
-    runtime.check_hub_revision(revision).await?;
-    runtime.forget_hub_source(&id).await?;
-    runtime.hub_cycle(true).await?;
+async fn delete_hub_source(
+    id: String,
+    context_revision: u64,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime.delete_hub_source(&id, context_revision).await?;
     Ok(runtime.snapshot().await)
 }
 #[tauri::command]

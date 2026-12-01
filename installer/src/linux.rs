@@ -625,7 +625,11 @@ mod tests {
         fs::write(&target, b"[Desktop Entry]\n").unwrap();
         fs::create_dir_all(paths.menu.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&target, &paths.menu).unwrap();
-        assert_eq!(ours(&paths.menu, &paths.root).unwrap(), Some(false));
+        let err = ours(&paths.menu, &paths.root).unwrap_err();
+        assert!(
+            err.to_string().contains("Links and junctions are not allowed"),
+            "unexpected error: {err}"
+        );
         assert!(!remove_shortcut(&paths.menu, &paths.root).unwrap());
         assert_eq!(fs::read(&target).unwrap(), b"[Desktop Entry]\n");
     }

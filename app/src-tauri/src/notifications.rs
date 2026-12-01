@@ -271,9 +271,9 @@ impl Settings {
                 exhausted: w.used_percent == 100.0
                     || (above && !new_period && old.is_some_and(|t| t.exhausted)),
                 observed_at: observation.observed_at,
-                resets_at: w
-                    .resets_at
-                    .or_else(|| old.and_then(|state| state.resets_at)),
+                resets_at: w.resets_at.or_else(|| {
+                    old.and_then(|state| state.unexpired_reset(observation.observed_at))
+                }),
             };
             if let Some(i) = previous {
                 self.transitions[i] = state;

@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+func quotaWindowEnded(m Measurement) bool {
+	return m.ResetsAt != nil && !time.Now().Before(*m.ResetsAt)
+}
+
 func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 	s.notifyMu.Lock()
 	defer s.notifyMu.Unlock()
@@ -43,11 +47,14 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 	current := false
 	for _, v := range latest {
 		if metricKey(v.Measurement) == metricKey(m) && v.CollectedAt.Equal(m.CollectedAt) && v.Used == m.Used && v.Status == "ok" {
+			m = v.Measurement
 			current = true
 			break
 		}
 	}
-	if !current {
+	// Display grace keeps the previous numbers visible while collecting again.
+	// An alert about those numbers stops being actionable at the reset itself.
+	if !current || quotaWindowEnded(m) {
 		return
 	}
 	for _, d := range alertDestinations(c) {
@@ -109,7 +116,7 @@ func (s *Service) notify(ctx context.Context, space string, m Measurement) {
 				log.Print("alert image unavailable; using text")
 			}
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || quotaWindowEnded(m) {
 			return
 		}
 

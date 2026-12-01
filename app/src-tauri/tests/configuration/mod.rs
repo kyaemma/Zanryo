@@ -107,8 +107,9 @@ async fn tray_activation_and_main_threshold_can_change_in_both_orders() {
     for reverse in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let rt = runtime(&dir);
-        let enabled = || rt.patch_notifications(Some(true), None, None);
-        let threshold = || rt.patch_notifications(None, Some(93.0), None);
+        let revision = rt.snapshot().await.snapshot_revision;
+        let enabled = || rt.patch_notifications(Some(true), None, None, revision);
+        let threshold = || rt.patch_notifications(None, Some(93.0), None, revision);
         let (first, second) = if reverse {
             tokio::join!(biased; threshold(), enabled())
         } else {
@@ -119,5 +120,32 @@ async fn tray_activation_and_main_threshold_can_change_in_both_orders() {
         let stored = rt.storage.load().unwrap().notifications;
         assert!(stored.enabled);
         assert_eq!(stored.threshold, 93.0);
+    }
+}
+
+#[tokio::test]
+async fn a_tray_notification_change_captured_before_import_cannot_override_it() {
+    for import_first in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime(&dir);
+        let payload = serde_json::to_string(&Config::default()).unwrap();
+        let revision = rt.snapshot().await.snapshot_revision;
+        let change = || rt.patch_notifications(Some(true), None, None, revision);
+        if import_first {
+            rt.import(&payload, true).await.unwrap();
+            assert!(
+                change().await.is_err(),
+                "pre-import action must be rejected"
+            );
+        } else {
+            change().await.unwrap();
+            rt.import(&payload, true).await.unwrap();
+        }
+        assert!(!rt.storage.load().unwrap().notifications.enabled);
+        let current = rt.snapshot().await.snapshot_revision;
+        rt.patch_notifications(Some(true), None, None, current)
+            .await
+            .unwrap();
+        assert!(rt.storage.load().unwrap().notifications.enabled);
     }
 }

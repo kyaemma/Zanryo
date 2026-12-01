@@ -196,10 +196,11 @@ async fn save_notifications(
     enabled: Option<bool>,
     threshold: Option<f64>,
     recovery: Option<bool>,
+    snapshot_revision: u64,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<Snapshot> {
     runtime
-        .patch_notifications(enabled, threshold, recovery)
+        .patch_notifications(enabled, threshold, recovery, snapshot_revision)
         .await?;
     Ok(runtime.snapshot().await)
 }

@@ -237,7 +237,7 @@ export const backend = {
   patchHubAlertSettings: (patch: HubAlertPatch) => invoke<HubAlertSettings>('patch_hub_alert_settings', { patch }),
   /** Explicit test only. No automatic retry, even after a timeout. */
   testHubAlert: (channel: NotificationChannel) => invoke<Delivery>('test_hub_alert', { channel }),
-  saveNotifications: (patch: LocalNotificationPatch) => invoke<Snapshot>('save_notifications', patch),
+  saveNotifications: (patch: LocalNotificationPatch, snapshotRevision: number) => invoke<Snapshot>('save_notifications', { ...patch, snapshotRevision }),
   setSourceAlertRule: (sourceId: string, rule: SourceAlertRule | null) => invoke<Snapshot>('set_source_alert_rule', { sourceId, rule }),
   localActivity: () => invoke<Activity>('get_local_activity'),
   hubActivity: () => invoke<Activity>('get_hub_activity'),

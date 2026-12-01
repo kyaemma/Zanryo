@@ -91,10 +91,10 @@
   const alerts = $derived(snapshot?.notifications);
   const alertsBusy = $derived(!!app.busy['notifications-desktop'] || !!alerts?.busy || !!snapshot?.read_only);
   const toggleAlerts = () => {
-    const current = alerts;
+    const current = snapshot;
     if (!current) return;
     void app.run('notifications-desktop', async () => {
-      app.snapshot = await backend.saveNotifications({ enabled: !current.enabled });
+      app.snapshot = await backend.saveNotifications({ enabled: !current.notifications.enabled }, current.snapshot_revision);
     });
   };
   const keepInTray = $derived(!!snapshot?.ui.close_to_tray && !!snapshot?.ui.tray_available);

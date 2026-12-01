@@ -303,13 +303,18 @@ impl Runtime {
                 .view(&s.data.notifications, s.notification_busy),
         }
     }
-    pub async fn change_config(&self, change: ConfigChange, snapshot_revision: u64) -> Result<()> {
-        let mut s = self.state.lock().await;
+    fn check_config_snapshot(s: &State, snapshot_revision: u64) -> Result<()> {
         if snapshot_revision < s.config_replacement_revision {
             return Err(
                 "Configuration remplacée depuis l’ouverture de ce réglage ; réessayez.".into(),
             );
         }
+        Ok(())
+    }
+
+    pub async fn change_config(&self, change: ConfigChange, snapshot_revision: u64) -> Result<()> {
+        let mut s = self.state.lock().await;
+        Self::check_config_snapshot(&s, snapshot_revision)?;
         let mut config = s.data.config.clone();
         change.apply(&mut config, s.hub_context_revision)?;
         self.save_config_locked(&mut s, config)
@@ -882,7 +887,8 @@ impl Runtime {
         threshold: f64,
         recovery: bool,
     ) -> Result<()> {
-        self.patch_notifications(Some(enabled), Some(threshold), Some(recovery))
+        let revision = self.snapshot().await.snapshot_revision;
+        self.patch_notifications(Some(enabled), Some(threshold), Some(recovery), revision)
             .await
     }
     pub async fn patch_notifications(
@@ -890,8 +896,10 @@ impl Runtime {
         enabled: Option<bool>,
         threshold: Option<f64>,
         recovery: Option<bool>,
+        snapshot_revision: u64,
     ) -> Result<()> {
         let mut s = self.state.lock().await;
+        Self::check_config_snapshot(&s, snapshot_revision)?;
         let mut next = s.data.clone();
         if let Some(value) = enabled {
             next.notifications.enabled = value;

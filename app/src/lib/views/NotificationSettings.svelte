@@ -90,13 +90,15 @@
   }
   async function saveThreshold() {
     if (!thresholdValid) return;
+    const revision = snapshot.snapshot_revision;
     await app.run(action, async () => {
-      if (local) app.snapshot = await backend.saveNotifications({ threshold });
+      if (local) app.snapshot = await backend.saveNotifications({ threshold }, revision);
       else await patchHub({ threshold });
     }, tr('Seuil enregistré.', 'Threshold saved.'));
   }
   async function toggle(patch: LocalNotificationPatch) {
-    await app.run(action, async () => { app.snapshot = await backend.saveNotifications(patch); });
+    const revision = snapshot.snapshot_revision;
+    await app.run(action, async () => { app.snapshot = await backend.saveNotifications(patch, revision); });
   }
   async function saveFormat(discord_format: 'text' | 'image') {
     const saved = await app.run(action, () => patchHub({ discord_format }), tr('Format Discord enregistré. Aucun message envoyé.', 'Discord format saved. No message sent.'));

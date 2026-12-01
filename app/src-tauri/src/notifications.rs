@@ -86,6 +86,10 @@ impl Transition {
         window.window_minutes.is_some()
             && matches!((self.resets_at, window.resets_at), (Some(previous), Some(next)) if next > previous && observed_at >= previous)
     }
+
+    fn unexpired_reset(&self, observed_at: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.resets_at.filter(|reset| observed_at < *reset)
+    }
 }
 /// Stable local source ID. Applies to every verified window of that source.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -202,8 +206,9 @@ impl Settings {
                         state.exhausted = w.used_percent == 100.0
                             || (state.above && !new_period && state.exhausted);
                         state.observed_at = o.observed_at;
-                        // An omitted reset does not invalidate the last known cycle boundary.
-                        state.resets_at = w.resets_at.or(state.resets_at);
+                        // An omitted reset before the last known boundary leaves that boundary intact.
+                        state.resets_at =
+                            w.resets_at.or_else(|| state.unexpired_reset(o.observed_at));
                     }
                 }
             }

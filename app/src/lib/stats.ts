@@ -178,8 +178,21 @@ export function niceTicks(t0: number, t1: number, max = 6): number[] {
   if (!(span > 0)) return [];
   const step = STEPS.find((s) => span / s <= max) ?? 7 * DAY;
   const offset = new Date(t0).getTimezoneOffset() * MIN;
+  const first = Math.ceil((t0 - offset) / step) * step;
   const ticks: number[] = [];
-  for (let t = Math.ceil((t0 - offset) / step) * step + offset; t <= t1; t += step) ticks.push(t);
+  if (step < DAY) {
+    for (let t = first + offset; t <= t1; t += step) ticks.push(t);
+    return ticks;
+  }
+  // Use UTC for calendar arithmetic, then resolve each midnight in the local timezone.
+  const local = new Date(t0);
+  for (let day = first; ; day += step) {
+    const calendar = new Date(day);
+    local.setFullYear(calendar.getUTCFullYear(), calendar.getUTCMonth(), calendar.getUTCDate());
+    const tick = local.setHours(0, 0, 0, 0);
+    if (!Number.isFinite(tick) || tick > t1) break;
+    if (tick >= t0 && tick > (ticks.at(-1) ?? -Infinity)) ticks.push(tick);
+  }
   return ticks;
 }
 

@@ -63,6 +63,16 @@ Le port publié par défaut est `127.0.0.1:7007`. `HUB_HOST_PORT` et `HUB_CONTAI
 
 Le Hub accepte les bases v3 à v10 et migre les bases v3 à v9 vers v10 par migrations additives transactionnelles. Les bases v1/v2 restent incompatibles. Sauvegardez la base, les profils et le fichier de clé d’alertes avant une mise à jour. Un ancien binaire Hub ne peut pas ouvrir une base v10.
 
+### Diagnostiquer la collecte
+
+La base ne garde l’erreur d’une source que jusqu’à sa prochaine lecture réussie. Les journaux du conteneur gardent l’historique des lectures faites par le Hub :
+
+```sh
+docker compose logs --timestamps hub | grep 'collection:'
+```
+
+Une ligne quand une source commence à échouer ou change d’erreur, un rappel par heure tant qu’elle échoue, une ligne quand elle est relue, et une ligne quand le fournisseur ajoute ou retire une fenêtre de quota. Chaque ligne nomme le fournisseur, le libellé et le début de l’ID de la source, jamais la clé d’espace.
+
 ## Zanryo Complete depuis Desktop
 
 Après le démarrage et la création de la clé, connectez Desktop dans **Hub → Connexion**. Dans **Sources → Mon Hub**, choisissez Codex, Claude Code, Antigravity ou Grok Build et cliquez sur **Ajouter**. Si la CLI est absente, le Hub la prépare d’abord : sur Linux x86-64, il télécharge une version épinglée, vérifie l’artefact et conserve le binaire dans son stockage. Une CLI compatible configurée par l’opérateur est prioritaire.

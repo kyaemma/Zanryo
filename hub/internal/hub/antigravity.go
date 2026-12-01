@@ -91,6 +91,10 @@ func agyDiagnosis(text string) error {
 	return nil
 }
 
+// agyPoolNames gives Antigravity's terse pool ids the name the app shows under a gauge:
+// "3p" is the CLI's "Claude and GPT models" group.
+var agyPoolNames = map[string]string{"3p": "claude-gpt"}
+
 func parseAgyUsage(data []byte, now time.Time) ([]Measurement, error) {
 	var usage struct {
 		Status   string
@@ -148,6 +152,9 @@ func parseAgyUsage(data []byte, now time.Time) ([]Measurement, error) {
 				return nil, errors.New("invalid or duplicate Antigravity quota window")
 			}
 			seen[key] = true
+			if name, ok := agyPoolNames[pool]; ok {
+				pool = name
+			}
 			m := Measurement{
 				Provider: "antigravity", Kind: "subscription", Bucket: pool, Window: window,
 				Unit: "percent", Used: (1 - remaining) * 100, Remaining: remaining * 100,

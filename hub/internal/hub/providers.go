@@ -295,6 +295,7 @@ func (s *Service) collectProvider(ctx context.Context, x providerSource) error {
 		return err
 	}
 	s.setManagedVerified(x.space, x.ID, true)
+	s.collectLog.succeeded(x.space, x.ID, x.Provider, x.Label, time.Now())
 	return nil
 }
 

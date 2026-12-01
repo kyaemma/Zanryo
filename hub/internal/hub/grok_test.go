@@ -17,7 +17,13 @@ func TestGrokBilling(t *testing.T) {
 	if err != nil || len(out) != 1 || out[0].Bucket != "grok_included" || out[0].Window != "weekly" || out[0].WindowMinutes != 10080 || out[0].Remaining != 74.5 {
 		t.Fatalf("invalid result: %+v %v", out, err)
 	}
-	for _, input := range []string{`{}`, `{"config":{}}`, `{"config":{"creditUsagePercent":101}}`, `{"config":{"creditUsagePercent":-1}}`} {
+	// Observed after a weekly reset: xAI drops creditUsagePercent while nothing is used yet.
+	fresh := json.RawMessage(`{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-11-30T13:17:22.209+00:00","end":"2026-12-07T13:17:22.209+00:00"},"prepaidBalance":{"val":0},"isUnifiedBillingUser":true}}`)
+	out, err = parseGrokBilling(fresh, now)
+	if err != nil || len(out) != 1 || out[0].Used != 0 || out[0].Remaining != 100 || out[0].Window != "weekly" || out[0].ResetsAt == nil {
+		t.Fatalf("fresh period without usage: %+v %v", out, err)
+	}
+	for _, input := range []string{`{}`, `{"config":{}}`, `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`, `{"config":{"creditUsagePercent":101}}`, `{"config":{"creditUsagePercent":-1}}`} {
 		if _, err := parseGrokBilling(json.RawMessage(input), now); err == nil {
 			t.Fatalf("accepted %s", input)
 		}

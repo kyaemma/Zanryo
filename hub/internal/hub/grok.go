@@ -50,10 +50,21 @@ func parseGrokBilling(data json.RawMessage, now time.Time) ([]Measurement, error
 			} `json:"currentPeriod"`
 		} `json:"config"`
 	}
-	if json.Unmarshal(data, &v) != nil || v.Config == nil || v.Config.Used == nil || math.IsNaN(*v.Config.Used) || math.IsInf(*v.Config.Used, 0) || *v.Config.Used < 0 || *v.Config.Used > 100 {
+	if json.Unmarshal(data, &v) != nil || v.Config == nil {
 		return nil, errors.New("grok quota unavailable")
 	}
-	m := Measurement{Provider: "grok", Kind: "subscription", Bucket: "grok_included", Window: "period", Unit: "percent", Used: *v.Config.Used, Remaining: 100 - *v.Config.Used, CollectedAt: now.UTC(), Provenance: "Grok ACP billing"}
+	// xAI omits a zero usage (a fresh period, nothing used yet): accept that only when the
+	// response still describes the current period, so an empty config stays an error.
+	used := 0.0
+	if v.Config.Used != nil {
+		used = *v.Config.Used
+	} else if v.Config.Period == nil || v.Config.Period.End == "" {
+		return nil, errors.New("grok quota unavailable")
+	}
+	if math.IsNaN(used) || math.IsInf(used, 0) || used < 0 || used > 100 {
+		return nil, errors.New("grok quota unavailable")
+	}
+	m := Measurement{Provider: "grok", Kind: "subscription", Bucket: "grok_included", Window: "period", Unit: "percent", Used: used, Remaining: 100 - used, CollectedAt: now.UTC(), Provenance: "Grok ACP billing"}
 	if p := v.Config.Period; p != nil {
 		switch p.Type {
 		case "USAGE_PERIOD_TYPE_WEEKLY":

@@ -11,6 +11,8 @@ mod codex;
 mod collectors;
 #[path = "complete.rs"]
 mod complete;
+#[path = "configuration.rs"]
+mod configuration;
 #[path = "experience.rs"]
 mod experience;
 #[path = "../src/grok.rs"]

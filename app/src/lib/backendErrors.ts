@@ -313,6 +313,7 @@ const EXACT: Record<string, string> = {
   'Confirmation explicite requise avant remplacement.': 'Explicit confirmation required before replacing.',
   'Libellé invalide : 1 à 120 octets, sans caractère de contrôle.':
     'Invalid label: 1 to 120 bytes, without control characters.',
+  'Configuration remplacée depuis l’ouverture de ce réglage ; réessayez.': 'The configuration was replaced while these settings were open. Try again.',
   'Source inconnue.': 'Unknown source.',
   'Une autre source locale porte déjà ce nom.': 'Another local source already has this name.',
   'Connexion Hub requise pour nommer ses sources.': 'Hub sign-in required to name its sources.',

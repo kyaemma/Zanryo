@@ -12,7 +12,7 @@ mod runtime;
 mod storage;
 mod tray;
 
-use model::{Config, Result};
+use model::{Config, ConfigChange, Result};
 use runtime::{Runtime, Snapshot};
 use std::sync::{Arc, atomic::Ordering};
 use tauri::{AppHandle, Manager, State};
@@ -193,13 +193,13 @@ async fn get_hub_provider_source(
 }
 #[tauri::command]
 async fn save_notifications(
-    enabled: bool,
-    threshold: f64,
-    recovery: bool,
+    enabled: Option<bool>,
+    threshold: Option<f64>,
+    recovery: Option<bool>,
     runtime: State<'_, Arc<Runtime>>,
 ) -> Result<Snapshot> {
     runtime
-        .save_notifications(enabled, threshold, recovery)
+        .patch_notifications(enabled, threshold, recovery)
         .await?;
     Ok(runtime.snapshot().await)
 }
@@ -282,8 +282,12 @@ async fn test_hub_alert(
     Ok(result)
 }
 #[tauri::command]
-async fn save_config(config: Config, runtime: State<'_, Arc<Runtime>>) -> Result<Snapshot> {
-    runtime.save_config(config).await?;
+async fn save_config(
+    change: ConfigChange,
+    snapshot_revision: u64,
+    runtime: State<'_, Arc<Runtime>>,
+) -> Result<Snapshot> {
+    runtime.change_config(change, snapshot_revision).await?;
     Ok(runtime.snapshot().await)
 }
 #[tauri::command]

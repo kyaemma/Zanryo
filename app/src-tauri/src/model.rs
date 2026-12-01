@@ -70,6 +70,126 @@ pub struct Config {
     pub sources: Vec<Source>,
     pub hub: HubConfig,
 }
+/// One UI action against the current local configuration.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConfigChange {
+    Collection {
+        interval_minutes: Option<u32>,
+        timeout_seconds: Option<u32>,
+    },
+    Hub {
+        url: Option<String>,
+        enabled: Option<bool>,
+        sync_enabled: Option<bool>,
+        allow_insecure_local: Option<bool>,
+    },
+    AddSource {
+        source: Source,
+        hub_context_revision: Option<u64>,
+    },
+    RemoveSource {
+        id: String,
+    },
+    SourceEnabled {
+        id: String,
+        enabled: bool,
+    },
+    SourceProfile {
+        id: String,
+        binary: Option<String>,
+        /// An empty value clears the path. An omitted value leaves it unchanged.
+        profile: Option<String>,
+    },
+    SourceLink {
+        id: String,
+        hub_source_id: Option<String>,
+        hub_context_revision: u64,
+    },
+}
+impl ConfigChange {
+    pub fn apply(self, config: &mut Config, hub_context_revision: u64) -> Result<()> {
+        let check_link_context = |expected| {
+            if expected == Some(hub_context_revision) {
+                Ok(())
+            } else {
+                Err(String::from(
+                    "Configuration Hub modifiée pendant la requête ; résultat ignoré.",
+                ))
+            }
+        };
+        match self {
+            Self::Collection {
+                interval_minutes,
+                timeout_seconds,
+            } => {
+                if let Some(value) = interval_minutes {
+                    config.interval_minutes = value;
+                }
+                if let Some(value) = timeout_seconds {
+                    config.timeout_seconds = value;
+                }
+            }
+            Self::Hub {
+                url,
+                enabled,
+                sync_enabled,
+                allow_insecure_local,
+            } => {
+                if let Some(value) = url {
+                    config.hub.url = value;
+                }
+                if let Some(value) = enabled {
+                    config.hub.enabled = value;
+                }
+                if let Some(value) = sync_enabled {
+                    config.hub.sync_enabled = value;
+                }
+                if let Some(value) = allow_insecure_local {
+                    config.hub.allow_insecure_local = value;
+                }
+            }
+            Self::AddSource {
+                source,
+                hub_context_revision: expected,
+            } => {
+                if source.hub_source_id.is_some() {
+                    check_link_context(expected)?;
+                }
+                config.sources.push(source);
+            }
+            Self::RemoveSource { id } => config.sources.retain(|source| source.id != id),
+            Self::SourceEnabled { id, enabled } => config.source_mut(&id)?.enabled = enabled,
+            Self::SourceProfile {
+                id,
+                binary,
+                profile,
+            } => {
+                let source = config.source_mut(&id)?;
+                if let Some(value) = binary {
+                    source.binary = value;
+                }
+                if let Some(value) = profile {
+                    let path = (!value.is_empty()).then_some(value);
+                    if source.provider == "codex" {
+                        source.codex_home = path;
+                    } else {
+                        source.profile_dir = path;
+                    }
+                }
+            }
+            Self::SourceLink {
+                id,
+                hub_source_id,
+                hub_context_revision: expected,
+            } => {
+                check_link_context(Some(expected))?;
+                config.source_mut(&id)?.hub_source_id = hub_source_id;
+            }
+        }
+        Ok(())
+    }
+}
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -82,6 +202,13 @@ impl Default for Config {
     }
 }
 impl Config {
+    fn source_mut(&mut self, id: &str) -> Result<&mut Source> {
+        self.sources
+            .iter_mut()
+            .find(|source| source.id == id)
+            .ok_or_else(|| "Source inconnue.".into())
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.version != 1
             || !(5..=1440).contains(&self.interval_minutes)

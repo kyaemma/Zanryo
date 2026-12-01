@@ -15,6 +15,8 @@ use zeroize::Zeroizing;
 
 pub struct State {
     pub data: Data,
+    snapshot_revision: u64,
+    config_replacement_revision: u64,
     pub collecting: HashSet<String>,
     pub key: Option<Zeroizing<String>>,
     pub key_persisted: bool,
@@ -69,6 +71,8 @@ pub struct UiView {
 }
 #[derive(Serialize)]
 pub struct Snapshot {
+    /// Captured under the state mutex. IPC responses can reach a window in a different order.
+    pub snapshot_revision: u64,
     pub config: Config,
     pub sources: Vec<SourceView>,
     pub history_count: usize,
@@ -161,6 +165,8 @@ impl Runtime {
             notification_endpoint: None,
             state: Mutex::new(State {
                 data,
+                snapshot_revision: 0,
+                config_replacement_revision: 0,
                 collecting: HashSet::new(),
                 key,
                 key_persisted,
@@ -207,7 +213,7 @@ impl Runtime {
         hub::scope(&s.data.identity_salt, &s.data.config.hub, key).ok()
     }
     pub async fn snapshot(&self) -> Snapshot {
-        let s = self.state.lock().await;
+        let mut s = self.state.lock().await;
         let mut remote = s.remote.clone();
         let now = Utc::now();
         for w in &mut remote.latest {
@@ -224,7 +230,9 @@ impl Runtime {
                 w.status = "stale".into();
             }
         }
+        s.snapshot_revision += 1;
         Snapshot {
+            snapshot_revision: s.snapshot_revision,
             config: s.data.config.clone(),
             sources: s
                 .data
@@ -287,9 +295,25 @@ impl Runtime {
                 .view(&s.data.notifications, s.notification_busy),
         }
     }
-    pub async fn save_config(&self, mut config: Config) -> Result<()> {
-        config.validate()?;
+    pub async fn change_config(&self, change: ConfigChange, snapshot_revision: u64) -> Result<()> {
         let mut s = self.state.lock().await;
+        if snapshot_revision < s.config_replacement_revision {
+            return Err(
+                "Configuration remplacée depuis l’ouverture de ce réglage ; réessayez.".into(),
+            );
+        }
+        let mut config = s.data.config.clone();
+        change.apply(&mut config, s.hub_context_revision)?;
+        self.save_config_locked(&mut s, config)
+    }
+    #[cfg(test)]
+    #[allow(dead_code)] // Integration fixtures may replace the whole configuration.
+    pub async fn save_config(&self, config: Config) -> Result<()> {
+        let mut s = self.state.lock().await;
+        self.save_config_locked(&mut s, config)
+    }
+    fn save_config_locked(&self, s: &mut State, mut config: Config) -> Result<()> {
+        config.validate()?;
         let changed_destination = s.data.config.hub.url != config.hub.url;
         let changed_context = changed_destination
             || s.data.config.hub.enabled != config.hub.enabled
@@ -343,7 +367,7 @@ impl Runtime {
             next.credential_ref = None;
         }
         next.config = config;
-        self.commit(&mut s, next)?;
+        self.commit(s, next)?;
         s.hub_revision += 1;
         if changed_context {
             s.hub_context_revision += 1;
@@ -473,6 +497,8 @@ impl Runtime {
         next.notifications = Default::default();
         next.activity = Default::default();
         self.commit(&mut s, next)?;
+        // Only snapshots captured after this replacement may edit the imported configuration.
+        s.config_replacement_revision = s.snapshot_revision + 1;
         s.key = None;
         s.key_persisted = false;
         s.remote = Remote::default();
@@ -796,19 +822,36 @@ impl Runtime {
         Ok(())
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)] // Integration fixtures may set the whole policy at once.
     pub async fn save_notifications(
         &self,
         enabled: bool,
         threshold: f64,
         recovery: bool,
     ) -> Result<()> {
+        self.patch_notifications(Some(enabled), Some(threshold), Some(recovery))
+            .await
+    }
+    pub async fn patch_notifications(
+        &self,
+        enabled: Option<bool>,
+        threshold: Option<f64>,
+        recovery: Option<bool>,
+    ) -> Result<()> {
         let mut s = self.state.lock().await;
         let mut next = s.data.clone();
-        next.notifications.enabled = enabled;
-        next.notifications.threshold = threshold;
-        next.notifications.recovery = recovery;
+        if let Some(value) = enabled {
+            next.notifications.enabled = value;
+        }
+        if let Some(value) = threshold {
+            next.notifications.threshold = value;
+        }
+        if let Some(value) = recovery {
+            next.notifications.recovery = value;
+        }
         next.notifications.validate()?;
-        if s.data.notifications.threshold != threshold {
+        if s.data.notifications.threshold != next.notifications.threshold {
             let records: Vec<_> = next
                 .records
                 .iter()

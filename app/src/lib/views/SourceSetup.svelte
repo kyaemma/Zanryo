@@ -92,7 +92,7 @@
   }
   // Changer l’exécutable ou le profil invalide le dernier résultat du fournisseur choisi.
   $effect(() => { provider; rechecked = false; copied = false; });
-  $effect(() => { provider; hubSourceId = ''; });
+  $effect(() => { provider; snapshot.hub_context_revision; hubSourceId = ''; });
 
   $effect(() => {
     const active = location === 'hub' && hubReady;
@@ -144,9 +144,7 @@
       const id = crypto.randomUUID();
       const name = label.trim() || providerOf(provider).name;
       if (location === 'local') {
-        const config = structuredClone($state.snapshot(snapshot.config));
-        config.sources.push(draft(id));
-        app.snapshot = await backend.saveConfig(config);
+        app.snapshot = await backend.changeConfig({ kind: 'add_source', source: draft(id), hub_context_revision: snapshot.hub_context_revision }, snapshot.snapshot_revision);
         added?.(id, 'local');
         // Rien n’est encore lu : la carte de la source montre la suite (lecture, puis résultat).
         if (!embedded) app.notify(tr(`${name} ajoutée. Son état s’affiche dans la liste.`, `${name} added. Its status shows in the list.`));

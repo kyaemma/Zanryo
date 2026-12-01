@@ -45,16 +45,6 @@
   const labelDirty = $derived(label.trim() !== view.source.label);
   const advancedDirty = $derived(binary.trim() !== view.source.binary || home.trim() !== savedHome);
 
-  const patch = (change: (s: SourceView['source']) => void, success?: string) =>
-    app.saveConfig(
-      `source:${id}`,
-      (config) => {
-        const target = config.sources.find((s) => s.id === id);
-        if (target) change(target);
-      },
-      success,
-    );
-
   async function saveLabel() {
     if (!labelDirty) return;
     if (!labelValid) {
@@ -67,7 +57,7 @@
   }
   const refresh = () => app.run(`refresh:${id}`, async () => (app.snapshot = await backend.refresh(id)));
   const remove = () =>
-    app.saveConfig(`remove:${id}`, (config) => (config.sources = config.sources.filter((s) => s.id !== id)), tr('Source retirée.', 'Source removed.'));
+    app.changeConfig(`remove:${id}`, { kind: 'remove_source', id }, tr('Source retirée.', 'Source removed.'));
 </script>
 
 <article class="panel row-card" class:off={!view.source.enabled}>
@@ -113,7 +103,7 @@
         ? tr('Zanryo tente une lecture selon l’intervalle des réglages. Une source surveillée peut quand même échouer.', 'Zanryo tries a reading at the interval set in Settings. A monitored source can still fail.')
         : tr('En pause : la dernière mesure est conservée, signalée comme ancienne.', 'Paused: the last reading is kept and marked as old.')}
       disabled={readOnly || app.busy[`source:${id}`]}
-      onchange={(value) => patch((s) => (s.enabled = value), value ? tr('Surveillance reprise.', 'Monitoring resumed.') : tr('Surveillance en pause.', 'Monitoring paused.'))}
+      onchange={(value) => app.changeConfig(`source:${id}`, { kind: 'source_enabled', id, enabled: value }, value ? tr('Surveillance reprise.', 'Monitoring resumed.') : tr('Surveillance en pause.', 'Monitoring paused.'))}
     />
     <div class="row">
       <button class="btn quiet small" type="button" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
@@ -130,7 +120,9 @@
       {#if hubSources.length || view.source.hub_source_id}
         <label class="field"><span class="label">{tr('Responsable des alertes pour ce compte', 'Alert owner for this account')}</span>
           <select class="input" value={view.source.hub_source_id ?? ''} disabled={readOnly || app.busy[`source:${id}`]}
-            onchange={(event) => patch((s) => { s.hub_source_id = event.currentTarget.value || null; }, tr('Responsable des alertes enregistré.', 'Alert owner saved.'))}>
+            onchange={(event) => app.changeConfig(`source:${id}`, {
+              kind: 'source_link', id, hub_source_id: event.currentTarget.value || null, hub_context_revision: app.snapshot!.hub_context_revision,
+            }, tr('Responsable des alertes enregistré.', 'Alert owner saved.'))}>
             <option value="">{tr('Cet ordinateur (ou le Hub si synchronisation activée)', 'This computer (or the Hub if sync is on)')}</option>
             {#if view.source.hub_source_id && !hubSources.some((s) => s.id === view.source.hub_source_id)}<option value={view.source.hub_source_id}>{tr('Source Hub liée — actuellement indisponible', 'Linked Hub source — currently unavailable')}</option>{/if}
             {#each hubSources as source}<option value={source.id}>{tr('Hub — même compte que « ', 'Hub — same account as “')}{source.label}{tr(' »', '”')}</option>{/each}
@@ -160,9 +152,10 @@
           type="button"
           disabled={!advancedDirty || readOnly || app.busy[`source:${id}`]}
           onclick={() =>
-            patch((s) => {
-              s.binary = binary.trim();
-              if (!s.provider || s.provider === 'codex') s.codex_home = home.trim() || null; else s.profile_dir = home.trim() || null;
+            app.changeConfig(`source:${id}`, {
+              kind: 'source_profile', id,
+              binary: binary.trim() !== savedBinary ? binary.trim() : undefined,
+              profile: home.trim() !== savedHome ? home.trim() : undefined,
             }, tr('Réglages avancés enregistrés. Actualisez pour revérifier la source.', 'Advanced settings saved. Refresh to check the source again.'))}
         >
           {tr('Enregistrer', 'Save')}

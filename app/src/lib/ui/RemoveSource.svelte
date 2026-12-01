@@ -15,7 +15,7 @@
 
   async function remove() {
     if (source.origin === 'local') {
-      await app.saveConfig(busyKey, (config) => (config.sources = config.sources.filter((s) => s.id !== source.id)), tr(`${source.label} retirée.`, `${source.label} removed.`));
+      await app.changeConfig(busyKey, { kind: 'remove_source', id: source.id }, tr(`${source.label} retirée.`, `${source.label} removed.`));
     } else {
       await app.run(busyKey, async () => (app.snapshot = await backend.deleteHubSource(source.id)), tr(`${source.label} supprimée du Hub.`, `${source.label} deleted from the Hub.`));
     }

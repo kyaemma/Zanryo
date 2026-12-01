@@ -94,7 +94,7 @@
     const current = alerts;
     if (!current) return;
     void app.run('notifications-desktop', async () => {
-      app.snapshot = await backend.saveNotifications(!current.enabled, current.threshold, current.recovery);
+      app.snapshot = await backend.saveNotifications({ enabled: !current.enabled });
     });
   };
   const keepInTray = $derived(!!snapshot?.ui.close_to_tray && !!snapshot?.ui.tray_available);

@@ -254,6 +254,7 @@ func (s *Service) Handler() http.Handler {
 			http.Error(w, "storage error", 500)
 			return
 		}
+		w.Header().Set("Zanryo-Observation-Unknown-Duration", "1")
 		write(w, v)
 	}
 	mux.HandleFunc("GET /v1/sources", sources)

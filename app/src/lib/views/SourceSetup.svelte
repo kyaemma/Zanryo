@@ -37,6 +37,7 @@
   let deviceOpen = $state(false);
   let deviceSource = $state<{ id: string; label: string } | null>(null);
   const snapshot = $derived(app.snapshot!);
+  const hubContextRevision = $derived(snapshot.hub_context_revision);
   const hubReady = $derived(hubConfigured(snapshot));
   const matchingHubSources = $derived(snapshot.remote.sources.filter((s) => s.origin === 'hub' && s.provider === provider));
   const providers: ProviderId[] = ['codex', 'claude', 'antigravity', 'grok'];
@@ -92,9 +93,10 @@
   }
   // Changer l’exécutable ou le profil invalide le dernier résultat du fournisseur choisi.
   $effect(() => { provider; rechecked = false; copied = false; });
-  $effect(() => { provider; snapshot.hub_context_revision; hubSourceId = ''; });
+  $effect(() => { provider; hubContextRevision; hubSourceId = ''; });
 
   $effect(() => {
+    hubContextRevision;
     const active = location === 'hub' && hubReady;
     let current = true;
     caps = null;

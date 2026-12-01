@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,5 +97,44 @@ func TestCollectionLog(t *testing.T) {
 	}
 	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("log:\n%s", out.String())
+	}
+}
+
+// A read that cannot start (CLI missing) used to return before reportFailure: nothing was
+// recorded on the source nor logged, and pollProviders ignores the returned error.
+func TestProviderPreparationFailureIsReported(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("private profile permissions require Unix")
+	}
+	dir := t.TempDir()
+	s, err := OpenStore(filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	space, key := newKey(t, s)
+	c := Config{ProviderDataDir: filepath.Join(dir, "profiles"), ProviderToolsDir: filepath.Join(dir, "tools"), GrokBinary: filepath.Join(dir, "missing-grok"), Timeout: time.Second, Interval: time.Hour, Retention: 24 * time.Hour}
+	svc := &Service{C: c, Store: s}
+	if w := handlerCall(svc.Handler(), "POST", "/v1/provider-sources", key, map[string]string{"id": "grok-a", "label": "Grok", "provider": "grok"}); w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	x, err := s.providerSource(space, "grok-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writer, flags := log.Writer(), log.Flags()
+	log.SetOutput(&out)
+	log.SetFlags(0)
+	defer func() { log.SetOutput(writer); log.SetFlags(flags) }()
+	if err = svc.collectProvider(scheduled(context.Background()), x); err == nil || err.Error() != "provider CLI unavailable" {
+		t.Fatalf("missing CLI: %v", err)
+	}
+	x, err = s.providerSource(space, "grok-a")
+	if err != nil || x.Error != "provider CLI unavailable" || svc.isVerified(space, "grok-a") {
+		t.Fatalf("failure not recorded: %+v %v", x, err)
+	}
+	if !strings.Contains(out.String(), `collection: grok "Grok" (grok-a) read failed: provider CLI unavailable`) {
+		t.Fatalf("failure not logged: %q", out.String())
 	}
 }

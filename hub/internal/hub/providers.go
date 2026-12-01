@@ -232,12 +232,23 @@ func (s *Service) collectProvider(ctx context.Context, x providerSource) error {
 	if !s.Store.Active(x.space) {
 		return ErrUnauthorized
 	}
+	// A read that cannot even start fails like any other: unverified, recorded on the source
+	// and logged. reportFailure writes nothing for a source deleted meanwhile; a revoked space
+	// (above) and a profile busy with another read stay silent.
+	unprepared := func(err error) error {
+		s.setManagedVerified(x.space, x.ID, false)
+		_ = s.reportFailure(ctx, x.space, x.ID, x.Label, x.Provider, err.Error())
+		return err
+	}
 	if (s.C.ClaudeEnabled && x.space == s.C.ClaudeSpace && x.ID == s.C.ClaudeSource) || (s.C.Enabled && x.space == s.C.CodexSpace && x.ID == s.C.CodexSource) {
-		return errors.New("source conflicts with legacy collector")
+		return unprepared(errors.New("source conflicts with legacy collector"))
 	}
 	dir, err := providerHome(s.C, x)
+	if errors.Is(err, os.ErrNotExist) {
+		err = errors.New("provider profile missing")
+	}
 	if err != nil {
-		return err
+		return unprepared(err)
 	}
 	unlock, err := lockProviderManagement(dir)
 	if err != nil {
@@ -259,7 +270,7 @@ func (s *Service) collectProvider(ctx context.Context, x providerSource) error {
 	var obs Observation
 	binary, err := s.providerExecutable(x.Provider)
 	if err != nil {
-		return errors.New("provider CLI unavailable")
+		return unprepared(errors.New("provider CLI unavailable"))
 	}
 	switch x.Provider {
 	case "claude":

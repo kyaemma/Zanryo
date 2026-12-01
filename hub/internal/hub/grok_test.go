@@ -18,12 +18,28 @@ func TestGrokBilling(t *testing.T) {
 		t.Fatalf("invalid result: %+v %v", out, err)
 	}
 	// Observed after a weekly reset: xAI drops creditUsagePercent while nothing is used yet.
-	fresh := json.RawMessage(`{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-11-30T13:17:22.209+00:00","end":"2026-12-07T13:17:22.209+00:00"},"prepaidBalance":{"val":0},"isUnifiedBillingUser":true}}`)
-	out, err = parseGrokBilling(fresh, now)
+	period := func(start, end string) json.RawMessage {
+		return json.RawMessage(`{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"` + start + `","end":"` + end + `"},"prepaidBalance":{"val":0},"isUnifiedBillingUser":true}}`)
+	}
+	reset := time.Date(2026, 11, 30, 13, 17, 22, 0, time.UTC)
+	out, err = parseGrokBilling(period("2026-11-30T13:17:22.209+00:00", "2026-12-07T13:17:22.209+00:00"), reset.Add(time.Hour))
 	if err != nil || len(out) != 1 || out[0].Used != 0 || out[0].Remaining != 100 || out[0].Window != "weekly" || out[0].ResetsAt == nil {
 		t.Fatalf("fresh period without usage: %+v %v", out, err)
 	}
-	for _, input := range []string{`{}`, `{"config":{}}`, `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`, `{"config":{"creditUsagePercent":101}}`, `{"config":{"creditUsagePercent":-1}}`} {
+	for name, input := range map[string]json.RawMessage{
+		"invalid end":   period("2026-11-30T13:17:22Z", "invalid"),
+		"invalid start": period("invalid", "2026-12-07T13:17:22Z"),
+		"expired":       period("2026-11-23T13:17:22Z", "2026-11-30T13:17:22Z"),
+		"not started":   period("2026-12-07T13:17:22Z", "2026-12-14T13:17:22Z"),
+		"reversed":      period("2026-12-07T13:17:22Z", "2026-11-30T13:17:22Z"),
+		"unknown type":  json.RawMessage(`{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_DAILY","start":"2026-11-30T13:17:22Z","end":"2026-12-07T13:17:22Z"}}}`),
+		"no end":        json.RawMessage(`{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-11-30T13:17:22Z"}}}`),
+	} {
+		if out, err := parseGrokBilling(input, reset.Add(time.Hour)); err == nil {
+			t.Fatalf("%s accepted as 0 %%: %+v", name, out)
+		}
+	}
+	for _, input := range []string{`{}`, `{"config":{}}`, `{"config":{"creditUsagePercent":101}}`, `{"config":{"creditUsagePercent":-1}}`} {
 		if _, err := parseGrokBilling(json.RawMessage(input), now); err == nil {
 			t.Fatalf("accepted %s", input)
 		}

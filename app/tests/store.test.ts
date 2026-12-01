@@ -87,3 +87,15 @@ for (const newerFirst of [true, false]) {
     assert.deepEqual(app.snapshot?.config.sources.map((row) => row.enabled), [false, false]);
   });
 }
+
+test('a confirmed removal keeps the snapshot revision from when the dialog opened', async () => {
+  const whenOpened = reading(1, true, true);
+  app.snapshot = whenOpened;
+  app.snapshot = reading(2, true, true);
+  backend.changeConfig = async (_change, revision) => {
+    assert.equal(revision, whenOpened.snapshot_revision);
+    return reading(3, false, true);
+  };
+  const removed = await app.changeConfig('remove:a', { kind: 'remove_source', id: 'a' }, undefined, whenOpened.snapshot_revision);
+  assert.equal(removed, true);
+});

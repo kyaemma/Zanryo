@@ -120,10 +120,10 @@ class App {
     }
   }
 
-  async changeConfig(key: string, change: ConfigChange, success?: string): Promise<boolean> {
+  async changeConfig(key: string, change: ConfigChange, success?: string, snapshotRevision = this.snapshot?.snapshot_revision): Promise<boolean> {
     return (await this.run(key, async () => {
-      if (!this.snapshot) throw tr('Backend indisponible.', 'Backend unavailable.');
-      this.snapshot = await backend.changeConfig(change, this.snapshot.snapshot_revision);
+      if (snapshotRevision === undefined) throw tr('Backend indisponible.', 'Backend unavailable.');
+      this.snapshot = await backend.changeConfig(change, snapshotRevision);
     }, success)) !== null;
   }
 }

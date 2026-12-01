@@ -26,6 +26,7 @@
   let home = $state('');
   let advanced = $state(false);
   let confirmRemove = $state(false);
+  let removal: { id: string; snapshotRevision: number } | null = null;
 
   // Les brouillons suivent la configuration enregistrée, jamais l’inverse. Les valeurs dérivées
   // évitent d’écraser une saisie quand le snapshot est relu avec des valeurs identiques.
@@ -56,8 +57,15 @@
     if (!done) label = view.source.label;
   }
   const refresh = () => app.run(`refresh:${id}`, async () => (app.snapshot = await backend.refresh(id)));
-  const remove = () =>
-    app.changeConfig(`remove:${id}`, { kind: 'remove_source', id }, tr('Source retirée.', 'Source removed.'));
+  function startRemoval() {
+    if (!app.snapshot) return;
+    removal = { id, snapshotRevision: app.snapshot.snapshot_revision };
+    confirmRemove = true;
+  }
+  async function remove() {
+    if (!removal) return;
+    await app.changeConfig(`remove:${removal.id}`, { kind: 'remove_source', id: removal.id }, tr('Source retirée.', 'Source removed.'), removal.snapshotRevision);
+  }
 </script>
 
 <article class="panel row-card" class:off={!view.source.enabled}>
@@ -109,7 +117,7 @@
       <button class="btn quiet small" type="button" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
         <span class="chev" class:open={advanced}><Icon name="chevron" size={14} /></span>{tr('Avancé', 'Advanced')}
       </button>
-      <button class="btn quiet small danger" type="button" disabled={readOnly} onclick={() => (confirmRemove = true)}>
+      <button class="btn quiet small danger" type="button" disabled={readOnly} onclick={startRemoval}>
         <Icon name="trash" size={14} />{tr('Retirer', 'Remove')}
       </button>
     </div>

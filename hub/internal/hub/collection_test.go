@@ -23,7 +23,7 @@ func TestHubSourceDropsWindowsNoLongerReported(t *testing.T) {
 		// The legacy collector used here records its failures as codex.
 		return Measurement{Provider: "codex", Bucket: bucket, Window: "5h", Kind: "subscription", WindowMinutes: 300, Unit: "percent", Used: 10, Remaining: 90, CollectedAt: at, ResetsAt: reset}
 	}
-	obs := Observation{identity: "synthetic", Measurements: []Measurement{window("gemini", earlier, &future), window("claude-gpt", earlier, &passed)}}
+	obs := Observation{identity: "synthetic", Measurements: []Measurement{window("gemini", earlier, &future), window("3p", earlier, &passed)}}
 	var failure error
 	svc := Service{C: Config{Enabled: true, CodexSpace: space, CodexSource: "agy", CodexLabel: "Antigravity", Interval: 15 * time.Minute, Timeout: time.Second, Retention: 24 * time.Hour}, Store: s,
 		Collect: func(context.Context, string) (Observation, error) { return obs, failure }}

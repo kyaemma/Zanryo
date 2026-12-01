@@ -32,7 +32,9 @@ func TestParseAgyUsage(t *testing.T) {
 	if w := windows[1]; w.Bucket != "gemini" || w.WindowMinutes != 300 || w.Used != 100 || w.Remaining != 0 {
 		t.Fatalf("5h: %+v", w)
 	}
-	if w := windows[2]; w.Bucket != "claude-gpt" || w.WindowMinutes != 0 || w.ResetsAt != nil {
+	// The pool id is the metric identity (history, alert state, hidden windows, Desktop
+	// collector): it stays "3p"; a readable name belongs to the app's display.
+	if w := windows[2]; w.Bucket != "3p" || w.WindowMinutes != 0 || w.ResetsAt != nil {
 		t.Fatalf("unknown window: %+v", w)
 	}
 	for name, fixture := range map[string]string{

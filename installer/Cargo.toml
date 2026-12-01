@@ -4,7 +4,7 @@ version = "0.1.0-beta.1"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
-description = "Per-user Zanryo Windows installer"
+description = "Per-user Zanryo installer for Windows and Linux"
 
 [dependencies]
 gpui = "=0.2.2"
@@ -17,11 +17,21 @@ serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-winreg = "0.55"
 minisign-verify = "0.2"
 base64 = "0.22"
 semver = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading", "Win32_Security_Credentials", "Win32_Globalization"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# dlopen of WebKitGTK in a child process, before installing.
+libc = "0.2"
+# Kernel keyring used by Zanryo Desktop on Linux (keyring crate, `linux-native`).
+linux-keyutils = "0.2"
+# Is Zanryo running? Its single-instance plugin owns a D-Bus name on the session bus.
+zbus = "5"
 
 [dev-dependencies]
 minisign = "0.7"

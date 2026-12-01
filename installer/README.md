@@ -1,18 +1,39 @@
-# Zanryo Windows installer (GPUI)
+# Zanryo installer (GPUI, Windows and Linux)
 
-Real per-user installer retaining the GPUI “Carte” interface. No NSIS or simulation mode.
+Real per-user installer retaining the GPUI “Carte” interface, on Windows x64 and Linux x64. No
+NSIS, no package manager, no administrator or root rights, no simulation mode.
 
-One `Zanryo-Installer.exe` serves several Zanryo Desktop versions without being rebuilt: it embeds
-only the **release public key** and reads a **signed release manifest** from its channel. The
-installer has its own version (`installer/Cargo.toml`), separate from the Desktop version.
+One installer per platform (`Zanryo-Installer.exe`, `Zanryo-Installer-linux-x64`) serves several
+Zanryo Desktop versions without being rebuilt: it embeds only the **release public key** and reads
+a **signed release manifest** from its channel. The installer has its own version
+(`installer/Cargo.toml`), separate from the Desktop version.
+
+This file describes the shared design and the Windows side. Everything specific to Linux
+(requirements, paths, local data, troubleshooting, build) is in [LINUX.md](LINUX.md).
+
+**There is no Linux release yet.** Under Linux the installer installs a Zanryo Desktop built
+locally (`app/src-tauri/target/release/app`, or `--app <path>`), without GitHub or manifest. The
+signed path below is kept for a future Linux release, but not used there.
+
+| | Windows | Linux (now) |
+| --- | --- | --- |
+| Installer | `Zanryo-Installer.exe` | built locally (`cargo run --release` in `installer/`) |
+| Desktop package | `Zanryo-<version>-windows-x64.zip` | local build of `app/` |
+| Signed manifest | `zanryo-release.json` (+ `.sig`) | none (later: `zanryo-release-linux-x64.json`) |
+| Program folder | `%LOCALAPPDATA%\Programs\Zanryo` | `~/.local/share/zanryo/program` |
+| Web engine | WebView2 Runtime (Evergreen) | WebKitGTK 4.1 from the distribution |
+| Platform code | `src/windows.rs` | `src/linux.rs` |
 
 ## Signed release manifest
 
-The channel is a fixed GitHub release, `channel-beta`, holding two files that change with each
-publication:
+The channel is a fixed GitHub release, `channel-beta`, holding, for each platform, two files that
+change with each publication:
 
-- `zanryo-release.json`, the manifest;
+- `zanryo-release.json`, the Windows manifest (`zanryo-release-linux-x64.json` for Linux);
 - `zanryo-release.json.sig`, its signature (minisign Ed25519, as produced by `tauri signer`).
+
+Both manifests have the same format and are signed with the same key. Each one names only the
+package of its platform: an installer refuses a URL that is not its own platform's ZIP.
 
 ```json
 {
@@ -96,6 +117,9 @@ From the repository root on Windows x64 (PowerShell 7, Bun, Rust/MSVC and Tauri 
 ./installer/scripts/build-distribution.ps1 -DesktopOnly    # a new Desktop version only
 ```
 
+The script also supports `-Platform linux` (on Linux, with `pwsh`), for a future Linux release;
+see [LINUX.md](LINUX.md#a-future-linux-release). Cross builds are refused.
+
 Choose a fresh output directory (`-Output ...`). The script checks the three Desktop version
 manifests, builds Tauri with `--no-bundle` and locked inputs, packages the actual `app.exe`,
 writes the **unsigned** `zanryo-release.json` (`new-release-manifest.ps1`) and, unless
@@ -104,8 +128,9 @@ installer then runs `--check-release <manifest> <zip>`: manifest rules, size, SH
 extraction, without installation.
 
 The manual **Release Desktop** workflow creates a **draft + prerelease** `v<version>` with the
-ZIP, the unsigned manifest and, when asked, the installer. CI never signs and never publishes.
-**Draft assets are not publicly downloadable.** The workflow refuses to overwrite a release.
+ZIP, the unsigned manifest and, when asked, the installer (Windows only: Linux has no release
+yet). CI never signs and never publishes. **Draft assets are not publicly downloadable.** The
+workflow refuses to overwrite a release.
 
 ## Publishing a version (manual)
 
@@ -133,12 +158,16 @@ ZIP, the unsigned manifest and, when asked, the installer. CI never signs and ne
    Upload `Zanryo-Installer.exe` there too, as its stable download link, whenever it changes.)
 4. Renewal before `expires`, without rebuilding: regenerate the manifest from the same ZIP
    (`new-release-manifest.ps1 -Archive … -Version …`, new serial and expiry), sign, upload.
+5. Linux: no release yet. The steps for a future one are in
+   [LINUX.md](LINUX.md#a-future-linux-release).
 
 `serial` defaults to the UTC time `yyyyMMddHHmm`, always increasing. `-ExpiresInDays` (180 by
 default, at most 400) sets the expiry. Raise `-MinimumInstaller` only when older installers must
 stop (new manifest format, revoked key).
 
-## Installation and removal
+## Installation and removal (Windows)
+
+Linux: see [LINUX.md](LINUX.md#what-the-installer-does).
 
 - Windows x64, no elevation, in `%LOCALAPPDATA%\Programs\Zanryo`.
 - Requires installed **Evergreen WebView2 Runtime**. User/machine registry views are checked;
@@ -157,7 +186,7 @@ stop (new manifest format, revoked key).
   crash-proof transaction: staging/previous files may remain; retain them for recovery.
 - English or French, following the Windows display language (`--lang en|fr` forces one).
 
-## Maintenance, reset and uninstallation
+## Maintenance, reset and uninstallation (Windows)
 
 Running the installer again, or **Windows Settings → Apps → Zanryo → Modify**
 (`uninstall.exe --maintenance`), opens the GPUI maintenance screen: **Reset Zanryo**,
@@ -197,6 +226,9 @@ cd app
 bun run check
 bun test tests/
 ```
+
+On Linux, run the installer tests inside a throwaway D-Bus session
+(`dbus-run-session -- cargo test --locked`), as CI does; see [LINUX.md](LINUX.md#tests).
 
 Release tests sign manifests with throwaway in-memory keys and check a fixture produced by the
 real `tauri signer` (`fixtures/`): signature, tampering, other keys, legacy signatures, expiry,

@@ -1,9 +1,13 @@
 # Writes the release manifest for a Desktop ZIP (unsigned). Sign it afterwards with sign-release.ps1.
 # Also used to renew a publication (new serial and expiry) without rebuilding anything.
+# Each platform has its own manifest: zanryo-release.json (Windows) and
+# zanryo-release-linux-x64.json (Linux), same format, same key.
 param(
     [Parameter(Mandatory)][string]$Archive,
     [Parameter(Mandatory)][string]$Version,
-    [string]$Output = 'zanryo-release.json',
+    [ValidateSet('windows', 'linux')][string]$Platform = 'windows',
+    # Default: the manifest name of the platform, in the current directory.
+    [string]$Output,
     # Monotonic rank: a manifest below the installed one is refused. Default: UTC time, yyyyMMddHHmm.
     [uint64]$Serial = [uint64]([DateTime]::UtcNow.ToString('yyyyMMddHHmm')),
     [int]$ExpiresInDays = 180,
@@ -15,8 +19,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Version -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw "Unsupported Desktop version: $Version" }
 if ($ExpiresInDays -lt 1 -or $ExpiresInDays -gt 400) { throw 'ExpiresInDays must be between 1 and 400' }
+$suffix = @{ windows = 'windows-x64'; linux = 'linux-x64' }[$Platform]
+if (!$Output) { $Output = @{ windows = 'zanryo-release.json'; linux = 'zanryo-release-linux-x64.json' }[$Platform] }
 $zip = Get-Item -LiteralPath $Archive
-$asset = "Zanryo-$Version-windows-x64.zip"
+$asset = "Zanryo-$Version-$suffix.zip"
 if ($zip.Name -ne $asset) { throw "Archive must be named $asset" }
 $manifest = [ordered]@{
     schema = 1

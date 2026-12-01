@@ -6,6 +6,11 @@
 #
 # The key password is asked here (hidden input) and never passed on the command line.
 # Then checks the signature with the installer that will be distributed (its embedded public key).
+#
+# Each installer only accepts its own platform's manifest and package. A Linux manifest
+# (zanryo-release-linux-x64.json) signed on Windows cannot be checked there: the script then signs,
+# says so, and prints the command to run with Zanryo-Installer-linux-x64 on Linux (or WSL) before
+# publishing.
 param(
     [Parameter(Mandatory)][string]$Manifest,
     [Parameter(Mandatory)][string]$Key,
@@ -20,9 +25,13 @@ $keyPath = (Resolve-Path -LiteralPath $Key).Path
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 if ($keyPath.StartsWith($repo, [StringComparison]::OrdinalIgnoreCase)) { throw 'The private key must live outside the repository' }
 if ((Get-Content -LiteralPath $keyPath -Raw).Trim().Length -lt 256) { throw "$Key looks like a public key; pass the private key file" }
+$manifestLinux = (Split-Path -Leaf $manifestPath) -eq 'zanryo-release-linux-x64.json'
+$onLinux = [bool](Get-Variable IsLinux -ValueOnly -ErrorAction SilentlyContinue)
+# The installer can run here, and it is the one of the manifest's platform.
+$canVerify = $manifestLinux -eq $onLinux
 
 function Invoke-Installer([string[]]$Arguments) {
-    # The installer is a GUI-subsystem program: wait for it and read its output explicitly.
+    # The installer is a GUI-subsystem program on Windows: wait for it and read its output explicitly.
     $info = [Diagnostics.ProcessStartInfo]::new($installerPath)
     # Works in Windows PowerShell 5.1 too (no ArgumentList there). Paths never contain quotes.
     $info.Arguments = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
@@ -35,9 +44,11 @@ function Invoke-Installer([string[]]$Arguments) {
     [pscustomobject]@{ Code = $process.ExitCode; Text = $out.Trim() }
 }
 
-$keyId = Invoke-Installer @('--release-key')
-if ($keyId.Code -ne 0) { throw "This installer embeds no release key: $($keyId.Text)" }
-Write-Host "Installer key: $($keyId.Text)"
+if ($canVerify) {
+    $keyId = Invoke-Installer @('--release-key')
+    if ($keyId.Code -ne 0) { throw "This installer embeds no release key: $($keyId.Text)" }
+    Write-Host "Installer key: $($keyId.Text)"
+}
 
 # `tauri signer` does not prompt: it assumes an empty password. Ask here, hidden, and hand it over
 # through its environment variable for this call only.
@@ -57,6 +68,13 @@ try {
 
 $arguments = @('--verify-release', $manifestPath, "$manifestPath.sig")
 if ($Archive) { $arguments += (Resolve-Path -LiteralPath $Archive).Path }
+if (!$canVerify) {
+    Write-Warning "Signed but NOT verified: this manifest is for another platform than this system."
+    Write-Host 'Before publishing, check it with the installer of its platform, for example on Linux or WSL:'
+    Write-Host "  ./Zanryo-Installer-linux-x64 --verify-release <manifest> <manifest>.sig [<zip>]"
+    Write-Host "Signed: $manifestPath.sig"
+    return
+}
 $verify = Invoke-Installer $arguments
 if ($verify.Code -ne 0) { throw "Signed manifest refused by the installer: $($verify.Text)" }
 Write-Host $verify.Text

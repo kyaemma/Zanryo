@@ -3,6 +3,14 @@
 //! recompilé. Il n'embarque que la clé publique, vérifie la signature avant tout téléchargement,
 //! et refuse un manifeste expiré, rejoué ou plus ancien que ce qui est déjà installé.
 //!
+//! Chaque système a son manifeste, au même format et signé avec la même clé :
+//! `zanryo-release.json` (Windows, nom d'origine gardé pour les installeurs déjà distribués) et
+//! `zanryo-release-linux-x64.json` (Linux). Chacun ne désigne que le paquet de son système.
+//!
+//! Pas encore de release Linux : sous Linux, seules les commandes `--check-release` et
+//! `--verify-release` s'en servent ; l'installation pose un build local (`local.rs`).
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+//!
 //! Formats : ceux de `tauri signer` (minisign, Ed25519 sur empreinte BLAKE2b). La clé publique et
 //! la signature sont du texte minisign encodé en base64 ; le texte minisign brut est aussi accepté.
 use crate::{
@@ -18,8 +26,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Canal suivi par cet installeur ; un manifeste d'un autre canal est refusé.
 pub const CHANNEL: &str = "beta";
+#[cfg(windows)]
 pub const MANIFEST_NAME: &str = "zanryo-release.json";
+#[cfg(windows)]
 pub const SIGNATURE_NAME: &str = "zanryo-release.json.sig";
+/// Nom du fichier de l'installeur publié, pour dire lequel télécharger.
+#[cfg(windows)]
+pub const INSTALLER_NAME: &str = "Zanryo-Installer.exe";
+#[cfg(not(windows))]
+pub const MANIFEST_NAME: &str = "zanryo-release-linux-x64.json";
+#[cfg(not(windows))]
+pub const SIGNATURE_NAME: &str = "zanryo-release-linux-x64.json.sig";
+#[cfg(not(windows))]
+pub const INSTALLER_NAME: &str = "Zanryo-Installer-linux-x64";
 /// Adresse fixe du canal : une release GitHub dont seuls le manifeste et sa signature changent.
 pub const CHANNEL_URL: &str = "https://github.com/kyaemma/Zanryo/releases/download/channel-beta";
 const SCHEMA: u64 = 1;
@@ -44,15 +63,6 @@ pub struct Release {
     pub serial: u64,
     pub expires: String,
     pub desktop: Package,
-}
-impl Release {
-    pub fn version(&self) -> Version {
-        Version::parse(&self.desktop.version).expect("version validée à l'ouverture")
-    }
-    /// Plus récente que la version installée ? Faux si celle-ci est illisible.
-    pub fn newer_than(&self, installed: &str) -> bool {
-        Version::parse(installed).is_ok_and(|v| self.version() > v)
-    }
 }
 
 /// Ce qu'un manifeste doit respecter sur cette machine.
@@ -158,9 +168,10 @@ pub fn check(manifest: &[u8], rules: &Rules) -> Result<Release> {
         minimum <= rules.installer,
         "{}",
         trf!(
-            "Cet installeur ({}) est trop ancien pour la version publiée : téléchargez le dernier Zanryo-Installer.exe (version {} ou plus).",
-            "This installer ({}) is too old for the published version: download the latest Zanryo-Installer.exe (version {} or later).",
+            "Cet installeur ({}) est trop ancien pour la version publiée : téléchargez le dernier {} (version {} ou plus).",
+            "This installer ({}) is too old for the published version: download the latest {} (version {} or later).",
             rules.installer,
+            INSTALLER_NAME,
             minimum
         )
     );
@@ -169,9 +180,10 @@ pub fn check(manifest: &[u8], rules: &Rules) -> Result<Release> {
         schema == Some(SCHEMA),
         "{}",
         trf!(
-            "Format de manifeste non pris en charge ({:?}) : téléchargez le dernier Zanryo-Installer.exe.",
-            "Unsupported manifest format ({:?}): download the latest Zanryo-Installer.exe.",
-            schema
+            "Format de manifeste non pris en charge ({:?}) : téléchargez le dernier {}.",
+            "Unsupported manifest format ({:?}): download the latest {}.",
+            schema,
+            INSTALLER_NAME
         )
     );
     let m: Manifest = serde_json::from_value(value)
@@ -187,8 +199,8 @@ pub fn check(manifest: &[u8], rules: &Rules) -> Result<Release> {
         rules.today <= expires,
         "{}",
         trf!(
-            "Manifeste expiré depuis le {} : la publication n'a pas été renouvelée. Réessayez plus tard, ou vérifiez la date de Windows.",
-            "Manifest expired on {}: the release was not renewed. Try again later, or check the Windows date.",
+            "Manifeste expiré depuis le {} : la publication n'a pas été renouvelée. Réessayez plus tard, ou vérifiez la date de l'ordinateur.",
+            "Manifest expired on {}: the release was not renewed. Try again later, or check the computer's date.",
             m.expires
         )
     );
@@ -341,7 +353,8 @@ mod tests {
     }
     fn manifest(version: &str, serial: u64, expires: &str, minimum: &str) -> String {
         format!(
-            r#"{{"schema":1,"channel":"beta","serial":{serial},"expires":"{expires}","minimum_installer":"{minimum}","desktop":{{"version":"{version}","url":"https://github.com/kyaemma/Zanryo/releases/download/v{version}/Zanryo-{version}-windows-x64.zip","sha256":"{}","size":1234}}}}"#,
+            r#"{{"schema":1,"channel":"beta","serial":{serial},"expires":"{expires}","minimum_installer":"{minimum}","desktop":{{"version":"{version}","url":"https://github.com/kyaemma/Zanryo/releases/download/v{version}/Zanryo-{version}-{}.zip","sha256":"{}","size":1234}}}}"#,
+            crate::package::TARGET,
             format!("{:x}", Sha256::digest(b"zip"))
         )
     }
@@ -399,7 +412,7 @@ mod tests {
         assert!(message(check(doc.as_bytes(), &rules("2027-01-01"))).contains("2026-12-31"));
         // Installeur trop ancien : dit en premier, même pour un format inconnu.
         let newer = manifest("0.2.0", 1, "2027-06-01", "0.2.0").replace(r#""schema":1"#, r#""schema":2"#);
-        assert!(message(check(newer.as_bytes(), &rules("2026-11-30"))).contains("Zanryo-Installer.exe (version 0.2.0"));
+        assert!(message(check(newer.as_bytes(), &rules("2026-11-30"))).contains(&format!("{INSTALLER_NAME} (version 0.2.0")));
         let unknown_schema = manifest("0.1.0", 1, "2027-06-01", "0.1.0-beta.1").replace(r#""schema":1"#, r#""schema":2"#);
         assert!(check(unknown_schema.as_bytes(), &rules("2026-11-30")).is_err());
         let extra = manifest("0.1.0", 1, "2027-06-01", "0.1.0-beta.1").replace(r#""schema":1"#, r#""schema":1,"note":"x""#);
@@ -462,12 +475,17 @@ mod tests {
         let doc = include_bytes!("../fixtures/zanryo-release.json");
         let sig = include_str!("../fixtures/zanryo-release.json.sig");
         let pk = decode_key(pub_text).unwrap();
-        let release = open(&pk, doc, sig, &rules("2026-11-30")).unwrap();
-        assert_eq!(release.desktop.version, "0.1.0-beta.1");
+        verify(&pk, doc, sig).unwrap();
+        // Le manifeste de test désigne le paquet Windows : ses règles ne se vérifient que là.
+        #[cfg(windows)]
+        {
+            let release = open(&pk, doc, sig, &rules("2026-11-30")).unwrap();
+            assert_eq!(release.desktop.version, "0.1.0-beta.1");
+        }
         assert_eq!(key_id(pub_text).unwrap(), "6C8B4CFE22AC1139");
         let mut changed = doc.to_vec();
         changed[20] ^= 1;
-        assert!(open(&pk, &changed, sig, &rules("2026-11-30")).is_err());
+        assert!(verify(&pk, &changed, sig).is_err());
     }
 
     #[test]

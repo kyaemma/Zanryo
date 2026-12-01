@@ -1,17 +1,27 @@
-//! Per-user Windows installer, GPUI card interface: installation, maintenance (update, reset) and
-//! uninstallation, the latter opened by Windows Settings through a private temporary copy.
+//! Per-user installer for Windows and Linux, GPUI card interface: installation, maintenance
+//! (update, reset) and uninstallation. Under Windows, uninstallation is opened by Windows Settings
+//! through a private temporary copy; under Linux, by the « Manage Zanryo » menu action.
 //! Which Desktop version to install comes from a signed release manifest (`release.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(not(any(windows, target_os = "linux")))]
+compile_error!("The Zanryo installer targets Windows and Linux only.");
 #[macro_use]
 mod lang;
 mod data;
 mod flow;
+#[cfg(target_os = "linux")]
+mod local;
 mod package;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod platform;
 mod release;
 mod screen;
 mod theme;
 mod widgets;
-mod windows;
 use flow::{Action, Offer, Stage};
 use lang::tr;
 use gpui::{
@@ -50,7 +60,10 @@ enum Event {
     Progress(u64, u64),
     Stage(Stage),
     Step(usize),
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Offer(release::Release),
+    #[cfg(target_os = "linux")]
+    Local(local::Build),
     Finished(Result<Vec<PathBuf>, String>),
 }
 /// Comment la fenêtre a été ouverte.
@@ -126,15 +139,28 @@ impl Installer {
     pub fn installed_version(&self) -> &str {
         self.installed.as_ref().map(|r| r.desktop.as_str()).unwrap_or_default()
     }
-    /// Une mise à jour signée plus récente que la version installée.
-    pub fn update(&self) -> Option<&release::Release> {
-        match &self.offer {
-            Offer::Ready(r) if r.newer_than(self.installed_version()) => Some(r),
-            _ => None,
+    /// Version proposée plus récente que la version installée (mise à jour signée, ou build
+    /// local sous Linux).
+    pub fn update(&self) -> Option<String> {
+        let offered = semver::Version::parse(self.offer.version()?).ok()?;
+        let installed = semver::Version::parse(self.installed_version()).ok()?;
+        (offered > installed).then(|| offered.to_string())
+    }
+    /// Linux : pas de release à chercher, seulement le build local (voir `local.rs`).
+    #[cfg(target_os = "linux")]
+    pub fn check_release(&mut self, cx: &mut Context<Self>) {
+        if self.preview || self.mode == Mode::Uninstall {
+            return;
         }
+        self.offer = match local::find() {
+            Ok(build) => Offer::Local(build),
+            Err(e) => Offer::Unavailable(format!("{e:#}")),
+        };
+        cx.notify();
     }
     /// Cherche la publication signée du canal, en arrière-plan, pour l’afficher.
     /// L’installation la vérifie de nouveau elle-même : ceci n’est qu’un aperçu.
+    #[cfg(windows)]
     pub fn check_release(&mut self, cx: &mut Context<Self>) {
         if self.preview || self.mode == Mode::Uninstall {
             return;
@@ -188,20 +214,60 @@ impl Installer {
         self.status = tr("Annulation demandée ; attente de l'opération en cours…", "Cancelling; waiting for the current step…").into();
         cx.notify();
     }
+    /// Linux : copie le build local, sans téléchargement ni manifeste. Même transaction que sous
+    /// Windows ensuite (dossier préparé à côté, remplacement, raccourcis, retour arrière).
+    #[cfg(target_os = "linux")]
+    pub fn install(&mut self, cx: &mut Context<Self>) {
+        self.action = Action::Install;
+        self.stage = Stage::Verify;
+        self.progress = 0.0;
+        self.status.clear();
+        let cancel = self.cancel.clone();
+        let startup = match (&self.installed, self.mode) {
+            (Some(r), Mode::Maintenance) => r.startup,
+            _ => self.launch_at_startup,
+        };
+        self.run(cx, move |tx| {
+            platform::check_runtime()?;
+            let paths = platform::Paths::user()?;
+            let build = local::find()?;
+            let _ = tx.send(Event::Local(build.clone()));
+            // Pas de manifeste : rang 0. Le retour à une version plus ancienne reste refusé.
+            let receipt = package::Receipt::new(&build.version, 0, startup);
+            let parent = paths.root.parent().unwrap();
+            package::safe_path(parent)?;
+            std::fs::create_dir_all(parent)?;
+            let workspace = tempfile::Builder::new().prefix(".zanryo-stage-").tempdir_in(parent)?;
+            let stage = workspace.path().join("payload");
+            std::fs::create_dir(&stage)?;
+            local::stage(&build, &stage)?;
+            package::check_cancel(&cancel)?;
+            let _ = tx.send(Event::Stage(Stage::Install));
+            if let Err(e) = platform::install(&paths, &stage, workspace.path(), &receipt, &cancel) {
+                if workspace.path().join("previous").exists() {
+                    let saved = workspace.keep();
+                    return Err(e.context(trf!("Sauvegarde précédente conservée dans {}", "Previous version kept in {}", saved.display())));
+                }
+                return Err(e);
+            }
+            Ok(Vec::new())
+        });
+    }
+    #[cfg(windows)]
     pub fn install(&mut self, cx: &mut Context<Self>) {
         self.action = Action::Install;
         self.stage = Stage::Download;
         self.progress = 0.0;
         self.status = tr("Vérification de la publication signée…", "Checking the signed release…").into();
         let cancel = self.cancel.clone();
-        // Démarrage avec Windows : l’option de l’accueil, ou ce que l’installation en place avait.
+        // Démarrage avec la session : l’option de l’accueil, ou ce que l’installation en place avait.
         let startup = match (&self.installed, self.mode) {
             (Some(r), Mode::Maintenance) => r.startup,
             _ => self.launch_at_startup,
         };
         self.run(cx, move |tx| {
-            anyhow::ensure!(windows::webview_available(), "{}", tr("WebView2 Runtime requis. Installez-le depuis https://developer.microsoft.com/microsoft-edge/webview2/ puis réessayez.", "WebView2 Runtime is required. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and try again."));
-            let paths = windows::Paths::user()?;
+            platform::check_runtime()?;
+            let paths = platform::Paths::user()?;
             // Le reçu relu à l’instant fait foi contre les retours en arrière.
             let installed = package::owned_root(&paths.root).ok().flatten();
             let release = release::fetch(installed.as_ref())?;
@@ -221,7 +287,7 @@ impl Installer {
             std::fs::create_dir(&stage)?;
             package::verify_extract(&p, &archive, &stage, &cancel)?;
             let _ = tx.send(Event::Stage(Stage::Install));
-            if let Err(e) = windows::install(&paths, &stage, workspace.path(), &receipt, &cancel) {
+            if let Err(e) = platform::install(&paths, &stage, workspace.path(), &receipt, &cancel) {
                 if workspace.path().join("previous").exists() {
                     let saved = workspace.keep();
                     return Err(e.context(trf!("Sauvegarde précédente conservée dans {}", "Previous version kept in {}", saved.display())));
@@ -237,9 +303,9 @@ impl Installer {
         self.steps = data::steps().to_vec();
         self.start_steps();
         self.run(cx, move |tx| {
-            let paths = windows::Paths::user()?;
+            let paths = platform::Paths::user()?;
             let data = data::DataPaths::user()?;
-            let kept = windows::reset(&paths, &data, &mut |i| {
+            let kept = platform::reset(&paths, &data, &mut |i| {
                 let _ = tx.send(Event::Step(i));
             })?;
             Ok(kept.0)
@@ -251,8 +317,10 @@ impl Installer {
             return;
         }
         // Le `uninstall.exe` installé ne peut pas s’effacer : la suite passe par une copie temporaire.
-        if windows::Paths::user().is_ok_and(|p| windows::running_from_install(&p)) {
-            match windows::handoff_uninstall() {
+        // Sous Linux, un exécutable en cours peut être effacé : rien à faire.
+        #[cfg(windows)]
+        if platform::Paths::user().is_ok_and(|p| platform::running_from_install(&p)) {
+            match platform::handoff_uninstall() {
                 Ok(()) => cx.quit(),
                 Err(e) => {
                     self.stage = Stage::Error;
@@ -264,19 +332,19 @@ impl Installer {
         }
         self.action = Action::Uninstall;
         let with_data = self.remove_data;
-        self.steps = windows::uninstall_steps().to_vec();
+        self.steps = platform::uninstall_steps().to_vec();
         if with_data {
             self.steps.extend(data::steps());
         }
         self.start_steps();
         self.run(cx, move |tx| {
-            let paths = windows::Paths::user()?;
+            let paths = platform::Paths::user()?;
             let data = data::DataPaths::user()?;
-            let mut kept = windows::uninstall_program(&paths, &data.mutex, &mut |i| {
+            let mut kept = platform::uninstall_program(&paths, &data.mutex, &mut |i| {
                 let _ = tx.send(Event::Step(i));
             })?;
             if with_data {
-                let offset = windows::uninstall_steps().len();
+                let offset = platform::uninstall_steps().len();
                 let more = data::remove(&data, &mut |i| {
                     let _ = tx.send(Event::Step(offset + i));
                 })
@@ -331,6 +399,8 @@ impl Installer {
                                 }
                                 Event::Step(i) => this.step = i,
                                 Event::Offer(r) => this.offer = Offer::Ready(r),
+                                #[cfg(target_os = "linux")]
+                                Event::Local(b) => this.offer = Offer::Local(b),
                                 Event::Finished(result) => {
                                     this.busy.store(false, Ordering::SeqCst);
                                     keep = false;
@@ -340,7 +410,7 @@ impl Installer {
                                             this.status.clear();
                                             this.stage = Stage::Done;
                                             if this.action == Action::Install {
-                                                this.installed = windows::Paths::user()
+                                                this.installed = platform::Paths::user()
                                                     .ok()
                                                     .and_then(|p| package::owned_root(&p.root).ok().flatten());
                                             }
@@ -380,7 +450,7 @@ impl Installer {
         if self.preview {
             return;
         }
-        if let Err(e) = windows::launch() {
+        if let Err(e) = platform::launch() {
             self.status = trf!("Lancement impossible : {:#}", "Cannot launch: {:#}", e);
         } else {
             self.status = tr("Zanryo lancé.", "Zanryo launched.").into();
@@ -401,7 +471,7 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
         expires: "2027-05-31".into(),
         desktop: package::Package {
             version: version.into(),
-            url: format!("https://github.com/kyaemma/Zanryo/releases/download/v{0}/Zanryo-{0}-windows-x64.zip", version),
+            url: format!("https://github.com/kyaemma/Zanryo/releases/download/v{0}/Zanryo-{0}-{1}.zip", version, package::TARGET),
             sha256: "0".repeat(64),
             size: 19_293_184,
         },
@@ -438,14 +508,18 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
         s.steps = if action == Action::Reset {
             data::steps().to_vec()
         } else {
-            let mut v = windows::uninstall_steps().to_vec();
+            let mut v = platform::uninstall_steps().to_vec();
             v.extend(data::steps());
             v
         };
         s.step = 2;
     }
     if name.ends_with("kept") {
-        s.kept = vec![PathBuf::from(r"C:\Users\vous\AppData\Roaming\fr.kyaemma.zanryo\notes.txt")];
+        #[cfg(windows)]
+        let sample = r"C:\Users\vous\AppData\Roaming\fr.kyaemma.zanryo\notes.txt";
+        #[cfg(not(windows))]
+        let sample = "/home/vous/.local/share/fr.kyaemma.zanryo/notes.txt";
+        s.kept = vec![PathBuf::from(sample)];
     }
     if stage == Stage::Error {
         s.status = data::ensure_closed_message().into();
@@ -552,6 +626,11 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .map(|s| s.to_string_lossy().into_owned());
     lang::init(forced.as_deref());
+    // Processus enfant de `platform::check_runtime` : charge WebKitGTK, rien d’autre.
+    #[cfg(target_os = "linux")]
+    if args.get(1).is_some_and(|a| a == platform::PROBE) {
+        std::process::exit(platform::probe_runtime());
+    }
     if let Some(code) = cli(&args) {
         std::process::exit(code);
     }
@@ -566,11 +645,11 @@ fn main() {
     let (mode, installed) = if preview_name.is_some() {
         (Mode::Maintenance, None)
     } else {
-        match windows::start() {
-        windows::Start::Exit => return,
-        windows::Start::Install => (Mode::Install, None),
-        windows::Start::Maintenance(r) => (Mode::Maintenance, r),
-        windows::Start::Uninstall => (Mode::Uninstall, None),
+        match platform::start() {
+        platform::Start::Exit => return,
+        platform::Start::Install => (Mode::Install, None),
+        platform::Start::Maintenance(r) => (Mode::Maintenance, r),
+        platform::Start::Uninstall => (Mode::Uninstall, None),
         }
     };
     Application::new().with_assets(Assets).run(move |cx: &mut App| {
@@ -589,6 +668,12 @@ fn main() {
                     traffic_light_position: None,
                 }),
                 is_resizable: false,
+                // Linux : la barre de titre est la nôtre partout, y compris sous X11 et KDE qui
+                // proposeraient la leur (GNOME sous Wayland n’en dessine pas).
+                #[cfg(target_os = "linux")]
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                #[cfg(target_os = "linux")]
+                app_id: Some(data::IDENTIFIER.into()),
                 ..Default::default()
             },
             |window, cx| {

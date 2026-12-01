@@ -417,6 +417,43 @@ fn reactivating_a_rule_rebases_cycle_and_keeps_real_exhaustion() {
 }
 
 #[test]
+fn a_reading_without_a_reset_does_not_hide_exhaustion_in_the_next_cycle() {
+    for rebase in [false, true] {
+        let mut settings = Settings::default();
+        let mut initial = measured(100.0, 0);
+        let at = initial.observed_at;
+        initial.windows[0].resets_at = Some(at + chrono::Duration::minutes(1));
+        assert!(settings.plan(Channel::Discord, &initial).is_some());
+
+        let mut middle = initial.clone();
+        middle.observed_at = at + chrono::Duration::seconds(30);
+        middle.windows[0].used_percent = 90.0;
+        middle.windows[0].resets_at = None;
+        if rebase {
+            settings.rebase(&[Record {
+                source_id: initial.source_id.clone(),
+                latest: Some(middle.clone()),
+                ..Default::default()
+            }]);
+        } else {
+            assert!(settings.plan(Channel::Discord, &middle).is_none());
+        }
+
+        let mut next = initial;
+        next.observed_at = at + chrono::Duration::minutes(2);
+        next.windows[0].resets_at = Some(at + chrono::Duration::hours(5));
+        assert!(
+            settings
+                .plan(Channel::Discord, &next)
+                .unwrap()
+                .contains("quota épuisé")
+        );
+        next.observed_at += chrono::Duration::seconds(1);
+        assert!(settings.plan(Channel::Discord, &next).is_none());
+    }
+}
+
+#[test]
 fn only_a_confirmed_new_cycle_rearms_high_and_payloads_are_bounded() {
     let mut settings = Settings::default();
     let mut high = measured(90.0, 0);

@@ -202,7 +202,8 @@ impl Settings {
                         state.exhausted = w.used_percent == 100.0
                             || (state.above && !new_period && state.exhausted);
                         state.observed_at = o.observed_at;
-                        state.resets_at = w.resets_at;
+                        // An omitted reset does not invalidate the last known cycle boundary.
+                        state.resets_at = w.resets_at.or(state.resets_at);
                     }
                 }
             }
@@ -265,7 +266,9 @@ impl Settings {
                 exhausted: w.used_percent == 100.0
                     || (above && !new_period && old.is_some_and(|t| t.exhausted)),
                 observed_at: observation.observed_at,
-                resets_at: w.resets_at,
+                resets_at: w
+                    .resets_at
+                    .or_else(|| old.and_then(|state| state.resets_at)),
             };
             if let Some(i) = previous {
                 self.transitions[i] = state;

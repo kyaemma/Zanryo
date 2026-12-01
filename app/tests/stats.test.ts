@@ -1,3 +1,5 @@
+// @ts-ignore Node test types are intentionally outside the frontend build.
+import process from 'node:process';
 // @ts-ignore Node's test runner types are not part of the frontend build.
 import { describe, test } from 'node:test';
 // @ts-ignore Node's test runner types are not part of the frontend build.

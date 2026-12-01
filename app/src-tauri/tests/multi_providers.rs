@@ -141,7 +141,7 @@ async fn hub_links_belong_to_the_configured_destination() {
     assert!(saved.sources[0].hub_source_id.is_none());
 }
 
-fn antigravity_source(dir: &std::path::Path) -> Source {
+fn antigravity_source(dir: &std::path::Path, high_window: &str) -> Source {
     let stub = dir.join("agy_stub.rs");
     let exe = dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
     std::fs::write(&stub, r###"
@@ -152,10 +152,10 @@ fn main() {
         println!("1.5.2");
     } else {
         assert_eq!(args, ["-p", "/usage", "--output-format", "json"]);
-        println!("{}", r#"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8},{"id":"gemini-custom","window":"custom","remaining_fraction":0.05}]}]}}}"#);
+        println!("{}", r#"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8},{"id":"gemini-HIGH_WINDOW","window":"HIGH_WINDOW","remaining_fraction":0.05}]}]}}}"#);
     }
 }
-"###).unwrap();
+"###.replace("HIGH_WINDOW", high_window)).unwrap();
     assert!(
         std::process::Command::new("rustc")
             .args(["--edition", "2024"])
@@ -177,7 +177,7 @@ fn main() {
 #[tokio::test]
 async fn unknown_window_duration_stays_local_and_alerts_with_sync_enabled() {
     let dir = tempfile::tempdir().unwrap();
-    let src = antigravity_source(dir.path());
+    let src = antigravity_source(dir.path(), "custom");
 
     let server = mock("401").await;
     let mut rt = runtime(&dir);
@@ -231,7 +231,7 @@ async fn unknown_window_duration_stays_local_and_alerts_with_sync_enabled() {
 #[tokio::test]
 async fn advertised_unknown_durations_sync_without_starving_known_windows_on_downgrade() {
     let dir = tempfile::tempdir().unwrap();
-    let src = antigravity_source(dir.path());
+    let src = antigravity_source(dir.path(), "custom");
     let server = mock("ok").await;
     server.state.lock().await.unknown_duration = true;
     let rt = runtime(&dir);
@@ -305,9 +305,8 @@ async fn advertised_unknown_durations_sync_without_starving_known_windows_on_dow
 #[tokio::test]
 async fn full_queue_keeps_existing_receipts_and_routes_only_new_local_measure_to_alerts() {
     let dir = tempfile::tempdir().unwrap();
-    let src = antigravity_source(dir.path());
+    let src = antigravity_source(dir.path(), "5h");
     let hub = mock("ok").await;
-    hub.state.lock().await.unknown_duration = true;
     let delivery = mock("401").await;
     let mut rt = runtime(&dir);
     rt.notification_endpoint = Some(delivery.config.url.parse().unwrap());

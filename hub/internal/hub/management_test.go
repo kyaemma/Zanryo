@@ -3,6 +3,9 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,5 +192,78 @@ func TestManagedSettingsMigrationPreservesV9(t *testing.T) {
 	}
 	if !store.collectionEnabled(space, "source") {
 		t.Fatal("legacy default changed")
+	}
+}
+
+// Gate both request bodies so the two real handlers overlap before either update.
+type gatedPatchBody struct {
+	io.Reader
+	reading  chan struct{}
+	released chan struct{}
+}
+
+func (b *gatedPatchBody) Read(buf []byte) (int, error) {
+	if b.reading != nil {
+		close(b.reading)
+		b.reading = nil
+		<-b.released
+	}
+	return b.Reader.Read(buf)
+}
+
+func TestConcurrentManagedPatchesPreserveBothSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second string
+	}{
+		{"cadence_then_pause", `{"interval_minutes":30}`, `{"enabled":false}`},
+		{"pause_then_cadence", `{"enabled":false}`, `{"interval_minutes":30}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newStore(t)
+			space, key := newKey(t, store)
+			c := Config{CodexDataDir: filepath.Join(t.TempDir(), "profiles"), Interval: 15 * time.Minute}
+			if _, err := store.CreateManagedSource(c, space, "codex", "Codex"); err != nil {
+				t.Fatal(err)
+			}
+			svc := &Service{C: c, Store: store}
+			t.Cleanup(svc.Close)
+			h := svc.Handler()
+			const path = "/v1/managed-sources/codex"
+
+			start := func(body string) (chan struct{}, <-chan *httptest.ResponseRecorder) {
+				reading, released := make(chan struct{}), make(chan struct{})
+				req := httptest.NewRequest(http.MethodPatch, path, &gatedPatchBody{strings.NewReader(body), reading, released})
+				req.Header.Set("Authorization", "Bearer "+key)
+				done := make(chan *httptest.ResponseRecorder, 1)
+				go func() {
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, req)
+					done <- w
+				}()
+				select {
+				case <-reading:
+				case w := <-done:
+					t.Fatalf("PATCH returned before reading body: %d %s", w.Code, w.Body)
+				}
+				return released, done
+			}
+			firstRelease, firstDone := start(tc.first)
+			secondRelease, secondDone := start(tc.second)
+			close(firstRelease)
+			first := <-firstDone
+			close(secondRelease)
+			second := <-secondDone
+			for _, w := range []*httptest.ResponseRecorder{first, second} {
+				if w.Code != http.StatusOK {
+					t.Fatalf("PATCH failed: %d %s", w.Code, w.Body)
+				}
+			}
+			w := handlerCall(h, http.MethodGet, path, key, nil)
+			var d managedDetail
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &d) != nil || !d.Paused || d.IntervalMinutes != 30 {
+				t.Fatalf("overlapping PATCH lost a setting: %d %s", w.Code, w.Body)
+			}
+		})
 	}
 }

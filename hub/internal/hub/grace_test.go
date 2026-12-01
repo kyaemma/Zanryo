@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -76,5 +77,67 @@ func TestResetStaleWaitsForTheNextRead(t *testing.T) {
 	future := now.Add(time.Hour)
 	if resetStale(Measurement{CollectedAt: now, ResetsAt: &future}) {
 		t.Fatal("future reset stale")
+	}
+}
+
+func TestManagedGraceSchedulesFinalAttemptAtRetryCadence(t *testing.T) {
+	for _, tc := range []struct {
+		name, previousError string
+		cadence             time.Duration
+	}{
+		{name: "regular cadence already due", cadence: 5 * time.Minute},
+		{name: "daily cadence", cadence: 24 * time.Hour},
+		{name: "daily cadence with previous failure", cadence: 24 * time.Hour, previousError: "previous failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStore(t)
+			space, _ := newKey(t, s)
+			c := Config{CodexDataDir: filepath.Join(t.TempDir(), "profiles"), Interval: tc.cadence, Retention: 24 * time.Hour}
+			const id = "codex-grace"
+			if _, err := s.CreateManagedSource(c, space, id, "Codex"); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			at := now.Add(-10 * time.Minute)
+			m := Measurement{Provider: "codex", Source: id, Kind: "subscription", Bucket: "codex", Window: "session", WindowMinutes: 300, Used: 30, Remaining: 70, CollectedAt: at}
+			if _, _, err := s.SaveObservation(space, id, "Codex", "codex", "hub", "e1", at, []Measurement{m}, []byte("fixture"), c.Retention); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec("UPDATE sources SET last_attempt=?,error=? WHERE space=? AND id=?", stamp(at), tc.previousError, space, id); err != nil {
+				t.Fatal(err)
+			}
+			svc := &Service{C: c, Store: s, started: now}
+			if !svc.managedDue(space, id) {
+				t.Fatal("restart must immediately reverify a managed source")
+			}
+			svc.setManagedVerified(space, id, false)
+			ctx := scheduled(context.Background())
+			if err := svc.reportFailure(ctx, space, id, "Codex", "codex", "temporary failure"); err != nil {
+				t.Fatal(err)
+			}
+			key := space + "/" + id
+			svc.managedTried[key] = now.Add(-30 * time.Second)
+			if svc.managedDue(space, id) {
+				t.Error("scheduled a retry before its one-minute interval")
+			}
+			svc.managedTried[key] = now.Add(-2 * time.Minute)
+			if !svc.managedDue(space, id) {
+				t.Error("failed to schedule a retry after its one-minute interval")
+			}
+			svc.managedUnverified[key] = now.Add(-staleGrace - time.Second)
+			if !svc.managedDue(space, id) {
+				t.Error("failed to schedule the attempt that can make the error visible")
+			}
+			if err := svc.reportFailure(ctx, space, id, "Codex", "codex", "persistent failure"); err != nil {
+				t.Fatal(err)
+			}
+			detail, err := svc.managedDetail(space, id)
+			if err != nil || detail.Error != "persistent failure" {
+				t.Fatalf("error not published after grace: %+v %v", detail, err)
+			}
+			if svc.managedDue(space, id) {
+				t.Error("did not return to normal cadence after publishing the error")
+			}
+		})
 	}
 }

@@ -68,14 +68,14 @@ func (s *Service) managedDue(space, id string) bool {
 	if first && !verified {
 		return true
 	}
-	// A failed read is retried every minute during its grace, and a window
-	// whose reset has passed is read again to show the refilled quota.
-	if (!verified && d.LastObserved != "" && s.inGrace(space, id)) || s.resetPassed(space, id) {
-		if tried := s.lastTry(space, id); tried.IsZero() || time.Since(tried) >= retryEvery {
-			return true
-		}
-	}
 	last, err := time.Parse(time.RFC3339Nano, d.LastAttempt)
+	tried := s.lastTry(space, id)
+	// Grace defers recording the attempt. Keep retries on their own cadence
+	// until a read succeeds or publishes the failure after grace.
+	retrying := !verified && d.LastObserved != "" && (s.inGrace(space, id) || tried.After(last))
+	if retrying || s.resetPassed(space, id) {
+		return tried.IsZero() || time.Since(tried) >= retryEvery
+	}
 	return err != nil || time.Since(last) >= time.Duration(d.IntervalMinutes)*time.Minute
 }
 

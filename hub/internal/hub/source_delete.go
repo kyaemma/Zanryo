@@ -12,13 +12,39 @@ var (
 	errSourceOperator = errors.New("source configured by the operator")
 )
 
+// Resolve both profile references and the space state in the same read. SQL
+// errors must never be treated as a missing profile.
+type sourceDeletionTarget struct {
+	codexHome, providerHome sql.NullString
+}
+
+func readSourceDeletionTarget(queryRow func(string, ...any) *sql.Row, space, id string) (sourceDeletionTarget, error) {
+	var target sourceDeletionTarget
+	var revoked bool
+	err := queryRow(`SELECT sp.revoked, c.home_id, p.home_id
+		FROM sources src JOIN spaces sp ON sp.id=src.space
+		LEFT JOIN managed_codex c ON c.space=src.space AND c.source=src.id
+		LEFT JOIN managed_providers p ON p.space=src.space AND p.source=src.id
+		WHERE src.space=? AND src.id=?`, space, id).Scan(&revoked, &target.codexHome, &target.providerHome)
+	if err != nil {
+		return target, err
+	}
+	if revoked {
+		return target, ErrUnauthorized
+	}
+	if target.codexHome.Valid && target.providerHome.Valid {
+		return target, errors.New("conflicting provider profiles")
+	}
+	return target, nil
+}
+
 // deleteSource removes one source of a space: its history, its settings and,
 // for a Hub-managed source, its private provider profile (the provider session
 // goes with it). Event receipts go too, so a Desktop that still synchronizes
 // this source recreates it with its next observation.
 func (s *Service) deleteSource(space, id string) error {
-	var origin string
-	if err := s.Store.db.QueryRow("SELECT origin FROM sources WHERE space=? AND id=?", space, id).Scan(&origin); err != nil {
+	target, err := readSourceDeletionTarget(s.Store.db.QueryRow, space, id)
+	if err != nil {
 		return err
 	}
 	// The environment collectors would recreate their source at the next cycle.
@@ -32,36 +58,32 @@ func (s *Service) deleteSource(space, id string) error {
 	// Hold the profile lock so no collection, test or login runs during deletion.
 	// A missing profile needs no cleanup. An unsafe or inaccessible profile
 	// must be repaired before deletion, rather than silently orphaned.
-	home := ""
-	if x, err := s.Store.managedSource(space, id); err == nil {
-		if dir, e := managedHome(s.C, x); e == nil {
-			unlock, e := lockManagedHome(dir)
-			if e != nil {
-				return errSourceBusy
-			}
-			defer unlock()
-			home = dir
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return errors.New("provider profile unavailable or insecure")
+	var home string
+	var lockHome func(string) (func(), error)
+	switch {
+	case target.codexHome.Valid:
+		home, err = managedHome(s.C, managedSource{homeID: target.codexHome.String})
+		lockHome = lockManagedHome
+	case target.providerHome.Valid:
+		home, err = providerHome(s.C, providerSource{homeID: target.providerHome.String})
+		lockHome = lockProviderManagement
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("provider profile unavailable or insecure")
+	}
+	if home != "" {
+		unlock, err := lockHome(home)
+		if err != nil {
+			return errSourceBusy
 		}
-	} else if x, err := s.Store.providerSource(space, id); err == nil {
-		if dir, e := providerHome(s.C, x); e == nil {
-			unlock, e := lockProviderManagement(dir)
-			if e != nil {
-				return errSourceBusy
-			}
-			defer unlock()
-			home = dir
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return errors.New("provider profile unavailable or insecure")
-		}
+		defer unlock()
 	}
 	if s.loginActive(key) {
 		return errSourceBusy
 	}
 
 	s.notifyMu.Lock()
-	err := s.Store.removeSource(space, id, home)
+	err = s.Store.removeSource(space, id, target, home)
 	s.notifyMu.Unlock()
 	if err != nil {
 		return err
@@ -89,12 +111,21 @@ func (s *Service) loginActive(key string) bool {
 	return provider || device
 }
 
-func (s *Store) removeSource(space, id, home string) error {
+func (s *Store) removeSource(space, id string, target sourceDeletionTarget, home string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// The HTTP authentication and initial lookup precede the profile lock. A
+	// revocation or profile change in that time must leave every row and file intact.
+	current, err := readSourceDeletionTarget(tx.QueryRow, space, id)
+	if err != nil {
+		return err
+	}
+	if current != target {
+		return errSourceBusy
+	}
 	// Alert state is keyed by metric, whose JSON form starts with the source ID.
 	prefix := `["` + id + `",`
 	for _, q := range []string{
@@ -145,6 +176,9 @@ func (s *Service) sourceDeleteRoutes(mux *http.ServeMux) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = w.Write([]byte("{\"deleted\":true}\n"))
+		case errors.Is(err, ErrUnauthorized):
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 		case errors.Is(err, sql.ErrNoRows):
 			http.Error(w, "source not found", 404)
 		case errors.Is(err, errSourceBusy):

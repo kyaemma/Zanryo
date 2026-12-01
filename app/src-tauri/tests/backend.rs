@@ -418,6 +418,7 @@ struct MockState {
     events: HashMap<(String, String), Value>,
     alerts: Option<Value>,
     unknown_duration: bool,
+    downgrade_on_post: bool,
     next_latest: Option<ResponseGate>,
     next_delete: Option<ResponseGate>,
 }
@@ -658,6 +659,10 @@ async fn mock(mode: &str) -> Mock {
                     (200, body.to_string(), "")
                 } else if route.starts_with("DELETE /v1/sources/source ") {
                     (200, r#"{"deleted":true}"#.to_string(), "")
+                } else if route.starts_with("POST /v1/observations ") && state.downgrade_on_post {
+                    state.downgrade_on_post = false;
+                    state.unknown_duration = false;
+                    (400, "{}".to_string(), "")
                 } else if route.starts_with("POST /v1/observations ") {
                     let value: Value = serde_json::from_slice(&body).unwrap();
                     let event = (key, value["id"].as_str().unwrap().to_string());

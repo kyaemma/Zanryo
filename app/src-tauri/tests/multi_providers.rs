@@ -296,10 +296,26 @@ async fn advertised_unknown_durations_sync_without_starving_known_windows_on_dow
     rt.hub_cycle(true).await.unwrap();
     rt.hub_cycle(true).await.unwrap();
     assert_eq!(rt.snapshot().await.pending_count, 0);
-    let state = server.state.lock().await;
-    assert_eq!(state.events.len(), 12);
-    let sent = &state.events[&(KEY_A.into(), mixed.id)];
-    assert_eq!(sent["windows"], json!(mixed.windows));
+    {
+        let state = server.state.lock().await;
+        assert_eq!(state.events.len(), 12);
+        let sent = &state.events[&(KEY_A.into(), mixed.id)];
+        assert_eq!(sent["windows"], json!(mixed.windows));
+    }
+
+    rt.refresh("agy").await.unwrap();
+    server.state.lock().await.downgrade_on_post = true;
+    rt.hub_cycle(true).await.unwrap();
+    let snapshot = rt.snapshot().await;
+    assert_eq!(snapshot.pending_count, 1);
+    assert_eq!(snapshot.blocked_count, 0);
+    assert!(snapshot.sync_error.unwrap().contains("durée inconnue"));
+    assert_eq!(server.state.lock().await.events.len(), 12);
+
+    server.state.lock().await.unknown_duration = true;
+    rt.hub_cycle(true).await.unwrap();
+    assert_eq!(rt.snapshot().await.pending_count, 0);
+    assert_eq!(server.state.lock().await.events.len(), 13);
 }
 
 #[tokio::test]

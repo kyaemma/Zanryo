@@ -1321,6 +1321,9 @@ impl Runtime {
         }
         let mut next = s.data.clone();
         let mut read_error = read_result.as_ref().err().cloned();
+        let capability_lost = read_result
+            .as_ref()
+            .is_ok_and(|remote| !remote.accepts_unknown_duration);
         for (id, result) in outcomes {
             if let Some(index) = next.pending.iter().position(|p| p.observation.id == id) {
                 match result {
@@ -1329,6 +1332,15 @@ impl Runtime {
                     }
                     Err(error) => {
                         let p = &mut next.pending[index];
+                        // A downgrade between the capability check and POST may reject an
+                        // otherwise compatible receipt. Defer it when the read confirms the loss.
+                        if capability_lost
+                            && error.starts_with("Hub 400 ")
+                            && !Self::supported_duration(&p.observation, false)
+                        {
+                            p.error = Some(UNKNOWN_DURATION_SYNC_WAIT.into());
+                            continue;
+                        }
                         p.attempts = (p.attempts + 1).min(5);
                         p.blocked = error.contains("409")
                             || error.contains("400")

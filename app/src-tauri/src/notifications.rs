@@ -80,6 +80,13 @@ pub struct Transition {
     pub observed_at: DateTime<Utc>,
     pub resets_at: Option<DateTime<Utc>>,
 }
+
+impl Transition {
+    fn new_period(&self, window: &crate::model::QuotaWindow, observed_at: DateTime<Utc>) -> bool {
+        window.window_minutes.is_some()
+            && matches!((self.resets_at, window.resets_at), (Some(previous), Some(next)) if next > previous && observed_at >= previous)
+    }
+}
 /// Stable local source ID. Applies to every verified window of that source.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -182,7 +189,7 @@ impl Settings {
             let (_, threshold) = self.rule(&record.source_id);
             if let Some(o) = &record.latest {
                 for state in &mut self.transitions {
-                    if state.source != o.source_id {
+                    if state.source != o.source_id || state.observed_at > o.observed_at {
                         continue;
                     }
                     if let Some(w) = o.windows.iter().find(|w| {
@@ -190,9 +197,12 @@ impl Settings {
                             && w.window == state.window
                             && w.window_minutes == state.minutes
                     }) {
+                        let new_period = state.new_period(w, o.observed_at);
                         state.above = w.used_percent >= threshold;
-                        state.exhausted =
-                            w.used_percent == 100.0 || (state.above && state.exhausted);
+                        state.exhausted = w.used_percent == 100.0
+                            || (state.above && !new_period && state.exhausted);
+                        state.observed_at = o.observed_at;
+                        state.resets_at = w.resets_at;
                     }
                 }
             }
@@ -226,7 +236,7 @@ impl Settings {
                 continue;
             }
             let above = w.used_percent >= threshold;
-            let new_period = w.window_minutes.is_some() && old.is_some_and(|t| matches!((t.resets_at, w.resets_at), (Some(previous), Some(next)) if next > previous && observation.observed_at >= previous));
+            let new_period = old.is_some_and(|t| t.new_period(w, observation.observed_at));
             if w.used_percent == 100.0
                 && (old.is_none_or(|t| !t.above || !t.exhausted) || new_period)
             {

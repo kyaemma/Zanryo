@@ -132,7 +132,9 @@ fn entry(root: &Path, autostart: bool) -> Result<String> {
 /// `None` : absent ; `Some(true)` : une entrée posée par cet installeur pour ce dossier ;
 /// `Some(false)` : autre chose au même nom (lien, dossier, entrée d’un autre programme).
 fn ours(path: &Path, root: &Path) -> Result<Option<bool>> {
-    package::safe_path(path)?;
+    // Les dossiers parents ne doivent pas être des liens ; l’entrée elle-même, si c’en est un,
+    // n’est simplement pas à nous : jamais suivie, jamais effacée.
+    package::safe_path(path.parent().context(tr("Chemin de raccourci invalide", "Invalid shortcut path"))?)?;
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -625,12 +627,10 @@ mod tests {
         fs::write(&target, b"[Desktop Entry]\n").unwrap();
         fs::create_dir_all(paths.menu.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&target, &paths.menu).unwrap();
-        let err = ours(&paths.menu, &paths.root).unwrap_err();
-        assert!(
-            err.to_string().contains("Links and junctions are not allowed"),
-            "unexpected error: {err}"
-        );
+        // Un lien au nom de notre entrée : étranger, ni suivi ni effacé, quelle que soit la langue.
+        assert_eq!(ours(&paths.menu, &paths.root).unwrap(), Some(false));
         assert!(!remove_shortcut(&paths.menu, &paths.root).unwrap());
+        assert!(fs::symlink_metadata(&paths.menu).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&target).unwrap(), b"[Desktop Entry]\n");
     }
 

@@ -378,6 +378,7 @@ impl Runtime {
         if changed_destination {
             next.pending.clear();
             next.credential_ref = None;
+            next.hub_scope = None;
         }
         next.config = config;
         self.commit(s, next)?;
@@ -441,14 +442,25 @@ impl Runtime {
         let old_credential = s.data.credential_ref.clone();
         let mut next = s.data.clone();
         next.credential_ref = None;
-        let changed_context =
-            s.key.as_ref().map(|key| key.as_str()) != (!key.is_empty()).then_some(key.as_str());
-        if changed_context {
+        let active_key = s.key.as_deref().map(String::as_str);
+        let incoming_key = (!key.is_empty()).then_some(key.as_str());
+        let incoming_scope = incoming_key
+            .and_then(|key| hub::scope(&next.identity_salt, &next.config.hub, key).ok());
+        let changed_context = active_key != incoming_key;
+        // A temporary key is absent after restart. Its old queue may be resumed only if the
+        // new key and URL match the persisted fingerprint. Legacy files without one stay safe.
+        let same_destination = incoming_key.is_some()
+            && (!changed_context
+                || active_key.is_none()
+                    && incoming_scope.is_some()
+                    && incoming_scope == next.hub_scope);
+        if !same_destination {
             next.pending.clear();
             for source in &mut next.config.sources {
                 source.hub_source_id = None;
             }
         }
+        next.hub_scope = incoming_scope;
         // Random slots make key replacement crash-safe: JSON only references the committed key.
         if remember && !key.is_empty() {
             if next.config.hub.url.is_empty() {
@@ -507,6 +519,7 @@ impl Runtime {
         next.pending.clear();
         next.hub_aliases.clear();
         next.credential_ref = None;
+        next.hub_scope = None;
         next.notifications = Default::default();
         next.activity = Default::default();
         self.commit(&mut s, next)?;
@@ -606,13 +619,18 @@ impl Runtime {
             })
             .as_deref()
             == Some(scope.as_str());
-        let mut next = s.data.clone();
-        next.hub_aliases
+        // The server already deleted this source. Adopt these local removals in memory even if
+        // the disk is unavailable, so the next successful commit cannot write them back.
+        let previous_alias_count = s.data.hub_aliases.len();
+        s.data
+            .hub_aliases
             .retain(|a| a.scope != scope || a.source_id != source_id);
+        let mut local_cleanup = s.data.hub_aliases.len() != previous_alias_count;
         if same_destination {
-            for source in &mut next.config.sources {
+            for source in &mut s.data.config.sources {
                 if source.hub_source_id.as_deref() == Some(source_id) {
                     source.hub_source_id = None;
+                    local_cleanup = true;
                 }
             }
             s.remote.sources.retain(|source| source.id != source_id);
@@ -621,8 +639,9 @@ impl Runtime {
             s.hub_revision += 1;
             s.last_hub_attempt = None;
         }
-        if next.hub_aliases != s.data.hub_aliases || next.config.sources != s.data.config.sources {
-            // A local write failure is shown through storage_error after the server's acknowledgement.
+        if local_cleanup {
+            let next = s.data.clone();
+            // The error is shown through storage_error. A failed write does not repeat the DELETE.
             let _ = self.commit(&mut s, next);
         }
         self.emit();
@@ -1329,9 +1348,10 @@ impl Runtime {
         }
         let mut next = s.data.clone();
         let mut read_error = read_result.as_ref().err().cloned();
-        let capability_lost = read_result
+        let unknown_duration_support = read_result
             .as_ref()
-            .is_ok_and(|remote| !remote.accepts_unknown_duration);
+            .ok()
+            .map(|remote| remote.accepts_unknown_duration);
         for (id, result) in outcomes {
             if let Some(index) = next.pending.iter().position(|p| p.observation.id == id) {
                 match result {
@@ -1341,12 +1361,17 @@ impl Runtime {
                     Err(error) => {
                         let p = &mut next.pending[index];
                         // A downgrade between the capability check and POST may reject an
-                        // otherwise compatible receipt. Defer it when the read confirms the loss.
-                        if capability_lost
+                        // otherwise compatible receipt. Defer if the follow-up read has not
+                        // confirmed support, including when that read failed.
+                        if unknown_duration_support != Some(true)
                             && error.starts_with("Hub 400 ")
                             && !Self::supported_duration(&p.observation, false)
                         {
-                            p.error = Some(UNKNOWN_DURATION_SYNC_WAIT.into());
+                            p.error = Some(if unknown_duration_support == Some(false) {
+                                UNKNOWN_DURATION_SYNC_WAIT.into()
+                            } else {
+                                error
+                            });
                             continue;
                         }
                         p.attempts = (p.attempts + 1).min(5);

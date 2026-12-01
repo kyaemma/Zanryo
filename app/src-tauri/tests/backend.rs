@@ -419,6 +419,10 @@ struct MockState {
     alerts: Option<Value>,
     unknown_duration: bool,
     downgrade_on_post: bool,
+    fail_read_after_downgrade: bool,
+    reject_next_observation: bool,
+    fail_next_sources: bool,
+    deleted_sources: std::collections::HashSet<String>,
     next_latest: Option<ResponseGate>,
     next_delete: Option<ResponseGate>,
 }
@@ -604,13 +608,20 @@ async fn mock(mode: &str) -> Mock {
                     (409, "{}".to_string(), "")
                 } else if mode == "500" || (mode == "recover" && state.requests.len() <= 6) {
                     (503, "{}".to_string(), "")
+                } else if route.starts_with("GET /v1/sources ") && state.fail_next_sources {
+                    state.fail_next_sources = false;
+                    (503, "{}".into(), "")
                 } else if route.starts_with("GET /v1/sources ") {
                     (
                         200,
-                        format!(
-                            r#"[{{"id":"source","label":"{}","provider":"codex","origin":"client"}}]"#,
-                            if key == KEY_A { "Space A" } else { "Space B" }
-                        ),
+                        if state.deleted_sources.contains(&key) {
+                            "[]".into()
+                        } else {
+                            format!(
+                                r#"[{{"id":"source","label":"{}","provider":"codex","origin":"client"}}]"#,
+                                if key == KEY_A { "Space A" } else { "Space B" }
+                            )
+                        },
                         if state.unknown_duration {
                             "Zanryo-Observation-Unknown-Duration: 1\r\n"
                         } else {
@@ -618,7 +629,7 @@ async fn mock(mode: &str) -> Mock {
                         },
                     )
                 } else if route.starts_with("GET /v1/latest ") {
-                    let body = if mode == "accounts" {
+                    let body = if mode == "accounts" && !state.deleted_sources.contains(&key) {
                         r#"[{"source":"source","account":"alias-a","provider":"codex","origin":"hub","kind":"subscription","bucket":"codex","window":"primary","window_minutes":300,"used":25,"remaining":75,"collected_at":"2026-01-01T00:00:00Z","status":"ok","provenance":"fixture"},{"source":"source","account":"alias-b","provider":"codex","origin":"hub","kind":"subscription","bucket":"codex","window":"primary","window_minutes":300,"used":40,"remaining":60,"collected_at":"2026-01-01T00:00:00Z","status":"stale","provenance":"fixture"},{"source":"source","provider":"codex","origin":"client","kind":"subscription","bucket":"other","window":"primary","window_minutes":300,"used":10,"remaining":90,"collected_at":"2026-01-01T00:00:00Z","status":"ok","provenance":"fixture"}]"#
                     } else {
                         "[]"
@@ -658,10 +669,17 @@ async fn mock(mode: &str) -> Mock {
                     };
                     (200, body.to_string(), "")
                 } else if route.starts_with("DELETE /v1/sources/source ") {
+                    state.deleted_sources.insert(key);
                     (200, r#"{"deleted":true}"#.to_string(), "")
                 } else if route.starts_with("POST /v1/observations ") && state.downgrade_on_post {
                     state.downgrade_on_post = false;
                     state.unknown_duration = false;
+                    state.fail_next_sources = state.fail_read_after_downgrade;
+                    (400, "{}".to_string(), "")
+                } else if route.starts_with("POST /v1/observations ")
+                    && state.reject_next_observation
+                {
+                    state.reject_next_observation = false;
                     (400, "{}".to_string(), "")
                 } else if route.starts_with("POST /v1/observations ") {
                     let value: Value = serde_json::from_slice(&body).unwrap();
@@ -1313,6 +1331,103 @@ async fn saving_same_hub_key_preserves_pending_receipts_and_history() {
 }
 
 #[tokio::test]
+async fn retyping_temporary_key_after_startup_preserves_only_a_verified_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = runtime(&dir);
+    let mut config = Config {
+        hub: HubConfig {
+            url: "https://hub.example.invalid".into(),
+            enabled: true,
+            sync_enabled: true,
+            ..Default::default()
+        },
+        sources: vec![source(String::new(), None)],
+        ..Default::default()
+    };
+    rt.save_config(config.clone()).await.unwrap();
+    rt.set_key(KEY_A.into(), false).await.unwrap();
+    let obs = observation();
+    {
+        let mut s = rt.state.lock().await;
+        s.data.history.push(obs.clone());
+        s.data.pending.push(Pending {
+            observation: obs.clone(),
+            attempts: 2,
+            next_attempt: Utc::now(),
+            blocked: false,
+            error: None,
+        });
+    }
+    config.sources[0].hub_source_id = Some("hub-source".into());
+    rt.save_config(config).await.unwrap();
+    let saved = std::fs::read_to_string(&rt.storage.path).unwrap();
+    assert!(!saved.contains(KEY_A));
+    drop(rt);
+
+    let reopened = runtime(&dir);
+    assert!(!reopened.snapshot().await.has_hub_key);
+    assert_eq!(reopened.snapshot().await.pending_count, 1);
+    reopened.set_key(KEY_A.into(), false).await.unwrap();
+    let saved = reopened.storage.load().unwrap();
+    assert_eq!(saved.pending.len(), 1);
+    assert_eq!(saved.pending[0].observation, obs);
+    assert_eq!(saved.pending[0].attempts, 2);
+    assert_eq!(
+        saved.config.sources[0].hub_source_id.as_deref(),
+        Some("hub-source")
+    );
+    drop(reopened);
+
+    let reopened = runtime(&dir);
+    reopened.set_key(KEY_B.into(), false).await.unwrap();
+    let saved = reopened.storage.load().unwrap();
+    assert!(saved.pending.is_empty());
+    assert!(saved.config.sources[0].hub_source_id.is_none());
+    assert_eq!(saved.history, vec![obs]);
+}
+
+#[tokio::test]
+async fn legacy_file_without_scope_never_retargets_its_queue_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = runtime(&dir);
+    let mut data = Data {
+        config: Config {
+            hub: HubConfig {
+                url: "https://hub.example.invalid".into(),
+                enabled: true,
+                sync_enabled: true,
+                ..Default::default()
+            },
+            sources: vec![source(String::new(), None)],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    data.config.sources[0].hub_source_id = Some("legacy-source".into());
+    let obs = observation();
+    data.history.push(obs.clone());
+    data.pending.push(Pending {
+        observation: obs.clone(),
+        attempts: 1,
+        next_attempt: Utc::now(),
+        blocked: false,
+        error: None,
+    });
+    let wire = serde_json::to_value(&data).unwrap();
+    assert!(wire.get("hub_scope").is_none());
+    rt.storage.save(&data).unwrap();
+    drop(rt);
+
+    let reopened = runtime(&dir);
+    assert_eq!(reopened.snapshot().await.pending_count, 1);
+    reopened.set_key(KEY_B.into(), false).await.unwrap();
+    let saved = reopened.storage.load().unwrap();
+    assert!(saved.pending.is_empty());
+    assert!(saved.config.sources[0].hub_source_id.is_none());
+    assert_eq!(saved.history, vec![obs]);
+}
+
+#[tokio::test]
 async fn remote_cache_becomes_stale_on_failed_fetch_or_disable() {
     let dir = tempfile::tempdir().unwrap();
     let r = runtime(&dir);
@@ -1650,6 +1765,57 @@ async fn hub_delete_uses_confirmed_scope_and_preserves_a_new_spaces_same_id() {
     let destinations = requests.map(|(_, key, _)| key.as_str()).collect::<Vec<_>>();
     assert_eq!(destinations.len(), 1);
     assert!(destinations[0] == KEY_A);
+}
+
+#[tokio::test]
+async fn acknowledged_hub_delete_retries_local_cleanup_after_storage_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = runtime(&dir);
+    let server = mock("accounts").await;
+    let mut config = Config {
+        hub: server.config.clone(),
+        sources: vec![source(String::new(), None)],
+        ..Default::default()
+    };
+    rt.save_config(config.clone()).await.unwrap();
+    rt.set_key(KEY_B.into(), false).await.unwrap();
+    rt.hub_cycle(true).await.unwrap();
+    rt.set_hub_alias("source", Some("Alias B")).await.unwrap();
+    rt.set_key(KEY_A.into(), false).await.unwrap();
+    rt.hub_cycle(true).await.unwrap();
+    rt.set_hub_alias("source", Some("Alias A")).await.unwrap();
+    config.sources[0].hub_source_id = Some("source".into());
+    rt.save_config(config).await.unwrap();
+    let revision = rt.snapshot().await.hub_context_revision;
+
+    let saved_original = dir.path().join("before-delete.json");
+    std::fs::rename(&rt.storage.path, &saved_original).unwrap();
+    std::fs::create_dir(&rt.storage.path).unwrap();
+    rt.delete_hub_source("source", revision).await.unwrap();
+
+    let snapshot = rt.snapshot().await;
+    assert!(snapshot.remote.sources.is_empty());
+    assert!(snapshot.hub_aliases.is_empty());
+    assert!(snapshot.config.sources[0].hub_source_id.is_none());
+    assert!(snapshot.storage_error.is_some());
+
+    std::fs::remove_dir(&rt.storage.path).unwrap();
+    std::fs::rename(&saved_original, &rt.storage.path).unwrap();
+    rt.hub_cycle(true).await.unwrap();
+    assert!(rt.snapshot().await.storage_error.is_none());
+    let saved = rt.storage.load().unwrap();
+    assert!(saved.config.sources[0].hub_source_id.is_none());
+    assert_eq!(saved.hub_aliases.len(), 1);
+    assert_eq!(saved.hub_aliases[0].label, "Alias B");
+    let server = server.state.lock().await;
+    assert_eq!(
+        server
+            .requests
+            .iter()
+            .filter(|(route, _, _)| route.starts_with("DELETE "))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

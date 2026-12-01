@@ -396,6 +396,9 @@ pub struct Data {
     pub version: u32,
     pub identity_salt: String,
     pub credential_ref: Option<String>,
+    /// Fingerprint of the URL and key that own the queue and configured Hub source links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_scope: Option<String>,
     pub config: Config,
     pub records: Vec<Record>,
     pub history: Vec<Observation>,
@@ -419,6 +422,7 @@ impl Default for Data {
             version: 1,
             identity_salt: id(),
             credential_ref: None,
+            hub_scope: None,
             config: Config::default(),
             records: vec![],
             history: vec![],
@@ -442,6 +446,9 @@ impl Data {
                 .credential_ref
                 .as_ref()
                 .is_some_and(|s| s.len() != 32 || !valid_id(s))
+            || self.hub_scope.as_ref().is_some_and(|scope| {
+                scope.len() != 64 || !scope.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
             || self.history.len() > 1000
             || self.pending.len() > 100
             || self.records.len() > 32

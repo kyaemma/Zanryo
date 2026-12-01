@@ -316,6 +316,37 @@ async fn advertised_unknown_durations_sync_without_starving_known_windows_on_dow
     rt.hub_cycle(true).await.unwrap();
     assert_eq!(rt.snapshot().await.pending_count, 0);
     assert_eq!(server.state.lock().await.events.len(), 13);
+
+    rt.refresh("agy").await.unwrap();
+    {
+        let mut state = server.state.lock().await;
+        state.downgrade_on_post = true;
+        state.fail_read_after_downgrade = true;
+    }
+    assert!(rt.hub_cycle(true).await.is_err());
+    let snapshot = rt.snapshot().await;
+    assert_eq!(snapshot.pending_count, 1);
+    assert_eq!(snapshot.blocked_count, 0);
+    assert_eq!(rt.storage.load().unwrap().pending[0].attempts, 0);
+    rt.hub_cycle(true).await.unwrap();
+    assert!(
+        rt.snapshot()
+            .await
+            .sync_error
+            .unwrap()
+            .contains("durée inconnue")
+    );
+
+    server.state.lock().await.unknown_duration = true;
+    rt.hub_cycle(true).await.unwrap();
+    assert_eq!(rt.snapshot().await.pending_count, 0);
+    assert_eq!(server.state.lock().await.events.len(), 14);
+
+    rt.refresh("agy").await.unwrap();
+    server.state.lock().await.reject_next_observation = true;
+    assert!(rt.hub_cycle(true).await.is_err());
+    assert_eq!(rt.snapshot().await.blocked_count, 1);
+    assert_eq!(server.state.lock().await.events.len(), 14);
 }
 
 #[tokio::test]

@@ -187,6 +187,7 @@ type Service struct {
 	managedPolled                 map[string]bool
 	managedUnverified             map[string]time.Time
 	managedTried                  map[string]time.Time
+	collectLog                    collectionLog
 	started                       time.Time
 	deviceMu                      sync.Mutex
 	devices                       map[string]*deviceAttempt
@@ -517,9 +518,13 @@ func (s *Service) saveCollected(ctx context.Context, space, source, label, alias
 	}
 	b, _ := json.Marshal(obs.Measurements)
 	hash := sha256.Sum256(b)
+	before := s.Store.lastWindows(space, source)
 	_, latest, e := s.Store.SaveObservation(space, source, label, obs.Measurements[0].Provider, "hub", event, at, obs.Measurements, hash[:], s.C.Retention, s.activityPolicy(space))
 	if e != nil {
 		return e
+	}
+	if latest {
+		windowsChanged(source, obs.Measurements[0].Provider, label, before, windowNames(obs.Measurements))
 	}
 	if latest {
 		for _, m := range obs.Measurements {

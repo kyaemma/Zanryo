@@ -442,6 +442,29 @@ func (s *Store) SaveObservation(space, source, label, provider, origin, event st
 	return true, latest, tx.Commit()
 }
 func mustTime(s string) time.Time { t, _ := time.Parse(time.RFC3339Nano, s); return t }
+
+// lastWindows lists the windows of a source's latest observation ("bucket/window", sorted),
+// or nothing when unknown: only used to log changes.
+func (s *Store) lastWindows(space, source string) []string {
+	rows, err := s.db.Query("SELECT m.data FROM measurements m JOIN sources s ON s.space=m.space AND s.id=m.source AND s.last_event=m.event WHERE m.space=? AND m.source=?", space, source)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ms []Measurement
+	for rows.Next() {
+		var data string
+		var m Measurement
+		if rows.Scan(&data) != nil || json.Unmarshal([]byte(data), &m) != nil {
+			return nil
+		}
+		ms = append(ms, m)
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return windowNames(ms)
+}
 func (s *Store) Failure(space, source, label, provider, origin, problem string) error {
 	return s.failure(space, source, label, provider, origin, problem, false)
 }
@@ -505,22 +528,34 @@ type Status struct {
 }
 
 func (s *Store) Latest(space, source string, stale time.Duration) ([]Status, error) {
-	rows, e := s.db.Query(`SELECT m.data,s.last_observed,s.last_attempt,s.error,m.event,s.last_event,COALESCE(cfg.interval_minutes,0),COALESCE(cfg.enabled,1) FROM measurements m JOIN sources s ON s.space=m.space AND s.id=m.source LEFT JOIN managed_source_settings cfg ON cfg.space=s.space AND cfg.source=s.id WHERE m.space=? AND (?='' OR m.source=?) AND m.id=(SELECT m2.id FROM measurements m2 WHERE m2.space=m.space AND m2.source=m.source AND m2.metric=m.metric ORDER BY m2.observed_at DESC,m2.id DESC LIMIT 1) ORDER BY m.source,m.metric`, space, source, source)
+	rows, e := s.db.Query(`SELECT m.data,s.origin,s.last_observed,s.last_attempt,s.error,m.event,s.last_event,COALESCE(cfg.interval_minutes,0),COALESCE(cfg.enabled,1) FROM measurements m JOIN sources s ON s.space=m.space AND s.id=m.source LEFT JOIN managed_source_settings cfg ON cfg.space=s.space AND cfg.source=s.id WHERE m.space=? AND (?='' OR m.source=?) AND m.id=(SELECT m2.id FROM measurements m2 WHERE m2.space=m.space AND m2.source=m.source AND m2.metric=m.metric ORDER BY m2.observed_at DESC,m2.id DESC LIMIT 1) ORDER BY m.source,m.metric`, space, source, source)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	out := []Status{}
+	// The Hub reads its own sources whole: a window missing from its latest successful read
+	// of the same account is no longer offered by the provider, not a late one. Showing it
+	// would keep the source stale for good, even after a failed read. Windows of another
+	// account (identity switch) and of pushed sources (which may send part of their windows)
+	// stay, marked stale.
+	var gone []int
+	read := map[string]bool{}
 	for rows.Next() {
-		var data, last, at, problem, event, lastEvent string
+		var data, origin, last, at, problem, event, lastEvent string
 		var interval int
 		var enabled bool
-		if e = rows.Scan(&data, &last, &at, &problem, &event, &lastEvent, &interval, &enabled); e != nil {
+		if e = rows.Scan(&data, &origin, &last, &at, &problem, &event, &lastEvent, &interval, &enabled); e != nil {
 			return nil, e
 		}
 		var m Measurement
 		if e = json.Unmarshal([]byte(data), &m); e != nil {
 			return nil, e
+		}
+		if origin == "hub" && event != lastEvent {
+			gone = append(gone, len(out))
+		} else if origin == "hub" {
+			read[m.Source+"\x00"+m.Account] = true
 		}
 		status := "ok"
 		// A reset just passed is read again by the Hub within a minute: the old
@@ -534,8 +569,22 @@ func (s *Store) Latest(space, source string, stale time.Duration) ([]Status, err
 		}
 		out = append(out, Status{m, status, problem, at})
 	}
-	return out, rows.Err()
+	if e = rows.Err(); e != nil || len(gone) == 0 {
+		return out, e
+	}
+	kept := out[:0]
+	for i, j := 0, 0; i < len(out); i++ {
+		if j < len(gone) && gone[j] == i {
+			j++
+			if read[out[i].Source+"\x00"+out[i].Account] {
+				continue
+			}
+		}
+		kept = append(kept, out[i])
+	}
+	return kept, nil
 }
+
 // A window whose reset passed before its read is unreliable at once; one whose
 // reset passed after its read waits staleGrace for the Hub to read it again.
 func resetStale(m Measurement) bool {

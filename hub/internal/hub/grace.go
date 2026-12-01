@@ -10,8 +10,9 @@ import (
 // known measures for staleGrace while the Hub retries every retryEvery. Only a
 // source still not back after that is reported stale, with its error.
 const (
-	staleGrace = 5 * time.Minute
-	retryEvery = time.Minute
+	staleGrace    = 5 * time.Minute
+	retryEvery    = time.Minute
+	resetRetryFor = 10 * time.Minute
 )
 
 type scheduledKey struct{}
@@ -44,8 +45,10 @@ func (s *Service) inGrace(space, id string) bool {
 // within its grace: then the last known state stays and a retry follows soon.
 func (s *Service) reportFailure(ctx context.Context, space, id, label, provider, problem string) error {
 	if isScheduled(ctx) && s.hadState(space, id) && s.inGrace(space, id) {
+		s.collectLog.failed(space, id, provider, label, problem, true, time.Now())
 		return nil
 	}
+	s.collectLog.failed(space, id, provider, label, problem, false, time.Now())
 	return s.Store.failure(space, id, label, provider, "hub", problem, true)
 }
 
@@ -64,7 +67,9 @@ func (s *Service) lastTry(space, id string) time.Time {
 }
 
 // resetPassed reports a window whose reset came after its last measure: a new
-// read shows the refilled quota without waiting for the regular interval.
+// read shows the refilled quota without waiting for the regular interval. Only
+// for resetRetryFor: a source that cannot be read back then (provider failing,
+// window gone) returns to its regular cadence instead of a read every minute.
 func (s *Service) resetPassed(space, id string) bool {
 	rows, err := s.Store.Latest(space, id, time.Hour)
 	if err != nil {
@@ -72,7 +77,7 @@ func (s *Service) resetPassed(space, id string) bool {
 	}
 	now := time.Now()
 	for _, m := range rows {
-		if m.ResetsAt != nil && !now.Before(*m.ResetsAt) && m.CollectedAt.Before(*m.ResetsAt) {
+		if m.ResetsAt != nil && !now.Before(*m.ResetsAt) && now.Sub(*m.ResetsAt) < resetRetryFor && m.CollectedAt.Before(*m.ResetsAt) {
 			return true
 		}
 	}

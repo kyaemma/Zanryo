@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 type managedSource struct{ space, id, label, homeID, alias string }
@@ -229,6 +230,10 @@ func (s *Service) collectManaged(ctx context.Context, x managedSource) {
 		return
 	}
 	if err != nil || obs.identity == "" || len(obs.Measurements) == 0 {
+		// The stored error stays generic; the log keeps the cause for debugging.
+		if err != nil {
+			log.Printf("collection: %s cause: %v", sourceName(x.id, "codex", x.label), err)
+		}
 		s.managedFailure(ctx, x, errors.New("Codex collection failed"))
 		return
 	}
@@ -246,6 +251,7 @@ func (s *Service) collectManaged(ctx context.Context, x managedSource) {
 		return
 	}
 	s.setManagedVerified(x.space, x.id, true)
+	s.collectLog.succeeded(x.space, x.id, "codex", x.label, time.Now())
 }
 
 func (s *Store) IsManaged(space, id string) bool {

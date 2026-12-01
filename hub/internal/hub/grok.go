@@ -39,21 +39,46 @@ func grokIdentity(data json.RawMessage) (string, error) {
 	return string(id), nil
 }
 
+// grokCurrentPeriod reports a known billing period whose valid start and end surround now
+// (with a little clock skew at the start).
+type grokPeriod struct {
+	Type  string `json:"type"`
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+func grokCurrentPeriod(p *grokPeriod, now time.Time) bool {
+	if p == nil || (p.Type != "USAGE_PERIOD_TYPE_WEEKLY" && p.Type != "USAGE_PERIOD_TYPE_MONTHLY") {
+		return false
+	}
+	start, e1 := time.Parse(time.RFC3339Nano, p.Start)
+	end, e2 := time.Parse(time.RFC3339Nano, p.End)
+	return e1 == nil && e2 == nil && start.Before(end) && !now.Before(start.Add(-5*time.Minute)) && now.Before(end)
+}
+
 func parseGrokBilling(data json.RawMessage, now time.Time) ([]Measurement, error) {
 	var v struct {
 		Config *struct {
-			Used   *float64 `json:"creditUsagePercent"`
-			Period *struct {
-				Type  string `json:"type"`
-				Start string `json:"start"`
-				End   string `json:"end"`
-			} `json:"currentPeriod"`
+			Used   *float64    `json:"creditUsagePercent"`
+			Period *grokPeriod `json:"currentPeriod"`
 		} `json:"config"`
 	}
-	if json.Unmarshal(data, &v) != nil || v.Config == nil || v.Config.Used == nil || math.IsNaN(*v.Config.Used) || math.IsInf(*v.Config.Used, 0) || *v.Config.Used < 0 || *v.Config.Used > 100 {
+	if json.Unmarshal(data, &v) != nil || v.Config == nil {
 		return nil, errors.New("grok quota unavailable")
 	}
-	m := Measurement{Provider: "grok", Kind: "subscription", Bucket: "grok_included", Window: "period", Unit: "percent", Used: *v.Config.Used, Remaining: 100 - *v.Config.Used, CollectedAt: now.UTC(), Provenance: "Grok ACP billing"}
+	// xAI omits a zero usage (a fresh period, nothing used yet): accept that only when the
+	// response describes a valid period that contains the collection time, so an empty,
+	// malformed or expired period never shows as a full quota.
+	used := 0.0
+	if v.Config.Used != nil {
+		used = *v.Config.Used
+	} else if !grokCurrentPeriod(v.Config.Period, now) {
+		return nil, errors.New("grok quota unavailable")
+	}
+	if math.IsNaN(used) || math.IsInf(used, 0) || used < 0 || used > 100 {
+		return nil, errors.New("grok quota unavailable")
+	}
+	m := Measurement{Provider: "grok", Kind: "subscription", Bucket: "grok_included", Window: "period", Unit: "percent", Used: used, Remaining: 100 - used, CollectedAt: now.UTC(), Provenance: "Grok ACP billing"}
 	if p := v.Config.Period; p != nil {
 		switch p.Type {
 		case "USAGE_PERIOD_TYPE_WEEKLY":

@@ -367,7 +367,7 @@ pub fn finish_program_removal(root: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn plain_file(path: &Path) -> Result<bool> {
+pub(crate) fn plain_file(path: &Path) -> Result<bool> {
     use std::os::windows::fs::MetadataExt;
     let meta = fs::symlink_metadata(path)?;
     Ok(meta.is_file() && meta.file_attributes() & 0x400 == 0)

@@ -37,7 +37,7 @@ bun install
 bun run tauri dev
 ```
 
-Pour construire plutôt l’installeur Windows : `bun run tauri build --bundles nsis`.
+Pour construire l’installeur Windows GPUI et le paquet Desktop, suivez le [guide de construction de l’installeur](../../installer/README.md#build).
 
 Windows est la plateforme Desktop testée. Linux implémente une mini-fenêtre via StatusNotifierItem, avec un repli vers le menu seul lorsqu’aucun hôte compatible n’est disponible. Cela ne garantit pas le fonctionnement dans tous les environnements de bureau ou sous toutes les configurations Wayland. Une clé Hub mémorisée sous Linux peut ne pas survivre à une déconnexion ou un redémarrage. macOS n’est pas pris en charge.
 
@@ -64,7 +64,7 @@ Seules certaines fenêtres vous intéressent (par exemple celle de 5 heures) ? L
 
 ## Installer le Hub
 
-Le Hub est un service sans interface web. Après cette première installation, vous le gérez depuis Desktop.
+Le Hub s’exécute nativement sous Linux ou dans un conteneur Linux. Après cette première installation, vous le gérez depuis Desktop.
 
 ### Avec Docker
 
@@ -76,7 +76,7 @@ docker compose exec hub zanryo-hub key create "mon espace"
 
 ### Sans Docker
 
-Il faut Go 1.26.8 ou une version compatible.
+Sous Linux, utilisez Go 1.26.8 ou une version compatible.
 
 ```sh
 cd hub
@@ -127,7 +127,7 @@ Si le Hub collecte déjà le même compte, liez votre source locale à la sienne
 C’est Zanryo Complete : le Hub garde sa propre CLI et sa propre session pour le compte, et collecte même ordinateur éteint.
 
 1. Ouvrez **Sources → Mon Hub**, choisissez le fournisseur et cliquez sur **Ajouter**. La carte de la nouvelle source se place en haut de la liste et suit chaque étape.
-2. Si la CLI du fournisseur n’est pas encore sur le Hub, le Hub installe la version officielle et la vérifie. Cette installation intégrée couvre Linux x86-64 et demande environ 1,5 Gio d’espace libre pour les quatre CLI. Sur les autres systèmes, fournissez vous-même une CLI compatible.
+2. Si la CLI du fournisseur n’est pas encore sur le Hub, le Hub installe la version officielle et la vérifie. Cette installation intégrée couvre Linux x86-64 et demande environ 1,5 Gio d’espace libre pour les quatre CLI. Sur les autres architectures Linux, fournissez vous-même une CLI compatible.
 3. Connectez le compte :
    - **Codex et Grok Build** affichent un code. Copiez-le, cliquez sur **Ouvrir** pour rejoindre la page du fournisseur et saisissez-y le code. Pour Codex, votre compte ChatGPT doit autoriser la connexion par code d’appareil.
    - **Claude Code et Antigravity** ouvrent la page du fournisseur dans votre navigateur, puis vous donnent un code à usage unique : collez-le dans la carte et cliquez sur **Valider**.

@@ -37,7 +37,7 @@ bun install
 bun run tauri dev
 ```
 
-To build the Windows installer instead: `bun run tauri build --bundles nsis`.
+To build the Windows GPUI installer and Desktop package, follow the [installer build guide](../../installer/README.md#build).
 
 Windows is the tested desktop platform. Linux implements a tray popover through StatusNotifierItem, with a menu-only fallback when no compatible host is available. This does not establish support for every desktop environment or Wayland configuration. A saved Hub key on Linux may not survive a logout or reboot. macOS is not supported.
 
@@ -64,7 +64,7 @@ Only care about some windows (say, the 5-hour one)? The eye button on a card cho
 
 ## Install the Hub
 
-The Hub is a service without a web interface. After this first setup, you manage it from Desktop.
+The Hub runs natively on Linux or in a Linux container. After this first setup, you manage it from Desktop.
 
 ### With Docker
 
@@ -76,7 +76,7 @@ docker compose exec hub zanryo-hub key create "my space"
 
 ### Without Docker
 
-You need Go 1.26.8 or a compatible version.
+On Linux, use Go 1.26.8 or a compatible version.
 
 ```sh
 cd hub
@@ -127,7 +127,7 @@ If the Hub already collects the same account, link your local source to it when 
 This is Zanryo Complete: the Hub keeps its own CLI and session for the account, and collects even when your computer is off.
 
 1. Open **Sources → My Hub**, pick the provider and click **Add**. A card for the new source drops in at the top of the list and follows each step.
-2. If the provider’s CLI is not on the Hub yet, the Hub installs the official version and checks it. This built-in installation covers Linux x86-64 and needs about 1.5 GiB of free space for all four CLIs. On other systems, provide a compatible CLI yourself.
+2. If the provider’s CLI is not on the Hub yet, the Hub installs the official version and checks it. This built-in installation covers Linux x86-64 and needs about 1.5 GiB of free space for all four CLIs. On other Linux architectures, provide a compatible CLI yourself.
 3. Sign in to the account:
    - **Codex and Grok Build** show a code. Copy it, click **Open** to reach the provider’s page, and enter the code there. For Codex, your ChatGPT account must allow device code sign-in.
    - **Claude Code and Antigravity** open the provider’s page in your browser, then give you a one-time code: paste it into the card and click **Confirm**.

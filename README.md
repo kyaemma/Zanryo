@@ -110,7 +110,7 @@ Your data stays on your computer and on the Hub you host. Provider session files
 
 ## Status
 
-Zanryo is in **early development**. No public release is available yet. To build from source, use the user guide (`bun run tauri build --bundles nsis` gives a Windows installer). Windows is the tested desktop platform. Linux implements a StatusNotifierItem tray popover with a menu fallback; compatibility depends on the desktop environment, and saved keys may not survive logout or reboot. macOS is not supported. Interfaces and storage formats may still change.
+Zanryo is in **early development**. Build Desktop from source with the user guide. For the Windows distribution and signed installer manifest, follow the [GPUI installer build](installer/README.md#build). Windows is the tested desktop platform. Linux implements a StatusNotifierItem tray popover with a menu fallback; compatibility depends on the desktop environment, and saved keys may not survive logout or reboot. macOS is not supported. Interfaces and storage formats may still change.
 
 ## Documentation
 

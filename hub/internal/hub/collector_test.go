@@ -201,3 +201,44 @@ func TestCollectorDiagnostic(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyCodexInheritsOnlyItsOperatingEnvironment(t *testing.T) {
+	t.Setenv("HOME", "/fixture/home")
+	t.Setenv("CODEX_HOME", "/fixture/session")
+	t.Setenv("https_proxy", "http://proxy.example.invalid:3128")
+	t.Setenv("SSL_CERT_FILE", "/fixture/roots.pem")
+	t.Setenv("LANG", "C.UTF-8")
+	t.Setenv("ZANRYO_CODEX_DIAG_FD", "9")
+	t.Setenv("HUB_DISCORD_WEBHOOK", "unused-fixture")
+	t.Setenv("HUB_TELEGRAM_TOKEN", "unused-fixture")
+	t.Setenv("OPENAI_API_KEY", "unused-fixture")
+	t.Setenv("UNRELATED_ENV", "unused-fixture")
+	path := filepath.Join(t.TempDir(), "codex-fixture")
+	script := `#!/bin/sh
+set -eu
+[ "$HOME" = /fixture/home ]
+[ "$CODEX_HOME" = /fixture/session ]
+[ "$https_proxy" = http://proxy.example.invalid:3128 ]
+[ "$SSL_CERT_FILE" = /fixture/roots.pem ]
+[ "$LANG" = C.UTF-8 ]
+[ "$ZANRYO_CODEX_DIAG_FD" = 3 ]
+[ -z "${HUB_DISCORD_WEBHOOK+x}${HUB_TELEGRAM_TOKEN+x}${OPENAI_API_KEY+x}${UNRELATED_ENV+x}" ]
+read line
+printf '%s\n' '{"id":1,"result":{}}'
+read line
+read line
+printf '%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"fixture@example.invalid"},"workspaceRouting":{"chatgptAccountId":"first"}}}'
+read line
+printf '%s\n' '{"id":3,"result":` + fixture + `}'
+read line
+printf '%s\n' '{"id":4,"result":{"account":{"type":"chatgpt","email":"fixture@example.invalid"},"workspaceRouting":{"chatgptAccountId":"first"}}}'
+`
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if obs, err := CollectCodex(ctx, path); err != nil || len(obs.Measurements) != 1 {
+		t.Fatalf("legacy Codex did not receive the expected operating environment: %v", err)
+	}
+}

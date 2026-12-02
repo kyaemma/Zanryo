@@ -339,6 +339,7 @@ fn owned_keys(service: &str) -> Vec<(linux_keyutils::Key, String)> {
 
 /// Descriptions des clés Zanryo du trousseau.
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn credentials(service: &str) -> Result<Vec<String>> {
     Ok(owned_keys(service).into_iter().map(|(_, d)| d).collect())
 }

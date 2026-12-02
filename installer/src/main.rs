@@ -56,6 +56,7 @@ impl AssetSource for Assets {
         Ok(Vec::new())
     }
 }
+#[allow(dead_code)]
 enum Event {
     Progress(u64, u64),
     Stage(Stage),

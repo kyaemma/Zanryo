@@ -222,7 +222,11 @@ pub fn bar(id: &'static str, progress: Option<f32>, height: f32, track: Hsla) ->
 }
 
 /// Barre de titre maison : zone de déplacement, réduire et fermer gérés par Windows.
-pub fn titlebar(title: Option<&'static str>) -> impl IntoElement {
+/// Barre de titre dessinée par l’installeur. Sous Windows, le système gère les zones (glisser,
+/// réduire, fermer) ; sous Linux, les décorations sont côté client : gpui ne fait rien de ces zones,
+/// les gestes passent donc par des écouteurs. `on_close` ne sert que sous Linux : sous Windows, la
+/// fermeture passe par le système, puis par `on_window_should_close`.
+pub fn titlebar(title: Option<&'static str>, on_close: OnClick) -> impl IntoElement {
     let control = |id: &'static str, name: &'static str, area: WindowControlArea, danger: bool| {
         div()
             .id(id)
@@ -241,29 +245,38 @@ pub fn titlebar(title: Option<&'static str>) -> impl IntoElement {
             })
             .child(icon(name, 16., c(TEXT_2)))
     };
+    let drag = div()
+        .id("drag")
+        .flex_1()
+        .h_full()
+        .pl(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .window_control_area(WindowControlArea::Drag)
+        .when_some(title, |d, t| {
+            d.child(logo(16.))
+                .child(div().text_size(px(12.)).text_color(c(TEXT_2)).child(t))
+        });
+    let min = control("min", "min", WindowControlArea::Min, false);
+    let close = control("close", "close", WindowControlArea::Close, true);
+    #[cfg(not(windows))]
+    let (drag, min, close) = (
+        drag.on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.start_window_move()),
+        min.on_click(|_, window, _| window.minimize_window()),
+        close.on_click(on_close),
+    );
+    #[cfg(windows)]
+    drop(on_close);
     div()
         .flex_none()
         .h(px(36.))
         .w_full()
         .flex()
         .items_center()
-        .child(
-            div()
-                .id("drag")
-                .flex_1()
-                .h_full()
-                .pl(px(14.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .window_control_area(WindowControlArea::Drag)
-                .when_some(title, |d, t| {
-                    d.child(logo(16.))
-                        .child(div().text_size(px(12.)).text_color(c(TEXT_2)).child(t))
-                }),
-        )
-        .child(control("min", "min", WindowControlArea::Min, false))
-        .child(control("close", "close", WindowControlArea::Close, true))
+        .child(drag)
+        .child(min)
+        .child(close)
 }
 
 /// Bouton d’une action irréversible : rouge plein, ou éteint tant qu’il n’est pas autorisé.

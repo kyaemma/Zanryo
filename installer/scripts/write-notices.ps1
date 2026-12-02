@@ -1,14 +1,20 @@
 # Retain upstream license/notice files from the locked build inputs. Includes build
 # dependencies and frontend tools too; this is intentionally a conservative superset.
-param([Parameter(Mandatory)][string]$Destination)
+# Only the dependencies of the target platform are listed (Windows or Linux).
+param(
+    [Parameter(Mandatory)][string]$Destination,
+    [ValidateSet('windows', 'linux')][string]$Platform = 'windows'
+)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
+$triple = @{ windows = 'x86_64-pc-windows-msvc'; linux = 'x86_64-unknown-linux-gnu' }[$Platform]
+$label = @{ windows = 'Windows'; linux = 'Linux' }[$Platform]
 $text = [Text.StringBuilder]::new()
-[void]$text.AppendLine('Zanryo Windows distribution: upstream licenses and notices (third-party rights retained).')
+[void]$text.AppendLine("Zanryo $label distribution: upstream licenses and notices (third-party rights retained).")
 $seen = @{}
 $fallback = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../notices/upstream.json') -Raw -Encoding utf8 | ConvertFrom-Json
 foreach ($manifest in @('app/src-tauri/Cargo.toml', 'installer/Cargo.toml')) {
-    $metadata = cargo metadata --locked --filter-platform x86_64-pc-windows-msvc --manifest-path (Join-Path $repo $manifest) --format-version 1 | ConvertFrom-Json
+    $metadata = cargo metadata --locked --filter-platform $triple --manifest-path (Join-Path $repo $manifest) --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "cargo metadata failed: $manifest" }
     $ids = @{}
     foreach ($node in $metadata.resolve.nodes) { $ids[$node.id] = $true }

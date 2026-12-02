@@ -25,5 +25,13 @@ pub const ACCENT_INK: u32 = 0x1b1018;
 pub const OK: u32 = 0x52c48b;
 pub const BAD: u32 = 0xf0555e;
 
+#[cfg(windows)]
 pub const FONT_UI: &str = "Segoe UI Variable Text";
+#[cfg(windows)]
 pub const FONT_DISPLAY: &str = "Segoe UI Variable Display";
+// Linux : la police de repli de app.css. Absente, gpui passe à sa propre liste (Ubuntu, Adwaita
+// Sans, Cantarell, DejaVu Sans…).
+#[cfg(not(windows))]
+pub const FONT_UI: &str = "Noto Sans";
+#[cfg(not(windows))]
+pub const FONT_DISPLAY: &str = "Noto Sans";

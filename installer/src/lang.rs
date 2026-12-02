@@ -1,5 +1,6 @@
-//! Langue de l’installeur : français si Windows s’affiche en français, anglais sinon (même règle
-//! que « Auto » dans Zanryo). `--lang fr|en` la force, pour les captures et les essais.
+//! Langue de l’installeur : français si le système s’affiche en français (langue d’affichage de
+//! Windows, ou `LC_ALL` / `LC_MESSAGES` / `LANG` sous Linux), anglais sinon (même règle que
+//! « Auto » dans Zanryo). `--lang fr|en` la force, pour les captures et les essais.
 //!
 //! Chaque texte s’écrit `tr("français", "English")` là où il s’affiche, comme dans l’application.
 use std::sync::OnceLock;
@@ -16,6 +17,17 @@ pub fn init(forced: Option<&str>) {
     let _ = ENGLISH.set(english);
 }
 
+#[cfg(not(windows))]
+fn system_is_french() -> bool {
+    // Ordre de priorité POSIX : la première variable renseignée décide.
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .is_some_and(|value| value == "fr" || value.starts_with("fr_") || value.starts_with("fr."))
+}
+
+#[cfg(windows)]
 fn system_is_french() -> bool {
     use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
     const LANG_FRENCH: u16 = 0x0c;

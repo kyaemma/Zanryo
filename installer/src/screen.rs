@@ -35,30 +35,132 @@ fn offer_line(s: &Installer) -> String {
             r.desktop.version,
             megabytes(r.desktop.size)
         ),
+        #[cfg(target_os = "linux")]
+        Offer::Local(b) => trf!(
+            "Zanryo {} · {} · build local",
+            "Zanryo {} · {} · local build",
+            b.version,
+            megabytes(b.size)
+        ),
         Offer::Unavailable(e) => e.clone(),
     }
 }
 /// L’installeur a sa propre version, distincte de celle de Zanryo Desktop.
+#[cfg(windows)]
 fn installer_line() -> &'static str {
     tr(
         concat!("Installeur ", env!("CARGO_PKG_VERSION"), " · Windows x64 · pour vous seul"),
         concat!("Installer ", env!("CARGO_PKG_VERSION"), " · Windows x64 · for you only"),
     )
 }
+#[cfg(not(windows))]
+fn installer_line() -> &'static str {
+    tr(
+        concat!("Installeur ", env!("CARGO_PKG_VERSION"), " · Linux x64 · pour vous seul"),
+        concat!("Installer ", env!("CARGO_PKG_VERSION"), " · Linux x64 · for you only"),
+    )
+}
 /// Ligne d’état de la mise à jour, sous les choix de la maintenance.
 fn update_line(s: &Installer) -> Option<String> {
     match &s.offer {
         Offer::Checking => Some(tr("Recherche d'une mise à jour signée…", "Looking for a signed update…").into()),
-        Offer::Ready(_) if s.update().is_some() => None,
+        _ if s.update().is_some() => None,
         Offer::Ready(r) => Some(trf!(
             "À jour : {} est la dernière version publiée.",
             "Up to date: {} is the latest published version.",
             r.desktop.version
         )),
+        #[cfg(target_os = "linux")]
+        Offer::Local(b) => Some(trf!(
+            "Build local : {} (pas plus récent que la version installée).",
+            "Local build: {} (not newer than the installed version).",
+            b.version
+        )),
         Offer::Unavailable(e) => Some(trf!("Mise à jour indisponible : {}", "Update unavailable: {}", e)),
     }
 }
+#[cfg(windows)]
 const FOLDER: &str = "%LOCALAPPDATA%\\Programs\\Zanryo";
+#[cfg(not(windows))]
+const FOLDER: &str = "~/.local/share/zanryo";
+
+#[cfg(windows)]
+fn update_hint() -> &'static str {
+    tr(
+        "Signée et vérifiée avant l'installation. Données conservées.",
+        "Signed and checked before installing. Your data is kept.",
+    )
+}
+#[cfg(not(windows))]
+fn update_hint() -> &'static str {
+    tr("Depuis le build local. Données conservées.", "From the local build. Your data is kept.")
+}
+#[cfg(windows)]
+fn verify_detail() -> &'static str {
+    tr(
+        "Vérification SHA-256 et extraction sécurisée. Exécutables non signés.",
+        "SHA-256 check and safe extraction. Executables are unsigned.",
+    )
+}
+#[cfg(not(windows))]
+fn verify_detail() -> &'static str {
+    tr(
+        "Copie du build local dans un dossier de préparation.",
+        "Copying the local build to a staging folder.",
+    )
+}
+
+/// Ce que la désinstallation retire, en plus des fichiers.
+#[cfg(windows)]
+fn uninstall_detail() -> &'static str {
+    tr(
+        "Le programme, ses raccourcis et son inscription dans Windows seront retirés.",
+        "The program, its shortcuts and its Windows registration will be removed.",
+    )
+}
+#[cfg(not(windows))]
+fn uninstall_detail() -> &'static str {
+    tr(
+        "Le programme et ses raccourcis (menu des applications, ouverture de session) seront retirés.",
+        "The program and its shortcuts (application menu, login) will be removed.",
+    )
+}
+#[cfg(windows)]
+fn startup_label() -> &'static str {
+    tr("Lancer Zanryo au démarrage de Windows", "Start Zanryo with Windows")
+}
+#[cfg(not(windows))]
+fn startup_label() -> &'static str {
+    tr("Lancer Zanryo à l'ouverture de session", "Start Zanryo when you log in")
+}
+#[cfg(windows)]
+fn vault_line() -> &'static str {
+    tr(
+        "La clé du Hub et les destinations d'alerte du coffre Windows",
+        "The Hub key and alert destinations in the Windows credential vault",
+    )
+}
+#[cfg(not(windows))]
+fn vault_line() -> &'static str {
+    tr(
+        "La clé du Hub et les destinations d'alerte du trousseau Linux",
+        "The Hub key and alert destinations in the Linux keyring",
+    )
+}
+#[cfg(windows)]
+fn remove_data_hint() -> &'static str {
+    tr(
+        "Sources, réglages, historique, préférences et clés du coffre Windows. Sans cette option, tout est conservé pour une prochaine installation.",
+        "Sources, settings, history, preferences and keys in the Windows credential vault. Without this option, everything is kept for a future installation.",
+    )
+}
+#[cfg(not(windows))]
+fn remove_data_hint() -> &'static str {
+    tr(
+        "Sources, réglages, historique, préférences et clés du trousseau Linux. Sans cette option, tout est conservé pour une prochaine installation.",
+        "Sources, settings, history, preferences and keys in the Linux keyring. Without this option, everything is kept for a future installation.",
+    )
+}
 fn kept_always() -> &'static str {
     tr(
         "Jamais touchés : vos connexions aux CLI (Codex, Claude Code, Antigravity, Grok Build) et les données de votre Hub.",
@@ -112,11 +214,7 @@ fn detail(s: &Installer) -> String {
         }
         (Stage::Welcome, _) => tagline().into(),
         (Stage::Download, _) => tr("Connexion à GitHub…", "Connecting to GitHub…").into(),
-        (Stage::Verify, _) => tr(
-            "Vérification SHA-256 et extraction sécurisée. Exécutables non signés.",
-            "SHA-256 check and safe extraction. Executables are unsigned.",
-        )
-        .into(),
+        (Stage::Verify, _) => verify_detail().into(),
         (Stage::Install, _) => tr(
             "Installation et raccourcis pour cet utilisateur…",
             "Installing and creating shortcuts for this user…",
@@ -127,11 +225,7 @@ fn detail(s: &Installer) -> String {
             "Zanryo will start from scratch, as on first launch. The program stays installed.",
         )
         .into(),
-        (Stage::Confirm, _) => tr(
-            "Le programme, ses raccourcis et son inscription dans Windows seront retirés.",
-            "The program, its shortcuts and its Windows registration will be removed.",
-        )
-        .into(),
+        (Stage::Confirm, _) => uninstall_detail().into(),
         (Stage::Working, _) => s.steps.get(s.step).copied().unwrap_or_default().into(),
         (Stage::Done, Action::Install) => match s.installed_version() {
             "" => tr(
@@ -193,7 +287,7 @@ fn actions(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
                 Box::new(|_, _, cx| cx.quit()),
             ))
             // Même version publiée : réinstaller répare. Canal injoignable : on peut revérifier.
-            .when(matches!(s.offer, Offer::Ready(_)) && s.update().is_none(), |r| {
+            .when(s.offer.available() && s.update().is_none(), |r| {
                 r.child(quiet(
                     "reinstall",
                     tr("Réinstaller", "Reinstall"),
@@ -290,10 +384,7 @@ fn options(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
         .child(checkbox(
             "startup",
             s.launch_at_startup,
-            tr(
-                "Lancer Zanryo au démarrage de Windows",
-                "Start Zanryo with Windows",
-            ),
+            startup_label(),
             Some(tr(
                 "Recommandé : les alertes ne partent que si Zanryo tourne.",
                 "Recommended: alerts are only sent while Zanryo runs.",
@@ -397,13 +488,7 @@ fn confirm(s: &Installer, cx: &mut Context<Installer>) -> AnyElement {
                 ),
                 c(BAD),
             ))
-            .child(item(
-                tr(
-                    "La clé du Hub et les destinations d'alerte du coffre Windows",
-                    "The Hub key and alert destinations in the Windows credential vault",
-                ),
-                c(BAD),
-            ))
+            .child(item(vault_line(), c(BAD)))
             .child(label(tr("CONSERVÉ", "KEPT")))
             .child(item(
                 tr(
@@ -431,10 +516,7 @@ fn confirm(s: &Installer, cx: &mut Context<Installer>) -> AnyElement {
                 "remove-data",
                 s.remove_data,
                 tr("Supprimer également mes données locales", "Also delete my local data"),
-                Some(tr(
-                    "Sources, réglages, historique, préférences et clés du coffre Windows. Sans cette option, tout est conservé pour une prochaine installation.",
-                    "Sources, settings, history, preferences and keys in the Windows credential vault. Without this option, everything is kept for a future installation.",
-                )),
+                Some(remove_data_hint()),
                 Box::new(cx.listener(|this, _, _, cx| {
                     this.remove_data = !this.remove_data;
                     cx.notify();
@@ -513,14 +595,11 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
             .flex()
             .flex_col()
             .gap(px(10.))
-            .when_some(s.update().map(|r| r.desktop.version.clone()), |d, version| {
+            .when_some(s.update(), |d, version| {
                 d.child(choice(
                     "choose-update",
                     trf!("Mettre à jour vers {}", "Update to {}", version),
-                    tr(
-                        "Signée et vérifiée avant l'installation. Données conservées.",
-                        "Signed and checked before installing. Your data is kept.",
-                    ),
+                    update_hint(),
                     c(OK),
                     Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
                 ))
@@ -604,8 +683,16 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
                     .text_size(px(12.))
                     .text_color(c(TEXT_3))
                     .child(match stage {
+                        // Linux : pas de téléchargement, deux étapes seulement.
+                        #[cfg(not(windows))]
+                        Stage::Verify => tr("Étape 1 sur 2", "Step 1 of 2"),
+                        #[cfg(not(windows))]
+                        _ => tr("Étape 2 sur 2", "Step 2 of 2"),
+                        #[cfg(windows)]
                         Stage::Download => tr("Étape 1 sur 3", "Step 1 of 3"),
+                        #[cfg(windows)]
                         Stage::Verify => tr("Étape 2 sur 3", "Step 2 of 3"),
+                        #[cfg(windows)]
                         _ => tr("Étape 3 sur 3", "Step 3 of 3"),
                     })
                     .child(if stage == Stage::Download {
@@ -659,7 +746,17 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
             linear_color_stop(c(0x14121a), 0.),
             linear_color_stop(c(RAIL), 1.),
         ))
-        .child(titlebar(None))
+        .child(titlebar(
+            None,
+            // Fermer pendant un travail demande l’annulation et attend, comme sous Windows.
+            Box::new(cx.listener(|this, _, window, cx| {
+                if this.busy.load(std::sync::atomic::Ordering::SeqCst) {
+                    this.cancel(cx);
+                } else {
+                    window.remove_window();
+                }
+            })),
+        ))
         .child(
             div()
                 .flex_1()

@@ -184,6 +184,18 @@ impl IntegrationBackup {
         Ok(())
     }
 }
+/// Le moteur web de Zanryo Desktop est-il là ? Sous Windows, WebView2 Runtime (Evergreen).
+pub fn check_runtime() -> Result<()> {
+    ensure!(
+        webview_available(),
+        "{}",
+        tr(
+            "WebView2 Runtime requis. Installez-le depuis https://developer.microsoft.com/microsoft-edge/webview2/ puis réessayez.",
+            "WebView2 Runtime is required. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and try again."
+        )
+    );
+    Ok(())
+}
 pub fn webview_available() -> bool {
     let key = r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
     [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].iter().any(|hive| {

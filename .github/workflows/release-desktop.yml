@@ -2,6 +2,7 @@ name: Release Desktop
 # Builds a Desktop version and, if asked, the installer, into a draft prerelease. Nothing is signed
 # here: no private key exists in CI. The manifest is signed by hand afterwards
 # (installer/scripts/sign-release.ps1), then published on the channel release.
+# Windows only for now: Linux has no release yet (the Linux installer installs a local build).
 on:
   workflow_dispatch:
     inputs:
@@ -43,7 +44,7 @@ jobs:
       - name: Build Desktop ZIP, unsigned manifest and (optionally) the installer
         shell: pwsh
         run: |
-          $params = @{}
+          $params = @{ Platform = 'windows' }
           if ($env:VERSION) { $params.Version = $env:VERSION }
           # The installer embeds installer/keys/release.pub (public key only); it fails if absent.
           if ('${{ inputs.installer }}' -ne 'true') { $params.DesktopOnly = $true }

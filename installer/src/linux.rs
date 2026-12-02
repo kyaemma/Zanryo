@@ -673,7 +673,7 @@ mod tests {
         let ids = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(webkit_command(&ids("linuxmint ubuntu debian")), Some("sudo apt install libwebkit2gtk-4.1-0"));
         assert_eq!(webkit_command(&ids("fedora")), Some("sudo dnf install webkit2gtk4.1"));
-        assert_eq!(webkit_command(&ids("endeavouros arch")), Some("sudo pacman -S webkit2gtk-4.1"));
+        assert_eq!(webkit_command(&ids("endeavouros arch artix")), Some("sudo pacman -S webkit2gtk-4.1"));
         assert_eq!(webkit_command(&ids("opensuse-tumbleweed suse opensuse")), Some("sudo zypper install libwebkit2gtk-4_1-0"));
         assert_eq!(webkit_command(&ids("nixos")), None);
     }

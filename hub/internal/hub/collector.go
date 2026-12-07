@@ -124,6 +124,29 @@ func CollectCodex(ctx context.Context, binary string) (Observation, error) {
 	return collectCodex(ctx, binary, "")
 }
 
+func codexEnvironment(home string) []string {
+	if home != "" {
+		return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CODEX_HOME=" + home, "LANG=C.UTF-8", "ZANRYO_CODEX_DIAG_FD=3"}
+	}
+
+	// The historical collector uses the operator's CLI profile. Pass its
+	// operating settings without exposing other Hub integrations to the CLI.
+	keys := []string{
+		"PATH", "HOME", "CODEX_HOME", "TMPDIR", "TMP", "TEMP",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE",
+		"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_TIME", "TZ",
+	}
+	env := []string{"ZANRYO_CODEX_DIAG_FD=3"}
+	for _, key := range keys {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
 func collectCodex(ctx context.Context, binary, home string) (observation Observation, resultErr error) {
 	// The adapter writes one fixed code to fd 3 and marks it close-on-exec.
 	diagRead, diagWrite, err := os.Pipe()
@@ -154,10 +177,7 @@ func collectCodex(ctx context.Context, binary, home string) (observation Observa
 	cmd := exec.CommandContext(ctx, binary, "app-server", "--listen", "stdio://")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.ExtraFiles = []*os.File{diagWrite}
-	cmd.Env = append(os.Environ(), "ZANRYO_CODEX_DIAG_FD=3")
-	if home != "" {
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CODEX_HOME=" + home, "LANG=C.UTF-8", "ZANRYO_CODEX_DIAG_FD=3"}
-	}
+	cmd.Env = codexEnvironment(home)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return Observation{}, errors.New("cannot open codex stdin")

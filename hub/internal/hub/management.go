@@ -25,10 +25,14 @@ type managedDetail struct {
 }
 
 func (s *Service) managedDetail(space, id string) (managedDetail, error) {
+	return s.queryManagedDetail(s.Store.db.QueryRow, space, id)
+}
+
+func (s *Service) queryManagedDetail(queryRow func(string, ...any) *sql.Row, space, id string) (managedDetail, error) {
 	var d managedDetail
 	var interval int
 	var configured, authenticated bool
-	err := s.Store.db.QueryRow(`SELECT src.id,src.label,src.provider,COALESCE(cfg.enabled,1),COALESCE(cfg.interval_minutes,0),src.last_observed,src.last_attempt,src.error,
+	err := queryRow(`SELECT src.id,src.label,src.provider,COALESCE(cfg.enabled,1),COALESCE(cfg.interval_minutes,0),src.last_observed,src.last_attempt,src.error,
       CASE WHEN src.provider='codex' THEN c.identity_alias<>'' ELSE p.enabled=1 END
       FROM sources src JOIN spaces sp ON sp.id=src.space
       LEFT JOIN managed_codex c ON c.space=src.space AND c.source=src.id
@@ -64,14 +68,14 @@ func (s *Service) managedDue(space, id string) bool {
 	if first && !verified {
 		return true
 	}
-	// A failed read is retried every minute during its grace, and a window
-	// whose reset has passed is read again to show the refilled quota.
-	if (!verified && d.LastObserved != "" && s.inGrace(space, id)) || s.resetPassed(space, id) {
-		if tried := s.lastTry(space, id); tried.IsZero() || time.Since(tried) >= retryEvery {
-			return true
-		}
-	}
 	last, err := time.Parse(time.RFC3339Nano, d.LastAttempt)
+	tried := s.lastTry(space, id)
+	// Grace defers recording the attempt. Keep retries on their own cadence
+	// until a read succeeds or publishes the failure after grace.
+	retrying := !verified && d.LastObserved != "" && (s.inGrace(space, id) || tried.After(last))
+	if retrying || s.resetPassed(space, id) {
+		return tried.IsZero() || time.Since(tried) >= retryEvery
+	}
 	return err != nil || time.Since(last) >= time.Duration(d.IntervalMinutes)*time.Minute
 }
 
@@ -81,19 +85,45 @@ func (s *Store) collectionEnabled(space, id string) bool {
 	return errors.Is(err, sql.ErrNoRows) || (err == nil && enabled)
 }
 
+var errManagedNotReady = errors.New("verify quotas before enabling")
+
+func (s *Service) patchManagedSettings(space, id string, enabled *bool, interval *int) (managedDetail, error) {
+	// Let any current notification finish before changing whether this source may send.
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+
+	tx, err := s.Store.db.Begin()
+	if err != nil {
+		return managedDetail{}, err
+	}
+	defer tx.Rollback()
+	current, err := s.queryManagedDetail(tx.QueryRow, space, id)
+	if err != nil {
+		return managedDetail{}, err
+	}
+	if enabled != nil && *enabled && !current.Ready {
+		return managedDetail{}, errManagedNotReady
+	}
+	_, err = tx.Exec(`INSERT INTO managed_source_settings(space,source,enabled,interval_minutes)
+		VALUES(?,?,COALESCE(?,1),COALESCE(?,0))
+		ON CONFLICT(space,source) DO UPDATE SET enabled=COALESCE(?,managed_source_settings.enabled),
+		interval_minutes=COALESCE(?,managed_source_settings.interval_minutes)`, space, id, enabled, interval, enabled, interval)
+	if err != nil {
+		return managedDetail{}, err
+	}
+	d, err := s.queryManagedDetail(tx.QueryRow, space, id)
+	if err != nil {
+		return managedDetail{}, err
+	}
+	return d, tx.Commit()
+}
+
 func (s *Service) managementRoutes(mux *http.ServeMux) {
 	detail := func(w http.ResponseWriter, r *http.Request) {
 		space := r.Context().Value(contextKey{}).(string)
 		id := r.PathValue("id")
-		d, err := s.managedDetail(space, id)
-		if err != nil {
-			status := 500
-			if errors.Is(err, sql.ErrNoRows) {
-				status = 404
-			}
-			http.Error(w, "managed source unavailable", status)
-			return
-		}
+		var d managedDetail
+		var err error
 		if r.Method == http.MethodPatch {
 			var input struct {
 				Enabled  *bool `json:"enabled"`
@@ -105,26 +135,22 @@ func (s *Service) managementRoutes(mux *http.ServeMux) {
 				http.Error(w, "invalid collection settings", 400)
 				return
 			}
-			if input.Enabled != nil && *input.Enabled && !d.Ready {
-				http.Error(w, "verify quotas before enabling", 409)
-				return
-			}
-			enabled := s.Store.collectionEnabled(space, id)
-			interval := d.IntervalMinutes
-			if input.Enabled != nil {
-				enabled = *input.Enabled
-			}
-			if input.Interval != nil {
-				interval = *input.Interval
-			}
-			// Return only once any currently sending notification has completed.
-			s.notifyMu.Lock()
-			_, err = s.Store.db.Exec(`INSERT INTO managed_source_settings(space,source,enabled,interval_minutes) VALUES(?,?,?,?) ON CONFLICT(space,source) DO UPDATE SET enabled=excluded.enabled,interval_minutes=excluded.interval_minutes`, space, id, enabled, interval)
-			s.notifyMu.Unlock()
-			if err != nil {
+			d, err = s.patchManagedSettings(space, id, input.Enabled, input.Interval)
+		} else {
+			d, err = s.managedDetail(space, id)
+		}
+		if err != nil {
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				http.Error(w, "managed source unavailable", 404)
+			case errors.Is(err, errManagedNotReady):
+				http.Error(w, errManagedNotReady.Error(), 409)
+			case r.Method == http.MethodPatch:
 				http.Error(w, "cannot save collection settings", 500)
-				return
+			default:
+				http.Error(w, "managed source unavailable", 500)
 			}
+			return
 		}
 		if r.Method == http.MethodPost {
 			s.deviceMu.Lock()
@@ -164,11 +190,11 @@ func (s *Service) managementRoutes(mux *http.ServeMux) {
 					}
 				}
 			}
-		}
-		d, err = s.managedDetail(space, id)
-		if err != nil {
-			http.Error(w, "source unavailable", 503)
-			return
+			d, err = s.managedDetail(space, id)
+			if err != nil {
+				http.Error(w, "source unavailable", 503)
+				return
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

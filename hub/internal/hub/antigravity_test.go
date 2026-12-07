@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -172,7 +173,7 @@ func TestRunAgyStopsDescendantsAfterLeaderExit(t *testing.T) {
 				data, err := os.ReadFile(stat)
 				// A killed orphan can remain a zombie until the host reaps it.
 				_, state, found := strings.Cut(string(data), ") ")
-				if os.IsNotExist(err) || found && strings.HasPrefix(state, "Z ") {
+				if os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) || found && strings.HasPrefix(state, "Z ") {
 					break
 				}
 				if err != nil || time.Now().After(deadline) {

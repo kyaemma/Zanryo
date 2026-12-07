@@ -573,6 +573,12 @@ func TestAlertNewCycleAndRecovery(t *testing.T) {
 	if w := handlerCall(h, "POST", "/v1/observations", key, o); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
+	// An expired client reading may still be displayed during reset grace, but
+	// neither its ingest nor the retry loop should notify on this quota window.
+	svc.retryAlerts(context.Background())
+	if calls.Load() != 0 {
+		t.Fatal("expired client quota window alerted during reset grace")
+	}
 	o.ID = "new"
 	o.ObservedAt = now
 	o.Windows[0].ResetsAt = &newReset

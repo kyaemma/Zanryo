@@ -1,6 +1,6 @@
 # Zanryo Hub
 
-A standalone Go + SQLite service with no web UI. Each Zanryo access key opens a private space; it is separate from provider credentials. Desktop can manage the Hub's provider CLIs, sign-in, collection and alerts.
+A standalone Go + SQLite service for Linux, with no web UI. Each Zanryo access key opens a private space; it is separate from provider credentials. Desktop can manage the Hub's provider CLIs, sign-in, collection and alerts.
 
 - Setup and use: [English](../docs/en/guide.md#install-the-hub) · [Français](../docs/fr/guide.md#installer-le-hub)
 - Remote access and optional Accord cards: [English](../docs/en/hub-deployment.md) · [Français](../docs/fr/hub-deployment.md)
@@ -26,7 +26,7 @@ Hub Go + SQLite autonome. Une clé Zanryo ouvre **un espace privé de quotas** :
 
 ## Démarrer et créer une clé
 
-Go 1.26.8 ou compatible :
+Sous Linux, utilisez Go 1.26.8 ou une version compatible :
 
 ```sh
 cd hub
@@ -94,7 +94,7 @@ La commande locale crée une source vide et affiche son `codex_home` privé pour
 
 Une source Codex gérée peut aussi être créée et authentifiée par l’API décrite ci-dessous. Le serveur lance un `app-server` éphémère pour chaque source active à sa cadence. Il utilise la CLI configurée avec `HUB_CODEX_BINARY` si elle est disponible, ou la CLI préparée par le Hub. Chaque processus géré utilise son propre `HOME` et `CODEX_HOME`. La révocation d’une clé suspend les collectes de son espace et conserve les fichiers et l’historique. Après un redémarrage, les mesures restent périmées jusqu’à une collecte réussie. Si l’identité vérifiée change, créez une autre source pour le nouveau compte.
 
-La collecte historique `HUB_CODEX_ENABLED` décrite ci-dessous reste indépendante. Ne lui attribuez pas l'ID d'une source gérée dans le même espace ; en cas de conflit, les deux collectes sont suspendues pour cette source. Ne pointez pas le `CODEX_HOME` hérité vers un répertoire géré. Les alertes héritées restent limitées à `HUB_ALERT_SPACE` et peuvent notifier ses sources gérées.
+La collecte historique `HUB_CODEX_ENABLED` décrite ci-dessous reste indépendante. Ne lui attribuez pas l'ID d'une source gérée dans le même espace ; en cas de conflit, les deux collectes sont suspendues pour cette source. Ne pointez pas le `CODEX_HOME` hérité vers un répertoire géré. Le processus historique reçoit uniquement les variables nécessaires à ses chemins, sa session, sa locale, son proxy et ses certificats. Les variables de configuration et d’alerte du Hub restent dans le Hub. Les alertes héritées restent limitées à `HUB_ALERT_SPACE` et peuvent notifier ses sources gérées.
 
 ### Collecteur historique
 
@@ -106,7 +106,7 @@ Pour le collecteur historique en Docker, le fichier facultatif `compose.codex.ya
 
 Toutes les requêtes de données utilisent la clé Bearer ; aucun identifiant d'espace fourni par le client n'est accepté comme autorité. Les données suivantes sont limitées à l'espace de cette clé :
 
-- `GET /v1/sources` (ou `/v1/providers`) : sources, libellés, provenance, dernier essai et erreur.
+- `GET /v1/sources` (ou `/v1/providers`) : sources, libellés, provenance, dernier essai et erreur. Une réponse authentifiée annonce avec `Zanryo-Observation-Unknown-Duration: 1` que les observations Claude, Antigravity et Grok peuvent omettre la durée d’une fenêtre.
 - `GET /v1/latest?source=<id>` : dernières mesures et statut `ok`/`stale`. Le filtre `source` est facultatif et ne peut accéder qu'à cet espace. Une fenêtre absente d'une observation ultérieure, une erreur de collecte ou une valeur trop ancienne deviennent périmées. Pour une source gérée par le Hub qui a déjà fourni des mesures, une lecture planifiée en échec est relancée chaque minute et la dernière mesure reste affichée : la source n'est déclarée périmée, avec son erreur, qu'après cinq minutes sans retour. Une fenêtre dont la réinitialisation est passée est relue dans la minute.
 - `GET /v1/history?source=<id>&limit=100` : historique, maximum 500 ; le filtre est facultatif.
 - `DELETE /v1/sources/<id>` : supprime une source de l’espace, son historique, ses réglages et ses reçus d’événements ; pour une source gérée par le Hub, aussi son profil privé (la session fournisseur). Répond `409` pendant une connexion, une lecture ou pour une source configurée par l’opérateur. Une source encore synchronisée par un Desktop réapparaît à son prochain envoi.
@@ -155,7 +155,7 @@ Le Hub propose aussi `POST /v1/alert-settings/test` pour envoyer un message fixe
 
 Les alertes client indiquent leur origine rapportée ; le Hub ne vérifie pas qu'une source client et une source Hub représentent le même compte. Les événements seuil et épuisement sont distincts, y compris en texte et sur Telegram. Une première mesure à 100 % produit seulement un épuisement. Une récupération exige une mesure fraîche sous le seuil ; le réarmement de période exige une échéance antérieure dépassée à la date de mesure et un avancement significatif du reset, pas son simple arrondi. Voir le contrat détaillé ci-dessous. L'identité de destination utilisée pour la déduplication est un HMAC.
 
-Les 429 utilisent `Retry-After` et un backoff exponentiel borné ; ils ne consomment pas les trois tentatives prévues pour les résultats incertains. Les cooldowns sont persistants. Le Hub réessaie périodiquement tant que l'observation est fraîche ; en cas de timeout après réception, il attend six heures et limite les tentatives incertaines à trois par transition. Les webhooks ne garantissent pas une livraison exactement une fois. Ne surveillez pas la même source avec des alertes actives sur plusieurs appareils si les doublons sont indésirables.
+Les 429 utilisent `Retry-After` et un backoff exponentiel borné, avec un cooldown persistant. En mode texte, le Hub réessaie tant que la mesure est fraîche. Un résultat incertain impose six heures d’attente, avec trois tentatives au maximum par transition. En mode image, le Hub dépose une pièce jointe puis convertit ce même message en Components V2. Une édition incomplète préserve la pièce jointe déjà acceptée. Une création incertaine épuise le budget de la transition, tandis qu’un 429 de création confirmé autorise un nouvel essai. Les webhooks ne garantissent pas une livraison exactement une fois. Ne surveillez pas la même source avec des alertes actives sur plusieurs appareils si les doublons sont indésirables.
 
 Autres variables : `HUB_LISTEN`, `HUB_DB`, `HUB_INTERVAL` (15m, entre 5m et 24h), `HUB_TIMEOUT` (20s, 1–60s), `HUB_RETENTION` (2160h, 24h–87600h). `HUB_TOKEN` de l'ancien prototype est refusé. Pas de TLS intégré : voir [déploiement](../docs/fr/hub-deployment.md) pour LAN, Nginx, Caddy et GoProxify. Pour tester avec une session Codex réelle déjà authentifiée, `HUB_LIVE_TEST=1 go test -run '^TestLiveCodexToPrivateAPI$' -count=1 -v ./internal/hub` ; ce test utilise une base temporaire et un transport d'alerte factice.
 

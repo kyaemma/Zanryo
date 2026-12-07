@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,5 +188,65 @@ func TestDeletedManagedSourceIsNotRecreatedByLateFailure(t *testing.T) {
 	sources, err := s.Sources(space)
 	if err != nil || len(sources) != 0 {
 		t.Fatalf("late failure recreated deleted source: count=%d err=%v", len(sources), err)
+	}
+}
+
+func TestRemoveSourcePreservesRevokedSpace(t *testing.T) {
+	store := newStore(t)
+	space, _ := newKey(t, store)
+	other, _ := newKey(t, store)
+	const id = "same-source"
+	c := Config{CodexDataDir: filepath.Join(t.TempDir(), "profiles")}
+	prepare := func(space string) (sourceDeletionTarget, string) {
+		t.Helper()
+		home, err := store.CreateManagedSource(c, space, id, "Synthetic")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "fixture"), []byte("synthetic profile"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		fixture := input("fixture", id, "codex", now, 35)
+		ms, err := fixture.Measurements(now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.SaveObservation(space, id, fixture.Label, fixture.Provider, "hub", fixture.ID, now, ms, []byte("fixture-digest"), time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		target, err := readSourceDeletionTarget(store.db.QueryRow, space, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return target, home
+	}
+	target, home := prepare(space)
+	otherTarget, otherHome := prepare(other)
+
+	// The initial target lookup was allowed. The transaction must still check
+	// the space state before mutating either SQLite or the profile directory.
+	if err := store.Revoke(space); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.removeSource(space, id, target, home); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("delete on revoked space: %v", err)
+	}
+	if err := store.removeSource(other, id, otherTarget, otherHome); err != nil {
+		t.Fatalf("delete on independent active space: %v", err)
+	}
+	if _, err := os.Stat(otherHome); !os.IsNotExist(err) {
+		t.Fatalf("active profile still present: %v", err)
+	}
+	history, err := store.History(space, id, 100)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("revoked history not preserved: %d rows, %v", len(history), err)
+	}
+	var homeID string
+	if err := store.db.QueryRow("SELECT home_id FROM managed_codex WHERE space=? AND source=?", space, id).Scan(&homeID); err != nil || homeID != target.codexHome.String {
+		t.Fatalf("revoked profile reference not preserved: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "fixture")); err != nil || string(data) != "synthetic profile" {
+		t.Fatalf("revoked profile files not preserved: %v", err)
 	}
 }

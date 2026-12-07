@@ -30,3 +30,17 @@ A portable configuration export excludes secrets and history; it is different fr
 ## License
 
 Original code: **AGPL-3.0-only**, under the repository [LICENSE](../LICENSE). Third-party dependencies and assets retain their own terms; see [third-party notices and artwork policy](../THIRD_PARTY_NOTICES.md).
+
+## Local data and rollback
+
+Desktop keeps application data in `zanryo-v1.json`. Back up this file and its optional
+`zanryo-v1.json.hub-scope` sidecar together before switching versions. The sidecar holds a
+fingerprint of the Hub destination and a digest of the JSON. It lets Desktop resume a queue
+only for the verified destination. An older Desktop can open and write the v1 JSON. When an
+older build changes that file, a stale sidecar is ignored. If no destination can be verified,
+re-entering a Hub key leaves the local history available and discards the old queue.
+
+The initial Bug Hunt validation build wrote `hub_scope` inside the JSON. The new Desktop reads
+that format and moves the fingerprint out of the v1 file on its next successful save.
+Older Linux builds that use only the kernel keyring may ask you to enter credentials again
+if you saved them in Secret Service.

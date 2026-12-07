@@ -38,6 +38,14 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn open_regular(path: &Path) -> Option<fs::File> {
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
 pub struct Storage {
     pub path: PathBuf,
 }
@@ -73,8 +81,7 @@ impl Storage {
 
     fn scope_file(&self) -> Option<ScopeFile> {
         let mut bytes = Vec::new();
-        fs::File::open(self.scope_path())
-            .ok()?
+        open_regular(&self.scope_path())?
             .take(1025)
             .read_to_end(&mut bytes)
             .ok()?;
@@ -91,8 +98,7 @@ impl Storage {
         if let Some(hub_scope) = &data.hub_scope {
             let previous = self.scope_file().and_then(|scope_file| {
                 let mut previous_bytes = Vec::new();
-                fs::File::open(&self.path)
-                    .ok()?
+                open_regular(&self.path)?
                     .take(MAX_DATA_BYTES + 1)
                     .read_to_end(&mut previous_bytes)
                     .ok()?;

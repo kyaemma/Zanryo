@@ -39,7 +39,7 @@ bun run tauri dev
 
 Pour construire l’installeur Windows GPUI et le paquet Desktop, suivez le [guide de construction de l’installeur](../../installer/README.md#build).
 
-Windows est la plateforme Desktop testée. Linux implémente une mini-fenêtre via StatusNotifierItem, avec un repli vers le menu seul lorsqu’aucun hôte compatible n’est disponible. Cela ne garantit pas le fonctionnement dans tous les environnements de bureau ou sous toutes les configurations Wayland. Une clé Hub mémorisée sous Linux peut ne pas survivre à une déconnexion ou un redémarrage. macOS n’est pas pris en charge.
+Windows est la plateforme Desktop testée. Linux implémente une mini-fenêtre via StatusNotifierItem, avec un repli vers le menu seul lorsqu’aucun hôte compatible n’est disponible. Cela ne garantit pas le fonctionnement dans tous les environnements de bureau ou sous toutes les configurations Wayland. Sous Linux, la mémorisation nécessite un service Secret Service de bureau déverrouillé, avec une collection par défaut persistante, par exemple GNOME Keyring ou KWallet. macOS n’est pas pris en charge.
 
 Au premier lancement, choisissez **Zanryo Lite** ou **Zanryo Complete**, ou **Passer pour l’instant** pour décider plus tard.
 
@@ -197,7 +197,7 @@ Quand des mesures locales attendent d’être envoyées à un Hub injoignable, u
 - Il n’y a pas de cloud Zanryo. Vos données restent sur votre ordinateur et sur le Hub que vous hébergez.
 - Les fichiers de session des fournisseurs ne sont jamais copiés de Desktop vers le Hub. Le code navigateur à usage unique de Claude ou Antigravity est transmis à la CLI qui attend sur le Hub et gardé en mémoire seulement.
 - Les identités de compte sont conservées sous forme d’empreintes ou d’alias, jamais d’adresses e-mail.
-- Desktop garde votre clé Hub et vos destinations d’alerte locales dans le Gestionnaire d’identification Windows ou le trousseau du noyau Linux, ou en mémoire seulement si vous le choisissez.
+- Desktop garde votre clé Hub et vos destinations d’alerte locales mémorisées dans le Gestionnaire d’identification Windows ou la collection persistante par défaut du service Secret Service de bureau sous Linux. Si le coffre Linux est absent ou verrouillé, configurez-le ou déverrouillez-le avant de réessayer. Vous pouvez aussi désactiver la mémorisation pour garder la valeur en mémoire jusqu’à la fermeture de Desktop. Les entrées des anciennes versions Linux restent accessibles tant qu’elles figurent dans le trousseau du noyau. Enregistrez-les de nouveau dans le coffre persistant avant un redémarrage.
 - Toutes les routes de données du Hub exigent votre clé, même sur localhost. Seul `/health` est ouvert.
 - Les destinations d’alerte enregistrées sur le Hub par l’application ou l’API sont chiffrées en AES-GCM. Gardez les sauvegardes de la base et de la clé privées et séparées. Les destinations définies par variables d’environnement ne sont pas plus privées que l’hôte.
 - Le Hub n’a **pas de TLS intégré**. N’exposez jamais son port HTTP brut sur Internet.

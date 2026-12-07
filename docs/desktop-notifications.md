@@ -18,7 +18,7 @@ Les `429` suspendent le canal pour le délai fournisseur, partagé entre tests e
 
 ## Secrets et transport
 
-Le formulaire propose le coffre système ou une destination temporaire en mémoire. Sous Windows, le coffre est le Gestionnaire d’informations d’identification. L’échec du coffre reste visible, sans repli en clair. Chaque remplacement utilise un nouveau slot aléatoire ; le précédent est supprimé après l’écriture atomique. Une suppression de coffre échouée produit un avertissement et le slot n’est plus référencé.
+Le formulaire propose le coffre système ou une destination temporaire en mémoire. Sous Windows, le coffre est le Gestionnaire d’informations d’identification. Sous Linux, la collection par défaut de Secret Service doit être disponible, persistante et déverrouillée. Les anciennes références keyutils restent lisibles tant que leurs entrées existent dans le trousseau du noyau. L’échec du coffre reste visible, sans repli en clair. Chaque remplacement utilise un nouveau slot aléatoire ; le précédent est supprimé après l’écriture atomique. Une suppression de coffre échouée produit un avertissement et le slot n’est plus référencé.
 
 L’adresse du webhook, le jeton Telegram et le chat ne sont jamais renvoyés au frontend. Les champs de saisie sont vidés à la soumission, à l’annulation, au changement d’écran et d’espace Hub. Les secrets Rust sont enveloppés dans `Zeroizing` ou effacés à la libération de l’entrée IPC. Aucun secret ni réponse fournisseur brute n’est journalisé, inclus dans un toast, le snapshot ou l’export de configuration. Les préférences locales de notifications sont privées au fichier applicatif et exclues de l’export V1. Un import confirmé retire les destinations locales et désactive la veille.
 

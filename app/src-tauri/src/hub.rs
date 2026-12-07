@@ -129,6 +129,8 @@ pub struct Remote {
     pub latest: Vec<RemoteWindow>,
     pub checked_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
+    #[serde(skip)]
+    pub accepts_unknown_duration: bool,
 }
 #[derive(Deserialize)]
 struct Receipt {
@@ -757,6 +759,19 @@ impl Hub {
         expected: u16,
         cancel: &CancellationToken,
     ) -> Result<T> {
+        self.request_with_capability(key, method, path, body, expected, cancel)
+            .await
+            .map(|(value, _)| value)
+    }
+    async fn request_with_capability<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        expected: u16,
+        cancel: &CancellationToken,
+    ) -> Result<(T, bool)> {
         if !valid_key(key) {
             return Err("Clé Hub absente ou invalide (zry_…).".into());
         }
@@ -827,6 +842,10 @@ impl Hub {
                 }
                 _ => return Err("Hub : erreur serveur temporaire.".into()),
             }
+            let accepts_unknown_duration = response
+                .headers()
+                .get("Zanryo-Observation-Unknown-Duration")
+                .is_some_and(|value| value == "1");
             let mut bytes = Vec::new();
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
@@ -837,6 +856,7 @@ impl Hub {
                 bytes.extend_from_slice(&chunk);
             }
             serde_json::from_slice(&bytes)
+                .map(|value| (value, accepts_unknown_duration))
                 .map_err(|_| "Réponse Hub incompatible avec le contrat attendu.".into())
         };
         tokio::select! { _ = cancel.cancelled() => Err("Requête Hub annulée.".into()), result = work => result }
@@ -1098,8 +1118,8 @@ impl Hub {
     }
     pub async fn read(&self, key: &str, cancel: &CancellationToken) -> Result<Remote> {
         // Success is authenticated data access, never /health.
-        let sources = self
-            .request(key, Method::GET, "/v1/sources", None, 200, cancel)
+        let (sources, accepts_unknown_duration) = self
+            .request_with_capability(key, Method::GET, "/v1/sources", None, 200, cancel)
             .await?;
         let latest: Vec<RemoteWindow> = self
             .request(key, Method::GET, "/v1/latest", None, 200, cancel)
@@ -1116,6 +1136,7 @@ impl Hub {
             latest,
             checked_at: Some(Utc::now()),
             error: None,
+            accepts_unknown_duration,
         })
     }
     /// Read-only history of one Hub source. Points are sorted oldest first; values outside 0–100 and

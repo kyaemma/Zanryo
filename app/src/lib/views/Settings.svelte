@@ -42,11 +42,12 @@
 
   const saveCollect = (event: SubmitEvent) => {
     event.preventDefault();
-    return app.saveConfig(
+    return app.changeConfig(
       'collect',
-      (config) => {
-        config.interval_minutes = interval;
-        config.timeout_seconds = timeout;
+      {
+        kind: 'collection',
+        interval_minutes: interval !== savedInterval ? interval : undefined,
+        timeout_seconds: timeout !== savedTimeout ? timeout : undefined,
       },
       tr('Collecte enregistrée.', 'Collection saved.'),
     );

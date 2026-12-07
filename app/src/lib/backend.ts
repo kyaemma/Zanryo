@@ -30,6 +30,14 @@ export interface Config {
   sources: Source[];
   hub: HubConfig;
 }
+export type ConfigChange =
+  | ({ kind: 'collection' } & Partial<Pick<Config, 'interval_minutes' | 'timeout_seconds'>>)
+  | ({ kind: 'hub' } & Partial<HubConfig>)
+  | { kind: 'add_source'; source: Source; hub_context_revision?: number }
+  | { kind: 'remove_source'; id: string }
+  | { kind: 'source_enabled'; id: string; enabled: boolean }
+  | { kind: 'source_profile'; id: string; binary?: string; profile?: string }
+  | { kind: 'source_link'; id: string; hub_source_id: string | null; hub_context_revision: number };
 export interface QuotaWindow {
   bucket: string;
   window: string;
@@ -105,6 +113,7 @@ export interface UiState {
 /** Nom d’affichage local d’une source du Hub, limité à la destination Hub courante. Le Hub n’est pas renommé. */
 export interface HubAlias { source_id: string; label: string }
 export interface Snapshot {
+  snapshot_revision: number;
   config: Config;
   sources: SourceView[];
   history_count: number;
@@ -181,6 +190,7 @@ export interface NotificationSettings {
   discord: NotificationDestination;
   telegram: NotificationDestination;
 }
+export type LocalNotificationPatch = Partial<Pick<NotificationSettings, 'enabled' | 'threshold' | 'recovery'>>;
 export interface NotificationInput { channel: NotificationChannel; webhook?: string; token?: string; chat_id?: string; remember: boolean }
 
 /** Errors reject with a sanitized French string; refresh errors also appear on SourceView. */
@@ -197,7 +207,7 @@ export const backend = {
   createHubProviderSource: (id: string, label: string, provider: ProviderId, contextRevision?: number) => invoke<HubProviderSource>('create_hub_provider_source', { id, label, provider, contextRevision }),
   hubProviderSource: (id: string, test = false) => invoke<HubProviderSource>('get_hub_provider_source', { id, test }),
   snapshot: () => invoke<Snapshot>('get_snapshot'),
-  saveConfig: (config: Config) => invoke<Snapshot>('save_config', { config }),
+  changeConfig: (change: ConfigChange, snapshotRevision: number) => invoke<Snapshot>('save_config', { change, snapshotRevision }),
   refresh: (sourceId: string) => invoke<Snapshot>('refresh_source', { sourceId }),
   /** Renomme une source locale sans toucher à son identité, son historique ni sa collecte. */
   renameSource: (sourceId: string, label: string) => invoke<Snapshot>('rename_source', { sourceId, label }),
@@ -222,12 +232,12 @@ export const backend = {
   getHubCodexLogin: (id: string, contextRevision?: number) => invoke<HubLoginState>('get_hub_codex_login', { id, contextRevision }),
   cancelHubCodexLogin: (id: string, contextRevision?: number) => invoke<HubLoginState>('cancel_hub_codex_login', { id, contextRevision }),
   /** Supprime une source du Hub (historique, réglages, profil d’une source gérée), puis relit le Hub. */
-  deleteHubSource: (id: string) => invoke<Snapshot>('delete_hub_source', { id }),
+  deleteHubSource: (id: string, contextRevision: number) => invoke<Snapshot>('delete_hub_source', { id, contextRevision }),
   getHubAlertSettings: () => invoke<HubAlertSettings>('get_hub_alert_settings'),
   patchHubAlertSettings: (patch: HubAlertPatch) => invoke<HubAlertSettings>('patch_hub_alert_settings', { patch }),
   /** Explicit test only. No automatic retry, even after a timeout. */
   testHubAlert: (channel: NotificationChannel) => invoke<Delivery>('test_hub_alert', { channel }),
-  saveNotifications: (enabled: boolean, threshold: number, recovery: boolean) => invoke<Snapshot>('save_notifications', { enabled, threshold, recovery }),
+  saveNotifications: (patch: LocalNotificationPatch, snapshotRevision: number) => invoke<Snapshot>('save_notifications', { ...patch, snapshotRevision }),
   setSourceAlertRule: (sourceId: string, rule: SourceAlertRule | null) => invoke<Snapshot>('set_source_alert_rule', { sourceId, rule }),
   localActivity: () => invoke<Activity>('get_local_activity'),
   hubActivity: () => invoke<Activity>('get_hub_activity'),

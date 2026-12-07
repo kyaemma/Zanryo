@@ -13,8 +13,15 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+const HUB_POLL_SECONDS: i64 = 60;
+const PENDING_LIMIT: usize = 100;
+const UNKNOWN_DURATION_SYNC_WAIT: &str =
+    "Ce Hub n’accepte pas les fenêtres de durée inconnue ; envoi en attente.";
+
 pub struct State {
     pub data: Data,
+    snapshot_revision: u64,
+    config_replacement_revision: u64,
     pub collecting: HashSet<String>,
     pub key: Option<Zeroizing<String>>,
     pub key_persisted: bool,
@@ -69,6 +76,8 @@ pub struct UiView {
 }
 #[derive(Serialize)]
 pub struct Snapshot {
+    /// Captured under the state mutex. IPC responses can reach a window in a different order.
+    pub snapshot_revision: u64,
     pub config: Config,
     pub sources: Vec<SourceView>,
     pub history_count: usize,
@@ -161,6 +170,8 @@ impl Runtime {
             notification_endpoint: None,
             state: Mutex::new(State {
                 data,
+                snapshot_revision: 0,
+                config_replacement_revision: 0,
                 collecting: HashSet::new(),
                 key,
                 key_persisted,
@@ -207,24 +218,23 @@ impl Runtime {
         hub::scope(&s.data.identity_salt, &s.data.config.hub, key).ok()
     }
     pub async fn snapshot(&self) -> Snapshot {
-        let s = self.state.lock().await;
+        let mut s = self.state.lock().await;
         let mut remote = s.remote.clone();
         let now = Utc::now();
-        for w in &mut remote.latest {
-            if reset_expired(w.resets_at, w.collected_at, now)
-                || !s.data.config.hub.enabled
-                || remote.error.is_some()
-                || remote.checked_at.is_none_or(|at| {
-                    now - at
-                        > chrono::Duration::minutes(i64::from(s.data.config.interval_minutes) * 2)
-                })
-                || now - w.collected_at
-                    > chrono::Duration::minutes(i64::from(s.data.config.interval_minutes) * 2)
-            {
+        // The Hub knows the source cadence and its reset grace. Only age the local cache.
+        if !s.data.config.hub.enabled
+            || remote.error.is_some()
+            || remote
+                .checked_at
+                .is_none_or(|at| now - at > chrono::Duration::seconds(2 * HUB_POLL_SECONDS))
+        {
+            for w in &mut remote.latest {
                 w.status = "stale".into();
             }
         }
+        s.snapshot_revision += 1;
         Snapshot {
+            snapshot_revision: s.snapshot_revision,
             config: s.data.config.clone(),
             sources: s
                 .data
@@ -253,7 +263,13 @@ impl Runtime {
             history_count: s.data.history.len(),
             pending_count: s.data.pending.len(),
             blocked_count: s.data.pending.iter().filter(|p| p.blocked).count(),
-            sync_error: s.data.pending.iter().rev().find_map(|p| p.error.clone()),
+            sync_error: if s.data.pending.len() >= PENDING_LIMIT {
+                Some(format!(
+                    "File de sync pleine ({PENDING_LIMIT}) ; les nouvelles mesures restent uniquement locales."
+                ))
+            } else {
+                s.data.pending.iter().rev().find_map(|p| p.error.clone())
+            },
             remote,
             hub_aliases: Self::scope_of(&s)
                 .map(|scope| {
@@ -287,9 +303,30 @@ impl Runtime {
                 .view(&s.data.notifications, s.notification_busy),
         }
     }
-    pub async fn save_config(&self, mut config: Config) -> Result<()> {
-        config.validate()?;
+    fn check_config_snapshot(s: &State, snapshot_revision: u64) -> Result<()> {
+        if snapshot_revision < s.config_replacement_revision {
+            return Err(
+                "Configuration remplacée depuis l’ouverture de ce réglage ; réessayez.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn change_config(&self, change: ConfigChange, snapshot_revision: u64) -> Result<()> {
         let mut s = self.state.lock().await;
+        Self::check_config_snapshot(&s, snapshot_revision)?;
+        let mut config = s.data.config.clone();
+        change.apply(&mut config, s.hub_context_revision)?;
+        self.save_config_locked(&mut s, config)
+    }
+    #[cfg(test)]
+    #[allow(dead_code)] // Integration fixtures may replace the whole configuration.
+    pub async fn save_config(&self, config: Config) -> Result<()> {
+        let mut s = self.state.lock().await;
+        self.save_config_locked(&mut s, config)
+    }
+    fn save_config_locked(&self, s: &mut State, mut config: Config) -> Result<()> {
+        config.validate()?;
         let changed_destination = s.data.config.hub.url != config.hub.url;
         let changed_context = changed_destination
             || s.data.config.hub.enabled != config.hub.enabled
@@ -341,9 +378,10 @@ impl Runtime {
         if changed_destination {
             next.pending.clear();
             next.credential_ref = None;
+            next.hub_scope = None;
         }
         next.config = config;
-        self.commit(&mut s, next)?;
+        self.commit(s, next)?;
         s.hub_revision += 1;
         if changed_context {
             s.hub_context_revision += 1;
@@ -403,15 +441,26 @@ impl Runtime {
         }
         let old_credential = s.data.credential_ref.clone();
         let mut next = s.data.clone();
-        next.pending.clear();
         next.credential_ref = None;
-        let changed_context =
-            s.key.as_ref().map(|key| key.as_str()) != (!key.is_empty()).then_some(key.as_str());
-        if changed_context {
+        let active_key = s.key.as_deref().map(String::as_str);
+        let incoming_key = (!key.is_empty()).then_some(key.as_str());
+        let incoming_scope = incoming_key
+            .and_then(|key| hub::scope(&next.identity_salt, &next.config.hub, key).ok());
+        let changed_context = active_key != incoming_key;
+        // A temporary key is absent after restart. Its old queue may be resumed only if the
+        // new key and URL match the persisted fingerprint. Legacy files without one stay safe.
+        let same_destination = incoming_key.is_some()
+            && (!changed_context
+                || active_key.is_none()
+                    && incoming_scope.is_some()
+                    && incoming_scope == next.hub_scope);
+        if !same_destination {
+            next.pending.clear();
             for source in &mut next.config.sources {
                 source.hub_source_id = None;
             }
         }
+        next.hub_scope = incoming_scope;
         // Random slots make key replacement crash-safe: JSON only references the committed key.
         if remember && !key.is_empty() {
             if next.config.hub.url.is_empty() {
@@ -439,12 +488,12 @@ impl Runtime {
         {
             s.secret_warning = Some(e);
         }
-        s.hub_revision += 1;
         if changed_context {
+            s.hub_revision += 1;
             s.hub_context_revision += 1;
+            s.last_hub_attempt = None;
+            s.remote = Remote::default();
         }
-        s.last_hub_attempt = None;
-        s.remote = Remote::default();
         self.emit();
         Ok(())
     }
@@ -470,9 +519,12 @@ impl Runtime {
         next.pending.clear();
         next.hub_aliases.clear();
         next.credential_ref = None;
+        next.hub_scope = None;
         next.notifications = Default::default();
         next.activity = Default::default();
         self.commit(&mut s, next)?;
+        // Only snapshots captured after this replacement may edit the imported configuration.
+        s.config_replacement_revision = s.snapshot_revision + 1;
         s.key = None;
         s.key_persisted = false;
         s.remote = Remote::default();
@@ -534,23 +586,69 @@ impl Runtime {
         next.config.sources[index].label = label.into();
         self.commit(&mut s, next)
     }
-    /// Local display alias for a Hub source; `None` (or the original label) restores the original.
-    /// The Hub itself is never renamed and other devices keep seeing its own label.
-    /// Après suppression d’une source sur le Hub : son nom local et les liens « même compte » disparaissent.
-    pub async fn forget_hub_source(&self, source_id: &str) -> Result<()> {
-        let mut s = self.state.lock().await;
-        let mut next = s.data.clone();
-        next.hub_aliases.retain(|a| a.source_id != source_id);
-        for source in &mut next.config.sources {
-            if source.hub_source_id.as_deref() == Some(source_id) {
-                source.hub_source_id = None;
+    pub async fn delete_hub_source(&self, source_id: &str, expected: u64) -> Result<()> {
+        let (hub, key, scope) = {
+            let s = self.state.lock().await;
+            if self.cancel.is_cancelled() || expected != s.hub_context_revision {
+                return Err(
+                    "Configuration Hub modifiée pendant la requête ; résultat ignoré.".into(),
+                );
             }
+            if s.read_only {
+                return Err("Stockage en lecture seule ; suppression refusée.".into());
+            }
+            if !s.data.config.hub.enabled {
+                return Err("Connexion Hub désactivée.".into());
+            }
+            let key = s.key.clone().ok_or("Clé Hub requise.")?;
+            let scope = hub::scope(&s.data.identity_salt, &s.data.config.hub, &key)?;
+            (
+                Hub::new(&s.data.config.hub, s.data.config.timeout_seconds)?,
+                key,
+                scope,
+            )
+        };
+        hub.delete_source(&key, source_id, &self.cancel).await?;
+
+        let mut s = self.state.lock().await;
+        let same_destination = s
+            .key
+            .as_ref()
+            .and_then(|current_key| {
+                hub::scope(&s.data.identity_salt, &s.data.config.hub, current_key).ok()
+            })
+            .as_deref()
+            == Some(scope.as_str());
+        // The server already deleted this source. Adopt these local removals in memory even if
+        // the disk is unavailable, so the next successful commit cannot write them back.
+        let previous_alias_count = s.data.hub_aliases.len();
+        s.data
+            .hub_aliases
+            .retain(|a| a.scope != scope || a.source_id != source_id);
+        let mut local_cleanup = s.data.hub_aliases.len() != previous_alias_count;
+        if same_destination {
+            for source in &mut s.data.config.sources {
+                if source.hub_source_id.as_deref() == Some(source_id) {
+                    source.hub_source_id = None;
+                    local_cleanup = true;
+                }
+            }
+            s.remote.sources.retain(|source| source.id != source_id);
+            s.remote.latest.retain(|window| window.source != source_id);
+            // Reject reads begun before the DELETE and let the normal poll refresh the cache.
+            s.hub_revision += 1;
+            s.last_hub_attempt = None;
         }
-        if next.hub_aliases == s.data.hub_aliases && next.config.sources == s.data.config.sources {
-            return Ok(());
+        if local_cleanup {
+            let next = s.data.clone();
+            // The error is shown through storage_error. A failed write does not repeat the DELETE.
+            let _ = self.commit(&mut s, next);
         }
-        self.commit(&mut s, next)
+        self.emit();
+        Ok(())
     }
+    /// Local display alias for a Hub source; None (or the original label) restores the original.
+    /// The Hub itself is never renamed and other devices keep seeing its own label.
     pub async fn set_hub_alias(&self, source_id: &str, label: Option<&str>) -> Result<()> {
         if !valid_id(source_id) {
             return Err("ID de source Hub invalide.".into());
@@ -721,6 +819,7 @@ impl Runtime {
             }
             Ok((identity, windows))
         });
+        let mut queued_for_hub = false;
         match result {
             Err(e) => next.records[index].error = Some(e),
             Ok((identity, windows)) => {
@@ -756,21 +855,23 @@ impl Runtime {
                 next.records[index].latest = Some(observation.clone());
                 next.records[index].error = None;
                 next.history.push(observation.clone());
+                // Keep outstanding receipts when the queue is full. A newly captured measure
+                // stays local in that case, so Desktop owns its notifications.
                 if !linked_to_hub
-                    && Self::will_sync(&next.config.hub, s.key.is_some(), &observation)
+                    && next.pending.len() < PENDING_LIMIT
+                    && next.config.hub.enabled
+                    && next.config.hub.sync_enabled
+                    && s.key.is_some()
+                    && Self::supported_duration(&observation, s.remote.accepts_unknown_duration)
                 {
-                    if next.pending.len() >= 100 {
-                        // Backpressure preserves uncertain receipts instead of silently discarding them.
-                        s.remote.error = Some("File de sync pleine (100) ; nouvelle mesure conservée localement uniquement. Videz la file si nécessaire.".into());
-                    } else {
-                        next.pending.push(Pending {
-                            observation,
-                            attempts: 0,
-                            next_attempt: Utc::now(),
-                            blocked: false,
-                            error: None,
-                        });
-                    }
+                    next.pending.push(Pending {
+                        observation,
+                        attempts: 0,
+                        next_attempt: Utc::now(),
+                        blocked: false,
+                        error: None,
+                    });
+                    queued_for_hub = true;
                 }
             }
         }
@@ -790,25 +891,46 @@ impl Runtime {
         self.commit(&mut s, next)?;
         self.emit();
         drop(s);
-        if let Some(observation) = observation {
+        // Ownership was decided under the state lock, before a POST could remove the receipt.
+        if !queued_for_hub && let Some(observation) = observation {
             self.notify_local(source_id, &observation).await?;
         }
         Ok(())
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)] // Integration fixtures may set the whole policy at once.
     pub async fn save_notifications(
         &self,
         enabled: bool,
         threshold: f64,
         recovery: bool,
     ) -> Result<()> {
+        let revision = self.snapshot().await.snapshot_revision;
+        self.patch_notifications(Some(enabled), Some(threshold), Some(recovery), revision)
+            .await
+    }
+    pub async fn patch_notifications(
+        &self,
+        enabled: Option<bool>,
+        threshold: Option<f64>,
+        recovery: Option<bool>,
+        snapshot_revision: u64,
+    ) -> Result<()> {
         let mut s = self.state.lock().await;
+        Self::check_config_snapshot(&s, snapshot_revision)?;
         let mut next = s.data.clone();
-        next.notifications.enabled = enabled;
-        next.notifications.threshold = threshold;
-        next.notifications.recovery = recovery;
+        if let Some(value) = enabled {
+            next.notifications.enabled = value;
+        }
+        if let Some(value) = threshold {
+            next.notifications.threshold = value;
+        }
+        if let Some(value) = recovery {
+            next.notifications.recovery = value;
+        }
         next.notifications.validate()?;
-        if s.data.notifications.threshold != threshold {
+        if s.data.notifications.threshold != next.notifications.threshold {
             let records: Vec<_> = next
                 .records
                 .iter()
@@ -1035,11 +1157,6 @@ impl Runtime {
                 }) {
                     return Ok(());
                 }
-                // Synchronized observations have one notification owner: the Hub.
-                // An outage never flips ownership and replays the same threshold locally.
-                if Self::will_sync(&s.data.config.hub, s.key.is_some(), observation) {
-                    return Ok(());
-                }
                 let Some(destination) = s.notification_secrets.get(channel).cloned() else {
                     continue;
                 };
@@ -1139,15 +1256,16 @@ impl Runtime {
         }
         Ok(())
     }
-    fn will_sync(config: &HubConfig, has_key: bool, observation: &Observation) -> bool {
-        // Older Hubs reject an entire observation if a window duration is unknown.
-        config.enabled
-            && config.sync_enabled
-            && has_key
-            && observation
-                .windows
-                .iter()
-                .all(|window| window.window_minutes.is_some())
+    fn supported_duration(observation: &Observation, accepts_unknown_duration: bool) -> bool {
+        observation
+            .windows
+            .iter()
+            .all(|window| window.window_minutes.is_some())
+            || accepts_unknown_duration
+                && matches!(
+                    observation.provider.as_str(),
+                    "claude" | "antigravity" | "grok"
+                )
     }
     pub async fn hub_cycle(&self, manual: bool) -> Result<()> {
         self.hub_cycle_for_context(manual, None).await
@@ -1177,7 +1295,6 @@ impl Runtime {
                     .pending
                     .iter()
                     .filter(|p| !p.blocked && p.next_attempt <= Utc::now())
-                    .take(10)
                     .cloned()
                     .collect::<Vec<_>>()
             } else {
@@ -1198,10 +1315,16 @@ impl Runtime {
         };
         let initial_read_failed = read_result.is_err();
         let mut outcomes = vec![];
-        if read_result.is_ok()
+        if let Ok(remote) = &read_result
             && let Ok(client) = &client
         {
-            for pending in queue {
+            for pending in queue
+                .into_iter()
+                .filter(|p| {
+                    Self::supported_duration(&p.observation, remote.accepts_unknown_duration)
+                })
+                .take(10)
+            {
                 // Stop before sending to settings that have been disabled/replaced mid-flight.
                 if self.cancel.is_cancelled() || self.state.lock().await.hub_revision != revision {
                     break;
@@ -1225,6 +1348,10 @@ impl Runtime {
         }
         let mut next = s.data.clone();
         let mut read_error = read_result.as_ref().err().cloned();
+        let unknown_duration_support = read_result
+            .as_ref()
+            .ok()
+            .map(|remote| remote.accepts_unknown_duration);
         for (id, result) in outcomes {
             if let Some(index) = next.pending.iter().position(|p| p.observation.id == id) {
                 match result {
@@ -1233,6 +1360,20 @@ impl Runtime {
                     }
                     Err(error) => {
                         let p = &mut next.pending[index];
+                        // A downgrade between the capability check and POST may reject an
+                        // otherwise compatible receipt. Defer if the follow-up read has not
+                        // confirmed support, including when that read failed.
+                        if unknown_duration_support != Some(true)
+                            && error.starts_with("Hub 400 ")
+                            && !Self::supported_duration(&p.observation, false)
+                        {
+                            p.error = Some(if unknown_duration_support == Some(false) {
+                                UNKNOWN_DURATION_SYNC_WAIT.into()
+                            } else {
+                                error
+                            });
+                            continue;
+                        }
                         p.attempts = (p.attempts + 1).min(5);
                         p.blocked = error.contains("409")
                             || error.contains("400")
@@ -1247,6 +1388,18 @@ impl Runtime {
                         p.error = Some(error.clone());
                         read_error = Some(error);
                     }
+                }
+            }
+        }
+        if config.sync_enabled
+            && let Ok(remote) = &read_result
+        {
+            for pending in next.pending.iter_mut().filter(|p| !p.blocked) {
+                if !Self::supported_duration(&pending.observation, remote.accepts_unknown_duration)
+                {
+                    pending.error = Some(UNKNOWN_DURATION_SYNC_WAIT.into());
+                } else if pending.error.as_deref() == Some(UNKNOWN_DURATION_SYNC_WAIT) {
+                    pending.error = None;
                 }
             }
         }
@@ -1275,9 +1428,6 @@ impl Runtime {
         match read_result {
             Ok(remote) => s.remote = remote,
             Err(e) => s.remote.error = Some(e),
-        }
-        if let Some(error) = &read_error {
-            s.remote.error = Some(error.clone());
         }
         self.emit();
         if manual && let Some(e) = read_error {
@@ -1317,7 +1467,7 @@ impl Runtime {
                     && s.key.is_some()
                     && !s.hub_busy
                     && s.last_hub_attempt
-                        .is_none_or(|at| now - at >= chrono::Duration::seconds(60));
+                        .is_none_or(|at| now - at >= chrono::Duration::seconds(HUB_POLL_SECONDS));
                 (due, hub_due)
             };
             for source in due {

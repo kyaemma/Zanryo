@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { backend, type Delivery, type HubAlertPatch, type HubAlertSettings, type NotificationChannel } from '$lib/backend';
+  import { backend, type Delivery, type LocalNotificationPatch, type HubAlertPatch, type HubAlertSettings, type NotificationChannel } from '$lib/backend';
   import { app, errorMessage } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
   import { percent, ago } from '$lib/format';
@@ -90,13 +90,15 @@
   }
   async function saveThreshold() {
     if (!thresholdValid) return;
+    const revision = snapshot.snapshot_revision;
     await app.run(action, async () => {
-      if (local) app.snapshot = await backend.saveNotifications(desktop.enabled, threshold, desktop.recovery);
+      if (local) app.snapshot = await backend.saveNotifications({ threshold }, revision);
       else await patchHub({ threshold });
     }, tr('Seuil enregistré.', 'Threshold saved.'));
   }
-  async function toggle(enabled: boolean, recovery = desktop.recovery) {
-    await app.run(action, async () => { app.snapshot = await backend.saveNotifications(enabled, desktop.threshold, recovery); });
+  async function toggle(patch: LocalNotificationPatch) {
+    const revision = snapshot.snapshot_revision;
+    await app.run(action, async () => { app.snapshot = await backend.saveNotifications(patch, revision); });
   }
   async function saveFormat(discord_format: 'text' | 'image') {
     const saved = await app.run(action, () => patchHub({ discord_format }), tr('Format Discord enregistré. Aucun message envoyé.', 'Discord format saved. No message sent.'));
@@ -166,7 +168,7 @@
       {/if}
       <section class="panel engine">
         <div class="engine-copy"><span class="engine-icon"><Icon name="bell" size={20} /></span><div><h2>{tr('Veille sur cet ordinateur', 'Standby on this computer')}</h2><p class="faint small">{tr('À chaque nouvelle collecte locale, même avec la fenêtre fermée dans le tray.', 'On each new local collection, even with the window closed to the tray.')}</p></div></div>
-        <Toggle checked={desktop.enabled} label={desktop.enabled ? tr('Activée', 'Enabled') : tr('En pause', 'Paused')} disabled={busy || snapshot.read_only} onchange={(v) => toggle(v)} />
+        <Toggle checked={desktop.enabled} label={desktop.enabled ? tr('Activée', 'Enabled') : tr('En pause', 'Paused')} disabled={busy || snapshot.read_only} onchange={(enabled) => toggle({ enabled })} />
       </section>
       {#if desktop.enabled && !desktop.discord.configured && !desktop.telegram.configured}
         <p class="callout"><Icon name="info" size={16} /><span>{tr('Ajoutez une destination ci-dessous pour recevoir vos premières alertes.', 'Add a destination below to receive your first alerts.')}</span></p>
@@ -183,7 +185,7 @@
         <div class="range-ends"><span>0 %</span><span>100 %</span></div>
         <div class="threshold-footer"><span class="faint small">{thresholdValid ? tr(`${percent(100 - threshold)} % de marge restante`, `${percent(100 - threshold)} % headroom left`) : tr('Choisissez un seuil supérieur à 0 et inférieur ou égal à 100 %.', 'Choose a threshold above 0 and up to 100 %.')}</span><button class="btn small" class:primary={thresholdDirty} type="button" disabled={!thresholdDirty || !thresholdValid || busy || (local && snapshot.read_only)} onclick={saveThreshold}>{tr('Enregistrer', 'Save')}</button></div>
       </div>
-      {#if local}<div class="recovery"><Toggle checked={desktop.recovery} label={tr('Signaler le retour sous le seuil', 'Report the return under the threshold')} hint={tr('Un seul message lorsque la consommation repasse sous la limite choisie.', 'A single message when usage drops back under the chosen limit.')} disabled={busy || snapshot.read_only} onchange={(v) => toggle(desktop.enabled, v)} /></div>{/if}
+      {#if local}<div class="recovery"><Toggle checked={desktop.recovery} label={tr('Signaler le retour sous le seuil', 'Report the return under the threshold')} hint={tr('Un seul message lorsque la consommation repasse sous la limite choisie.', 'A single message when usage drops back under the chosen limit.')} disabled={busy || snapshot.read_only} onchange={(recovery) => toggle({ recovery })} /></div>{/if}
     </section>
 
     {#key `${scope}:${snapshot.hub_revision}`}<SourceAlertRules {scope} threshold={local ? desktop.threshold : hub?.threshold ?? 80} supported={hub?.source_rules_supported === true} />{/key}

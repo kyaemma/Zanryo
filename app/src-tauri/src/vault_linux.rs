@@ -1,6 +1,15 @@
 use crate::model::Result;
 use dbus_secret_service::{EncryptionType, Item, SecretService};
-use std::{collections::HashMap, os::unix::fs::FileTypeExt, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    io::{Read, Write},
+    os::{fd::AsRawFd, unix::fs::FileTypeExt},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "fr.kyaemma.zanryo";
@@ -64,7 +73,7 @@ fn legacy(slot: &str) -> keyring::Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, slot)
 }
 
-pub(super) fn read(slot: &str) -> Result<Option<Zeroizing<String>>> {
+fn read_slot(slot: &str) -> Result<Option<Zeroizing<String>>> {
     match read_durable(slot) {
         Ok(Some(key)) => Ok(Some(key)),
         durable => match legacy(slot).and_then(|entry| entry.get_password()) {
@@ -106,7 +115,7 @@ fn delete_durable(slot: &str) -> Result<bool> {
     Ok(false)
 }
 
-pub(super) fn write(slot: &str, key: Option<&str>) -> Result<()> {
+fn write_slot(slot: &str, key: Option<&str>) -> Result<()> {
     if let Some(key) = key {
         return save_durable(slot, key);
     }
@@ -124,6 +133,157 @@ pub(super) fn write(slot: &str, key: Option<&str>) -> Result<()> {
     }
 }
 
+const WORKER: &str = "--zanryo-vault-worker";
+const DEADLINE: Duration = Duration::from_secs(3);
+// Request and response each fit in one Linux pipe buffer (including the header).
+const MAX_SECRET: usize = 3072;
+
+fn valid_slot(slot: &str) -> bool {
+    slot.len() == 32 && slot.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(crate) fn run_worker() -> Option<bool> {
+    (std::env::args_os().nth(1).as_deref() == Some(OsStr::new(WORKER)))
+        .then(|| worker_request().is_ok())
+}
+
+fn worker_request() -> Result<()> {
+    let mut request = Zeroizing::new(Vec::with_capacity(33 + MAX_SECRET + 2));
+    std::io::stdin()
+        .take((1 + 32 + MAX_SECRET + 1) as u64)
+        .read_to_end(&mut request)
+        .map_err(|_| WRITE_ERROR)?;
+    if !(33..=33 + MAX_SECRET).contains(&request.len()) {
+        return Err(WRITE_ERROR.into());
+    }
+    let slot = std::str::from_utf8(&request[1..33]).map_err(|_| WRITE_ERROR)?;
+    if !valid_slot(slot) {
+        return Err(WRITE_ERROR.into());
+    }
+    let response = match request[0] {
+        b'r' if request.len() == 33 => read_slot(slot)?,
+        b'w' if request.len() > 33 => {
+            write_slot(
+                slot,
+                Some(std::str::from_utf8(&request[33..]).map_err(|_| WRITE_ERROR)?),
+            )?;
+            None
+        }
+        b'd' if request.len() == 33 => {
+            write_slot(slot, None)?;
+            None
+        }
+        _ => return Err(WRITE_ERROR.into()),
+    };
+    if let Some(response) = response {
+        if response.len() > MAX_SECRET {
+            return Err(READ_ERROR.into());
+        }
+        std::io::stdout()
+            .write_all(response.as_bytes())
+            .map_err(|_| READ_ERROR)?;
+    }
+    Ok(())
+}
+
+fn stop(mut child: Child) {
+    let _ = child.kill();
+    // A kernel-blocked worker must not extend the caller's deadline while it is reaped.
+    let _ = thread::Builder::new().spawn(move || {
+        let _ = child.wait();
+    });
+}
+
+fn request(
+    command: &mut Command,
+    operation: u8,
+    slot: &str,
+    secret: Option<&str>,
+) -> Result<Option<Zeroizing<String>>> {
+    let error = if operation == b'r' {
+        READ_ERROR
+    } else {
+        WRITE_ERROR
+    };
+    if !valid_slot(slot) || secret.is_some_and(|s| s.is_empty() || s.len() > MAX_SECRET) {
+        return Err(error.into());
+    }
+    let deadline = Instant::now() + DEADLINE;
+    let mut child = command
+        .arg(WORKER)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| error)?;
+    let mut request = Zeroizing::new(Vec::with_capacity(33 + secret.map_or(0, str::len)));
+    request.push(operation);
+    request.extend_from_slice(slot.as_bytes());
+    if let Some(secret) = secret {
+        request.extend_from_slice(secret.as_bytes());
+    }
+    // A single, bounded frame fits in the pipe even if the worker has not read it yet.
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut input| input.write_all(&request).is_ok());
+    drop(request);
+    if !sent {
+        stop(child);
+        return Err(error.into());
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return Err(error.into()),
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(
+                    Duration::from_millis(10)
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
+            }
+            _ => {
+                stop(child);
+                return Err(error.into());
+            }
+        }
+    }
+
+    let output = child.stdout.take().ok_or(error)?;
+    let fd = output.as_raw_fd();
+    // The worker has exited. Do not wait for EOF if an external helper inherited the descriptor.
+    // SAFETY: fd belongs to the live pipe handle, and F_SETFL takes an integer of flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(error.into());
+    }
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_SECRET + 2));
+    output
+        .take((MAX_SECRET + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| error)?;
+    if bytes.len() > MAX_SECRET {
+        return Err(error.into());
+    }
+    if bytes.is_empty() {
+        Ok(None)
+    } else {
+        let value = std::str::from_utf8(&bytes).map_err(|_| error)?;
+        Ok(Some(Zeroizing::new(value.into())))
+    }
+}
+
+pub(super) fn read(slot: &str) -> Result<Option<Zeroizing<String>>> {
+    let exe = std::env::current_exe().map_err(|_| READ_ERROR)?;
+    request(&mut Command::new(exe), b'r', slot, None)
+}
+
+pub(super) fn write(slot: &str, secret: Option<&str>) -> Result<()> {
+    let exe = std::env::current_exe().map_err(|_| WRITE_ERROR)?;
+    let operation = if secret.is_some() { b'w' } else { b'd' };
+    request(&mut Command::new(exe), operation, slot, secret).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -134,6 +294,12 @@ mod tests {
         assert_eq!(slot.len(), 32);
         assert!(slot.bytes().all(|byte| byte.is_ascii_hexdigit()));
         let action = std::env::var("ZANRYO_LINUX_VAULT_TEST_ACTION").unwrap();
+        let exe = std::env::var_os("ZANRYO_LINUX_VAULT_TEST_EXE").unwrap();
+        let read = |slot: &str| request(&mut Command::new(&exe), b'r', slot, None);
+        let write = |slot: &str, secret: Option<&str>| {
+            let op = if secret.is_some() { b'w' } else { b'd' };
+            request(&mut Command::new(&exe), op, slot, secret).map(|_| ())
+        };
         let value = "synthetic-vault-value";
         match action.as_str() {
             "write" => {
@@ -163,6 +329,7 @@ mod tests {
             "unavailable" => {
                 assert!(read(&slot).is_err());
                 assert!(write(&slot, Some(value)).is_err());
+                assert!(write(&slot, None).is_err());
             }
             _ => panic!("Unknown test action"),
         }

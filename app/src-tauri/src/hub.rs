@@ -1211,6 +1211,9 @@ impl Hub {
 #[path = "vault_linux.rs"]
 mod vault_linux;
 
+#[cfg(target_os = "linux")]
+pub(crate) use vault_linux::run_worker as run_vault_worker;
+
 // Random native vault slots hold the Hub key and explicit notification destinations.
 // Collector/provider login credentials are never accessed here.
 pub fn saved_key(slot: &str) -> Result<Option<zeroize::Zeroizing<String>>> {

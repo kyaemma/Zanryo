@@ -175,14 +175,17 @@ fn worker_request() -> Result<()> {
         }
         _ => return Err(WRITE_ERROR.into()),
     };
+    let mut output = std::io::stdout().lock();
+    output.write_all(b"+").map_err(|_| WRITE_ERROR)?;
     if let Some(response) = response {
         if response.len() > MAX_SECRET {
             return Err(READ_ERROR.into());
         }
-        std::io::stdout()
+        output
             .write_all(response.as_bytes())
             .map_err(|_| READ_ERROR)?;
     }
+    output.flush().map_err(|_| WRITE_ERROR)?;
     Ok(())
 }
 
@@ -257,31 +260,37 @@ fn request(
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return Err(error.into());
     }
-    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_SECRET + 2));
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_SECRET + 3));
     output
-        .take((MAX_SECRET + 1) as u64)
+        .take((MAX_SECRET + 2) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| error)?;
-    if bytes.len() > MAX_SECRET {
+    let Some((b'+', value)) = bytes.split_first() else {
+        return Err(error.into());
+    };
+    if value.len() > MAX_SECRET || (operation != b'r' && !value.is_empty()) {
         return Err(error.into());
     }
-    if bytes.is_empty() {
+    if value.is_empty() {
         Ok(None)
     } else {
-        let value = std::str::from_utf8(&bytes).map_err(|_| error)?;
+        let value = std::str::from_utf8(value).map_err(|_| error)?;
         Ok(Some(Zeroizing::new(value.into())))
     }
 }
 
+// Re-execute the running image, including while an upgrade has replaced its original path.
+fn worker_command() -> Command {
+    Command::new("/proc/self/exe")
+}
+
 pub(super) fn read(slot: &str) -> Result<Option<Zeroizing<String>>> {
-    let exe = std::env::current_exe().map_err(|_| READ_ERROR)?;
-    request(&mut Command::new(exe), b'r', slot, None)
+    request(&mut worker_command(), b'r', slot, None)
 }
 
 pub(super) fn write(slot: &str, secret: Option<&str>) -> Result<()> {
-    let exe = std::env::current_exe().map_err(|_| WRITE_ERROR)?;
     let operation = if secret.is_some() { b'w' } else { b'd' };
-    request(&mut Command::new(exe), operation, slot, secret).map(|_| ())
+    request(&mut worker_command(), operation, slot, secret).map(|_| ())
 }
 
 #[cfg(test)]
@@ -326,6 +335,8 @@ mod tests {
                 assert!(read(&slot).unwrap().is_none());
             }
             "read-unavailable" => assert_eq!(read(&slot).unwrap_err(), READ_ERROR),
+            "write-unavailable" => assert_eq!(write(&slot, Some(value)).unwrap_err(), WRITE_ERROR),
+            "delete-unavailable" => assert_eq!(write(&slot, None).unwrap_err(), WRITE_ERROR),
             "unavailable" => {
                 assert!(read(&slot).is_err());
                 assert!(write(&slot, Some(value)).is_err());

@@ -1208,10 +1208,19 @@ impl Hub {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[path = "vault_linux.rs"]
+mod vault_linux;
+
+#[cfg(target_os = "linux")]
+pub(crate) use vault_linux::run_worker as run_vault_worker;
+
 // Random native vault slots hold the Hub key and explicit notification destinations.
 // Collector/provider login credentials are never accessed here.
 pub fn saved_key(slot: &str) -> Result<Option<zeroize::Zeroizing<String>>> {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(target_os = "linux")]
+    return vault_linux::read(slot);
+    #[cfg(windows)]
     {
         let entry = keyring::Entry::new("fr.kyaemma.zanryo", slot)
             .map_err(|_| "Coffre système indisponible ; clé temporaire possible.")?;
@@ -1227,7 +1236,9 @@ pub fn saved_key(slot: &str) -> Result<Option<zeroize::Zeroizing<String>>> {
     }
 }
 pub fn store_key(slot: &str, key: Option<&str>) -> Result<()> {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(target_os = "linux")]
+    return vault_linux::write(slot, key);
+    #[cfg(windows)]
     {
         let entry = keyring::Entry::new("fr.kyaemma.zanryo", slot)
             .map_err(|_| "Coffre système indisponible.")?;

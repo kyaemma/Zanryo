@@ -296,6 +296,15 @@ pub(super) fn write(slot: &str, secret: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn successful_exit_without_worker_acknowledgement_is_an_error() {
+        use super::*;
+        let mut unrelated_program = Command::new("/bin/sh");
+        unrelated_program.args(["-c", "/bin/cat >/dev/null"]);
+        let slot = "a".repeat(32);
+        assert!(request(&mut unrelated_program, b'w', &slot, Some("synthetic-value")).is_err());
+    }
+
+    #[test]
     #[ignore = "Explicit opt-in on a disposable Secret Service session"]
     fn linux_vault_smoke() {
         use super::*;

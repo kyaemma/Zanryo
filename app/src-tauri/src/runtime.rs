@@ -819,7 +819,7 @@ impl Runtime {
             }
             Ok((identity, windows))
         });
-        let mut queued_for_hub = false;
+        let mut hub_owns_alerts = linked_to_hub;
         match result {
             Err(e) => next.records[index].error = Some(e),
             Ok((identity, windows)) => {
@@ -855,15 +855,24 @@ impl Runtime {
                 next.records[index].latest = Some(observation.clone());
                 next.records[index].error = None;
                 next.history.push(observation.clone());
-                // Keep outstanding receipts when the queue is full. A newly captured measure
-                // stays local in that case, so Desktop owns its notifications.
-                if !linked_to_hub
-                    && next.pending.len() < PENDING_LIMIT
+                let sync_configured = !linked_to_hub
                     && next.config.hub.enabled
                     && next.config.hub.sync_enabled
-                    && s.key.is_some()
-                    && Self::supported_duration(&observation, s.remote.accepts_unknown_duration)
-                {
+                    && s.key.is_some();
+                // Queue during capability discovery; POST still requires positive support.
+                let sync_eligible = sync_configured
+                    && Self::supported_duration(
+                        &observation,
+                        s.remote.accepts_unknown_duration.unwrap_or(true),
+                    );
+                // Keep one alert owner through overflow or a capability change with a backlog.
+                hub_owns_alerts |= sync_eligible
+                    || sync_configured
+                        && next.pending.iter().any(|pending| {
+                            !pending.blocked
+                                && pending.observation.source_id == observation.source_id
+                        });
+                if sync_eligible && next.pending.len() < PENDING_LIMIT {
                     next.pending.push(Pending {
                         observation,
                         attempts: 0,
@@ -871,7 +880,6 @@ impl Runtime {
                         blocked: false,
                         error: None,
                     });
-                    queued_for_hub = true;
                 }
             }
         }
@@ -892,7 +900,7 @@ impl Runtime {
         self.emit();
         drop(s);
         // Ownership was decided under the state lock, before a POST could remove the receipt.
-        if !queued_for_hub && let Some(observation) = observation {
+        if !hub_owns_alerts && let Some(observation) = observation {
             self.notify_local(source_id, &observation).await?;
         }
         Ok(())
@@ -1321,7 +1329,10 @@ impl Runtime {
             for pending in queue
                 .into_iter()
                 .filter(|p| {
-                    Self::supported_duration(&p.observation, remote.accepts_unknown_duration)
+                    Self::supported_duration(
+                        &p.observation,
+                        remote.accepts_unknown_duration == Some(true),
+                    )
                 })
                 .take(10)
             {
@@ -1351,7 +1362,7 @@ impl Runtime {
         let unknown_duration_support = read_result
             .as_ref()
             .ok()
-            .map(|remote| remote.accepts_unknown_duration);
+            .and_then(|remote| remote.accepts_unknown_duration);
         for (id, result) in outcomes {
             if let Some(index) = next.pending.iter().position(|p| p.observation.id == id) {
                 match result {
@@ -1395,8 +1406,10 @@ impl Runtime {
             && let Ok(remote) = &read_result
         {
             for pending in next.pending.iter_mut().filter(|p| !p.blocked) {
-                if !Self::supported_duration(&pending.observation, remote.accepts_unknown_duration)
-                {
+                if !Self::supported_duration(
+                    &pending.observation,
+                    remote.accepts_unknown_duration == Some(true),
+                ) {
                     pending.error = Some(UNKNOWN_DURATION_SYNC_WAIT.into());
                 } else if pending.error.as_deref() == Some(UNKNOWN_DURATION_SYNC_WAIT) {
                     pending.error = None;

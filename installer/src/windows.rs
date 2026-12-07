@@ -115,7 +115,7 @@ pub fn register(paths: &Paths, receipt: &Receipt) -> Result<()> {
     // sienne à part, puisqu’un même installeur pose plusieurs versions de Desktop.
     key.set_value("DisplayVersion", &receipt.desktop)?;
     key.set_value("InstallerVersion", &receipt.installer)?;
-    key.set_value("Publisher", &"kyaemma and Zanryo contributors")?;
+    key.set_value("Publisher", &"kyaemma")?;
     key.set_value("InstallLocation", &paths.root.to_string_lossy().as_ref())?;
     key.set_value(
         "DisplayIcon",
@@ -506,6 +506,7 @@ mod tests {
         assert!(paths.menu.exists());
         let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry).unwrap();
         assert_eq!(key.get_value::<String, _>("DisplayVersion").unwrap(), "0.1.0-beta.2");
+        assert_eq!(key.get_value::<String, _>("Publisher").unwrap(), "kyaemma");
         assert_eq!(key.get_value::<String, _>("InstallerVersion").unwrap(), env!("CARGO_PKG_VERSION"));
         drop(key);
         assert!(!paths.startup.exists());

@@ -129,8 +129,9 @@ pub struct Remote {
     pub latest: Vec<RemoteWindow>,
     pub checked_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
+    /// Unknown until a successful authenticated read for the current destination.
     #[serde(skip)]
-    pub accepts_unknown_duration: bool,
+    pub accepts_unknown_duration: Option<bool>,
 }
 #[derive(Deserialize)]
 struct Receipt {
@@ -1136,7 +1137,7 @@ impl Hub {
             latest,
             checked_at: Some(Utc::now()),
             error: None,
-            accepts_unknown_duration,
+            accepts_unknown_duration: Some(accepts_unknown_duration),
         })
     }
     /// Read-only history of one Hub source. Points are sorted oldest first; values outside 0–100 and

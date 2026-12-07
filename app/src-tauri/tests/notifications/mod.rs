@@ -183,10 +183,10 @@ async fn windows_notification_vault_roundtrip() {
         assert!(hub::saved_key(&slot).unwrap().is_none());
     }
 }
-struct Sink {
-    config: HubConfig,
+pub(super) struct Sink {
+    pub(super) config: HubConfig,
     requests: Arc<Mutex<Vec<(String, Value)>>>,
-    count: Arc<AtomicUsize>,
+    pub(super) count: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for Sink {
@@ -194,7 +194,7 @@ impl Drop for Sink {
         self.task.abort();
     }
 }
-async fn sink(status: u16, body: &str, extra: &str, delay_ms: u64) -> Sink {
+pub(super) async fn sink(status: u16, body: &str, extra: &str, delay_ms: u64) -> Sink {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let config = HubConfig {
         url: format!("http://{}", listener.local_addr().unwrap()),

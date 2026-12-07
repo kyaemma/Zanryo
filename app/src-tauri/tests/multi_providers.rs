@@ -1,5 +1,7 @@
 use super::*;
 use crate::notifications::{Channel, DestinationInput};
+use crate::notifications_tests::sink;
+use std::sync::atomic::Ordering;
 
 #[test]
 fn legacy_sources_and_unknown_windows() {
@@ -152,10 +154,10 @@ fn main() {
         println!("1.5.2");
     } else {
         assert_eq!(args, ["-p", "/usage", "--output-format", "json"]);
-        println!("{}", r#"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8},{"id":"gemini-HIGH_WINDOW","window":"HIGH_WINDOW","remaining_fraction":0.05}]}]}}}"#);
+        println!("{}", r#"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8},{"id":"gemini-HIGH_WINDOW","window":"HIGH_WINDOW","remaining_fraction":0.05,"reset_time":"HIGH_RESET"}]}]}}}"#);
     }
 }
-"###.replace("HIGH_WINDOW", high_window)).unwrap();
+"###.replace("HIGH_WINDOW", high_window).replace("HIGH_RESET", &(Utc::now() + chrono::Duration::minutes(30)).to_rfc3339())).unwrap();
     assert!(
         std::process::Command::new("rustc")
             .args(["--edition", "2024"])
@@ -175,13 +177,73 @@ fn main() {
 }
 
 #[tokio::test]
-async fn unknown_window_duration_stays_local_and_alerts_with_sync_enabled() {
+async fn startup_grok_sample_waits_for_hub_capability_and_syncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(
+        grok::tests::fixture_binary().to_string_lossy().into_owned(),
+        None,
+    );
+    src.id = "grok".into();
+    src.provider = "grok".into();
+    src.profile_dir = Some(dir.path().to_string_lossy().into_owned());
+    let server = mock("ok").await;
+    let rt = runtime(&dir);
+    rt.save_config(Config {
+        hub: server.config.clone(),
+        sources: vec![src],
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    rt.set_key(KEY_A.into(), false).await.unwrap();
+
+    let gate = ResponseGate::default();
+    {
+        let mut state = server.state.lock().await;
+        state.unknown_duration = true;
+        state.fail_next_sources = true;
+        state.next_latest = Some(gate.clone());
+    }
+    assert!(rt.hub_cycle(true).await.is_err());
+    let mut first_read = Box::pin(rt.hub_cycle(true));
+    tokio::select! {
+        _ = gate.arrived.notified() => {}
+        _ = &mut first_read => panic!("initial Hub read did not reach the gate"),
+    }
+    rt.refresh("grok").await.unwrap();
+    let saved = rt.storage.load().unwrap();
+    let [sample] = saved.history.as_slice() else {
+        panic!("expected one local sample")
+    };
+    assert_eq!(sample.windows[0].window_minutes, None);
+    assert_eq!(
+        saved.pending.len(),
+        1,
+        "retain the sample while capability is unknown"
+    );
+    assert_eq!(saved.pending[0].observation.id, sample.id);
+    assert!(server.state.lock().await.events.is_empty());
+    gate.release.notify_one();
+    first_read.await.unwrap();
+
+    rt.hub_cycle(true).await.unwrap();
+    assert_eq!(rt.snapshot().await.pending_count, 0);
+    let state = server.state.lock().await;
+    assert_eq!(state.events.len(), 1);
+    let sent = &state.events[&(KEY_A.into(), sample.id.clone())];
+    assert_eq!(sent["provider"], "grok");
+    assert_eq!(sent["windows"], json!(sample.windows));
+}
+
+#[tokio::test]
+async fn unknown_window_duration_stays_local_and_alerts_after_hub_confirms_no_support() {
     let dir = tempfile::tempdir().unwrap();
     let src = antigravity_source(dir.path(), "custom");
 
-    let server = mock("401").await;
+    let server = mock("ok").await;
+    let delivery = sink(200, r#"{"id":"123"}"#, "", 0).await;
     let mut rt = runtime(&dir);
-    rt.notification_endpoint = Some(server.config.url.parse().unwrap());
+    rt.notification_endpoint = Some(delivery.config.url.parse().unwrap());
     rt.set_notification_destination(DestinationInput {
         channel: Channel::Discord,
         webhook: Some("https://discord.com/api/webhooks/123/FAKE_TOKEN".into()),
@@ -199,6 +261,7 @@ async fn unknown_window_duration_stays_local_and_alerts_with_sync_enabled() {
     };
     rt.save_config(config).await.unwrap();
     rt.set_key(KEY_A.into(), false).await.unwrap();
+    rt.hub_cycle(true).await.unwrap();
     rt.refresh("agy").await.unwrap();
 
     let saved = rt.storage.load().unwrap();
@@ -210,7 +273,8 @@ async fn unknown_window_duration_stays_local_and_alerts_with_sync_enabled() {
             .any(|window| window.window_minutes.is_none())
     );
     assert!(saved.pending.is_empty());
-    assert_eq!(server.state.lock().await.requests.len(), 1);
+    assert_eq!(delivery.count.load(Ordering::SeqCst), 1);
+    assert!(server.state.lock().await.events.is_empty());
     assert_eq!(saved.notifications.transitions.len(), 2);
     assert!(
         saved
@@ -350,11 +414,21 @@ async fn advertised_unknown_durations_sync_without_starving_known_windows_on_dow
 }
 
 #[tokio::test]
-async fn full_queue_keeps_existing_receipts_and_routes_only_new_local_measure_to_alerts() {
+async fn full_queue_keeps_hub_alert_ownership_when_sync_resumes() {
+    check_full_queue_alert_ownership("5h", false).await;
+}
+
+#[tokio::test]
+async fn full_queue_keeps_hub_alert_ownership_during_capability_downgrade() {
+    check_full_queue_alert_ownership("custom", true).await;
+}
+
+async fn check_full_queue_alert_ownership(high_window: &str, downgrade: bool) {
     let dir = tempfile::tempdir().unwrap();
-    let src = antigravity_source(dir.path(), "5h");
+    let src = antigravity_source(dir.path(), high_window);
     let hub = mock("ok").await;
-    let delivery = mock("401").await;
+    hub.state.lock().await.unknown_duration = downgrade;
+    let delivery = sink(200, r#"{"id":"123"}"#, "", 0).await;
     let mut rt = runtime(&dir);
     rt.notification_endpoint = Some(delivery.config.url.parse().unwrap());
     rt.set_notification_destination(DestinationInput {
@@ -378,7 +452,13 @@ async fn full_queue_keeps_existing_receipts_and_routes_only_new_local_measure_to
     rt.hub_cycle(true).await.unwrap();
     rt.refresh("agy").await.unwrap();
     assert_eq!(rt.snapshot().await.pending_count, 1);
-    assert!(delivery.state.lock().await.requests.is_empty());
+    assert_eq!(delivery.count.load(Ordering::SeqCst), 0);
+    if downgrade {
+        hub.state.lock().await.unknown_duration = false;
+        rt.hub_cycle(true).await.unwrap();
+        assert_eq!(rt.snapshot().await.pending_count, 1);
+        assert!(hub.state.lock().await.events.is_empty());
+    }
     let expected = {
         let mut state = rt.state.lock().await;
         for _ in 1..100 {
@@ -409,8 +489,46 @@ async fn full_queue_keeps_existing_receipts_and_routes_only_new_local_measure_to
         expected
     );
     assert!(!expected.contains(&saved.history[1].id));
-    assert_eq!(delivery.state.lock().await.requests.len(), 1);
+    let queued = &saved.pending[0].observation;
+    let overflow = &saved.history[1];
+    assert_eq!(queued.source_id, overflow.source_id);
+    assert_eq!(queued.windows, overflow.windows);
+    assert!(
+        queued
+            .windows
+            .iter()
+            .any(|w| w.resets_at.is_some() && w.used_percent >= 80.0)
+    );
     let snapshot = rt.snapshot().await;
     assert!(snapshot.sync_error.unwrap().contains("pleine"));
     assert!(snapshot.remote.error.is_none());
+
+    // The pending high sample still reaches the Hub alert engine for this same quota cycle.
+    if downgrade {
+        hub.state.lock().await.unknown_duration = true;
+    }
+    rt.hub_cycle(true).await.unwrap();
+    let hub_state = hub.state.lock().await;
+    assert_eq!(
+        hub_state.events[&(KEY_A.into(), queued.id.clone())]["windows"],
+        json!(queued.windows)
+    );
+    assert!(
+        !hub_state
+            .events
+            .contains_key(&(KEY_A.into(), overflow.id.clone()))
+    );
+    assert_eq!(
+        delivery.count.load(Ordering::SeqCst),
+        0,
+        "Desktop must not send a second alert"
+    );
+    assert!(
+        rt.storage
+            .load()
+            .unwrap()
+            .notifications
+            .transitions
+            .is_empty()
+    );
 }

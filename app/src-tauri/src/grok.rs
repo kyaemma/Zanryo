@@ -223,7 +223,7 @@ pub async fn collect(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::OnceLock;
 
@@ -260,7 +260,7 @@ mod tests {
         }
     }
 
-    fn fixture_binary() -> &'static std::path::Path {
+    pub(crate) fn fixture_binary() -> &'static std::path::Path {
         static BINARY: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
         &BINARY.get_or_init(|| {
             let dir = tempfile::Builder::new().prefix("grok fixture ").tempdir().unwrap();

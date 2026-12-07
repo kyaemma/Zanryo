@@ -340,6 +340,9 @@ pub mod tests {
         CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW,
     };
 
+    // Les cibles sont isolées, mais CredEnumerateW énumère le même coffre pour ces tests.
+    static VAULT_FIXTURES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     pub fn isolated(d: &tempfile::TempDir) -> DataPaths {
         let name = d
             .path()
@@ -429,6 +432,9 @@ pub mod tests {
 
     #[test]
     fn removes_data_credentials_and_keeps_the_unknown() {
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = tempfile::Builder::new()
             .prefix("zanryo data é ")
             .tempdir()
@@ -476,6 +482,9 @@ pub mod tests {
     #[test]
     fn refuses_while_zanryo_runs() {
         use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::CreateMutexW};
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = tempfile::tempdir().unwrap();
         let paths = isolated(&d);
         fill(&paths);
@@ -494,6 +503,9 @@ pub mod tests {
 
     #[test]
     fn never_follows_a_junction() {
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = tempfile::tempdir().unwrap();
         let paths = isolated(&d);
         fill(&paths);

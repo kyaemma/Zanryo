@@ -396,8 +396,8 @@ pub struct Data {
     pub version: u32,
     pub identity_salt: String,
     pub credential_ref: Option<String>,
-    /// Fingerprint of the URL and key that own the queue and configured Hub source links.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Legacy validation builds wrote this inline. New saves keep it out of the v1 JSON.
+    #[serde(default, skip_serializing)]
     pub hub_scope: Option<String>,
     pub config: Config,
     pub records: Vec<Record>,

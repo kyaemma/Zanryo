@@ -58,7 +58,10 @@ fn update_line(s: &Installer) -> Option<String> {
         Offer::Unavailable(e) => Some(trf!("Mise à jour indisponible : {}", "Update unavailable: {}", e)),
     }
 }
+#[cfg(not(feature = "qualification"))]
 const FOLDER: &str = "%LOCALAPPDATA%\\Programs\\Zanryo";
+#[cfg(feature = "qualification")]
+const FOLDER: &str = concat!(env!("ZANRYO_QUALIFY_ROOT"), "\\Local\\Programs\\Zanryo");
 fn kept_always() -> &'static str {
     tr(
         "Jamais touchés : vos connexions aux CLI (Codex, Claude Code, Antigravity, Grok Build) et les données de votre Hub.",
@@ -324,11 +327,11 @@ fn options(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
                 .text_size(px(12.))
                 .text_color(c(TEXT_3))
                 .child(icon("folder", 14., c(TEXT_3)))
-                .child(trf!(
+                .child(div().min_w_0().flex_1().child(trf!(
                     "Installé pour vous seul, dans {}",
                     "Installed for you only, in {}",
                     FOLDER
-                )),
+                ))),
         )
 }
 

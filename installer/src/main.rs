@@ -1,11 +1,12 @@
 //! Per-user Windows installer, GPUI card interface: installation, maintenance (update, reset) and
-//! uninstallation, the latter opened by Windows Settings through a private temporary copy.
+//! uninstallation. Windows Settings launches both modes through a private temporary copy.
 //! Which Desktop version to install comes from a signed release manifest (`release.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[macro_use]
 mod lang;
 mod data;
 mod flow;
+mod handoff;
 mod package;
 mod release;
 mod screen;
@@ -248,18 +249,6 @@ impl Installer {
     /// Désinstallation, avec ou sans les données locales.
     pub fn uninstall(&mut self, cx: &mut Context<Self>) {
         if self.preview {
-            return;
-        }
-        // Le `uninstall.exe` installé ne peut pas s’effacer : la suite passe par une copie temporaire.
-        if windows::Paths::user().is_ok_and(|p| windows::running_from_install(&p)) {
-            match windows::handoff_uninstall() {
-                Ok(()) => cx.quit(),
-                Err(e) => {
-                    self.stage = Stage::Error;
-                    self.status = format!("{e:#}");
-                    cx.notify();
-                }
-            }
             return;
         }
         self.action = Action::Uninstall;
@@ -566,11 +555,11 @@ fn main() {
     let (mode, installed) = if preview_name.is_some() {
         (Mode::Maintenance, None)
     } else {
-        match windows::start() {
-        windows::Start::Exit => return,
-        windows::Start::Install => (Mode::Install, None),
-        windows::Start::Maintenance(r) => (Mode::Maintenance, r),
-        windows::Start::Uninstall => (Mode::Uninstall, None),
+        match windows::start(&args[1..], forced.as_deref()) {
+            windows::Start::Exit => return,
+            windows::Start::Install => (Mode::Install, None),
+            windows::Start::Maintenance(r) => (Mode::Maintenance, r),
+            windows::Start::Uninstall => (Mode::Uninstall, None),
         }
     };
     Application::new().with_assets(Assets).run(move |cx: &mut App| {

@@ -165,10 +165,13 @@ Running the installer again, or **Windows Settings → Apps → Zanryo → Modif
 (**Reinstall** when it is the same). The maintenance screen states why an update is unavailable
 (offline, expired or older manifest…) and can check again.
 
-**Settings → Uninstall** runs `uninstall.exe --uninstall`, which copies itself to
-`%TEMP%\zanryo-uninstall-*.exe` and exits; the copy waits for it, opens the GPUI confirmation,
-progress, result and errors, then schedules its own deletion once closed. Older copies are
-cleaned at the next run.
+**Settings → Modify** and **Settings → Uninstall** start the installed `uninstall.exe`, which
+copies itself to `%TEMP%\zanryo-worker-*\uninstall.exe` and exits. The copy waits for the
+installed process to exit before showing the maintenance screen or the uninstall confirmation.
+This releases the installed executable for replacement or removal. On closing, the copy schedules
+removal of its executable and its empty temporary directory. If **Modify** on an earlier installation
+still hits the executable lock, run the corrected `Zanryo-Installer.exe` from outside the installation
+folder and reinstall once to update the installed maintenance copy.
 
 Both actions refuse to start while Zanryo runs (single-instance mutex `fr.kyaemma.zanryo-sim`,
 whatever installed it) and offer **Check again**. Nothing is ever stopped forcibly.
@@ -186,7 +189,8 @@ are left in place and listed on the result screen.
 Uninstallation without the option keeps all of the above. It is resumable: shortcuts first, then
 program files, then the Settings registration, and only then `uninstall.exe` and `install.json`,
 so Settings can always retry an interrupted removal. A missing receipt, an already removed part,
-or a foreign shortcut with the same name no longer blocks it. Interrupted install workspaces
+or a foreign shortcut with the same name no longer blocks it. A foreign file remains in place even
+when it is read-only or open without sharing. Interrupted install workspaces
 (`.zanryo-stage-*`) are removed only when their structure is exactly the installer's.
 
 ## Qualification before publication
@@ -232,6 +236,40 @@ Before publishing:
 3. Public download cannot succeed while the release is a draft. After human publication,
    repeat installation from public assets in that environment, including offline/retry.
    Draft-only validation is not a successful public download.
+
+### Windows Settings regression test
+
+Run this test in a disposable Windows x64 VM or account with WebView2 and the Windows build
+tools. Use an absolute `ZANRYO_QUALIFY_ROOT` under that account's temporary directory with a space
+and an accented character, and a separate `ZANRYO_QUALIFY_DIR` for local signed fixtures. Generate
+a throwaway installer signing key with `bun run tauri signer generate -w <path>` in `app/`, then
+set `ZANRYO_RELEASE_PUBKEY` to its `.pub` path before building:
+
+```powershell
+cargo build --manifest-path installer/Cargo.toml --locked --features qualification --target x86_64-pc-windows-msvc
+```
+
+1. Prepare two synthetic ZIPs named `Zanryo-0.1.0-beta.2-windows-x64.zip` and
+   `Zanryo-0.1.0-beta.3-windows-x64.zip` in `ZANRYO_QUALIFY_DIR`. Each must contain exactly
+   `app.exe`, `icon.ico`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SOURCE.txt` and
+   `DEPENDENCY_LICENSES.txt` at its root. For `app.exe`, compile a disposable `fn main() {}` with
+   `rustc --target x86_64-pc-windows-msvc` and use distinct `SOURCE.txt` markers. Generate and sign
+   the channel manifest for beta.2 using `installer/scripts/new-release-manifest.ps1 -Serial 1`
+   and `installer/scripts/sign-release.ps1` with the test key and qualification executable.
+2. Install beta.2 and put a marker outside `Programs\Zanryo` under the qualification app-data
+   directory. Use **Windows Settings → Apps → Zanryo (qualification) → Modify → Reinstall**.
+   Verify the receipt still reports beta.2, the installed `uninstall.exe` remains runnable, and the
+   marker remains. Verify the maintenance window belongs to the temporary copy and that copy is
+   removed after closing.
+3. Generate and sign the manifest for beta.3 with `-Serial 2`, then use the same Settings entry
+   and **Update to 0.1.0-beta.3**. Verify the Settings version, receipt, source marker and registered
+   `ModifyPath` all refer to the updated installation. Repeat beta.3 reinstall from Settings, then
+   verify the app-data marker again.
+4. Add `notes.txt` under the qualification program directory. Hold it open exclusively with
+   `$lock = [IO.File]::Open($notes, 'Open', 'Read', 'None')` using its absolute path. From Settings,
+   choose **Uninstall**, leave data deletion unchecked, and complete removal before releasing the
+   lock. Confirm the result lists `notes.txt`, the Settings entry and managed files are removed,
+   and both the foreign file and app-data marker remain. Release the lock with `$lock.Dispose()`.
 
 No automatic background updates, Authenticode signing or WebView2 bootstrapper is included.
 Do not call the beta qualified until the disposable-machine lifecycle test is completed.

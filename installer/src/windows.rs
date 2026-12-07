@@ -1,9 +1,11 @@
 //! Windows integration is per-user only. Application data is never an install target.
-use crate::{data, lang::tr, package::{self, Receipt}};
+use crate::{data, handoff, lang::tr, package::{self, Receipt}};
 use anyhow::{Context, Result, ensure};
 use std::os::windows::process::CommandExt;
 use std::{
+    ffi::OsString,
     fs::{self, File},
+    num::NonZeroU32,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::AtomicBool,
@@ -113,7 +115,7 @@ pub fn register(paths: &Paths, receipt: &Receipt) -> Result<()> {
     // sienne à part, puisqu’un même installeur pose plusieurs versions de Desktop.
     key.set_value("DisplayVersion", &receipt.desktop)?;
     key.set_value("InstallerVersion", &receipt.installer)?;
-    key.set_value("Publisher", &"kyaemma and Zanryo contributors")?;
+    key.set_value("Publisher", &"kyaemma")?;
     key.set_value("InstallLocation", &paths.root.to_string_lossy().as_ref())?;
     key.set_value(
         "DisplayIcon",
@@ -202,13 +204,18 @@ pub fn webview_available() -> bool {
 }
 fn preflight(root: &Path) -> Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
+    package::safe_path(root)?;
     if !root.exists() {
         return Ok(());
     }
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        // Seuls les fichiers ordinaires se verrouillent ; dossiers et liens inconnus restent hors champ.
-        if !fs::symlink_metadata(entry.path())?.is_file() {
+        // Only files the transaction can remove or replace need to be writable.
+        if !package::INSTALLED
+            .iter()
+            .any(|name| entry.file_name() == *name)
+            || !package::plain_file(&entry.path())?
+        {
             continue;
         }
         let _probe = fs::OpenOptions::new()
@@ -343,24 +350,31 @@ pub fn reset(paths: &Paths, data: &data::DataPaths, step: &mut dyn FnMut(usize))
     data::remove(data, step)
 }
 
-/// Le programme en cours est-il le `uninstall.exe` installé ? Il ne peut alors pas s’effacer lui-même.
-pub fn running_from_install(paths: &Paths) -> bool {
-    let canon = |p: &Path| fs::canonicalize(p).ok();
-    let exe = std::env::current_exe().ok().and_then(|e| e.parent().and_then(canon));
-    exe.is_some() && exe == canon(&paths.root)
+/// Le programme en cours peut-il verrouiller le dossier qu’il veut modifier ?
+fn running_from_install(paths: &Paths) -> bool {
+    let exe = std::env::current_exe().and_then(fs::canonicalize).ok();
+    let root = fs::canonicalize(&paths.root).ok();
+    exe.as_deref()
+        .and_then(Path::parent)
+        .is_some_and(|p| Some(p) == root.as_deref())
 }
 
-/// Relance la désinstallation depuis une copie temporaire privée, qui attend la fin de ce processus.
-pub fn handoff_uninstall() -> Result<()> {
+fn handoff(mode: handoff::Mode, lang: Option<&str>) -> Result<()> {
     let temp = tempfile::Builder::new()
-        .prefix("zanryo-uninstall-")
-        .suffix(".exe")
-        .tempfile()?;
-    fs::copy(std::env::current_exe()?, temp.path())?;
-    let (_, path) = temp.keep()?;
-    Command::new(path)
-        .args(["--uninstall-worker", &std::process::id().to_string()])
-        .spawn()?;
+        .prefix(handoff::WORKER_PREFIX)
+        .tempdir()?;
+    let worker = temp.path().join(handoff::WORKER_EXE);
+    fs::copy(std::env::current_exe()?, &worker)?;
+    let mut command = Command::new(worker);
+    // The Settings launcher may have used the installed directory as its own working directory.
+    command
+        .current_dir(temp.path())
+        .args([mode.worker_flag(), &std::process::id().to_string()]);
+    if let Some(lang) = lang {
+        command.args(["--lang", lang]);
+    }
+    command.spawn()?;
+    let _ = temp.keep();
     Ok(())
 }
 
@@ -371,90 +385,101 @@ pub enum Start {
     Exit,
 }
 
-/// Que faire au lancement : installer, maintenance, désinstallation (copie temporaire), ou rien.
-pub fn start() -> Start {
-    let args: Vec<_> = std::env::args().collect();
-    if args.iter().any(|s| s == "--uninstall-worker") {
-        let Ok(exe) = std::env::current_exe() else {
-            return Start::Exit;
-        };
-        let name = exe
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let valid = exe.parent() == Some(std::env::temp_dir().as_path())
-            && name.starts_with("zanryo-uninstall-")
-            && name.ends_with(".exe");
-        if !valid {
-            message(tr("Le programme de désinstallation doit être une copie temporaire privée.", "The uninstaller must run from a private temporary copy."));
-            return Start::Exit;
+pub fn start(args: &[OsString], lang: Option<&str>) -> Start {
+    use handoff::{Launch, Mode};
+    let paths = Paths::user().ok();
+    let from_install = paths.as_ref().is_some_and(running_from_install);
+    let result = match handoff::route(args, from_install) {
+        Launch::Handoff(mode) => handoff(mode, lang).map(|()| Start::Exit),
+        Launch::Worker(mode, pid) => open_worker(mode, pid, paths.as_ref()),
+        Launch::InvalidWorker => Err(anyhow::anyhow!(tr(
+            "Lancement de maintenance invalide.",
+            "Invalid maintenance launch."
+        ))),
+        Launch::Open { maintenance } => return open_installer(paths.as_ref(), maintenance),
+    };
+    match result {
+        Ok(start) => start,
+        Err(e) => {
+            message(&trf!(
+                "Maintenance impossible : {:#}",
+                "Cannot start maintenance: {:#}",
+                e
+            ));
+            Start::Exit
         }
-        let Some(pid) = args.last().and_then(|s| s.parse::<u32>().ok()) else {
-            return Start::Exit;
-        };
-        wait_for(pid);
-        cleanup_workers(&exe);
-        schedule_self_delete(&exe);
-        return Start::Uninstall;
     }
-    if args.iter().any(|s| s == "--uninstall") {
-        if let Err(e) = handoff_uninstall() {
-            message(&trf!("Désinstallation impossible : {:#}", "Uninstallation failed: {:#}", e));
-        }
-        return Start::Exit;
-    }
-    let installed = Paths::user().ok().and_then(|p| installed(&p));
-    match installed {
+}
+
+fn open_installer(paths: Option<&Paths>, maintenance: bool) -> Start {
+    match paths.and_then(installed) {
         Some(receipt) => Start::Maintenance(receipt),
-        None if args.iter().any(|s| s == "--maintenance") => Start::Maintenance(None),
+        None if maintenance => Start::Maintenance(None),
         None => Start::Install,
     }
 }
 
-fn wait_for(pid: u32) {
-    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
-    // SAFETY: poignée ouverte pour la seule attente, refermée aussitôt.
-    unsafe {
-        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if !handle.is_null() {
-            WaitForSingleObject(handle, 10000);
-            CloseHandle(handle);
-        }
+fn open_worker(mode: handoff::Mode, pid: NonZeroU32, paths: Option<&Paths>) -> Result<Start> {
+    let exe = std::env::current_exe()?;
+    let temp = std::env::temp_dir();
+    ensure!(
+        handoff::is_worker_path(&fs::canonicalize(&exe)?, &fs::canonicalize(&temp)?),
+        "{}",
+        tr(
+            "La maintenance doit s’exécuter depuis une copie temporaire privée.",
+            "Maintenance must run from a private temporary copy."
+        )
+    );
+    schedule_self_delete(&exe, &temp);
+    wait_for(pid).context(tr(
+        "L’ancienne instance de l’installeur n’a pas pu être fermée.",
+        "The previous installer instance could not be closed.",
+    ))?;
+    match mode {
+        handoff::Mode::Maintenance => Ok(open_installer(paths, true)),
+        handoff::Mode::Uninstall => Ok(Start::Uninstall),
     }
 }
 
-/// Copies temporaires laissées par une désinstallation précédente : seulement les nôtres, et
-/// seulement celles qui ne tournent plus (Windows refuse d’effacer une image en cours d’exécution).
-fn cleanup_workers(current: &Path) {
-    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
-        return;
+fn wait_for(pid: NonZeroU32) -> Result<()> {
+    use std::io;
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        if path != current
-            && name.starts_with("zanryo-uninstall-")
-            && name.ends_with(".exe")
-            && entry.file_type().is_ok_and(|t| t.is_file())
-        {
-            let _ = fs::remove_file(path);
+    // SAFETY: opened only for waiting and closed after the wait.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid.get()) };
+    if handle.is_null() {
+        let error = io::Error::last_os_error();
+        // The parent can already have exited before the worker reaches OpenProcess.
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            return Ok(());
         }
+        return Err(error.into());
     }
+    let outcome = match unsafe { WaitForSingleObject(handle, 10000) } {
+        WAIT_OBJECT_0 => Ok(()),
+        WAIT_TIMEOUT => Err(io::Error::from(io::ErrorKind::TimedOut)),
+        _ => Err(io::Error::last_os_error()),
+    };
+    unsafe { CloseHandle(handle) };
+    outcome.map_err(Into::into)
 }
 
-/// La copie temporaire ne peut pas s’effacer elle-même : un script fixe attend la fin de ce
-/// processus, puis l’efface. Sa seule cible passe par une variable, jamais dans le texte exécuté.
-fn schedule_self_delete(exe: &Path) {
+/// Wait outside the worker directory, then remove its executable and the now-empty directory.
+fn schedule_self_delete(exe: &Path, temp: &Path) {
     let _ = Command::new("powershell.exe")
         .creation_flags(NO_WINDOW)
+        .current_dir(temp)
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            r#"Wait-Process -Id $env:Z_PID -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $env:Z_TEMP -ErrorAction SilentlyContinue"#,
+            r#"Wait-Process -Id $env:Z_PID -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $env:Z_EXE -ErrorAction SilentlyContinue; try { [IO.Directory]::Delete($env:Z_DIR, $false) } catch {}"#,
         ])
         .env("Z_PID", std::process::id().to_string())
-        .env("Z_TEMP", exe)
+        .env("Z_EXE", exe)
+        .env("Z_DIR", exe.parent().expect("validated worker directory"))
         .spawn();
 }
 
@@ -481,6 +506,7 @@ mod tests {
         assert!(paths.menu.exists());
         let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry).unwrap();
         assert_eq!(key.get_value::<String, _>("DisplayVersion").unwrap(), "0.1.0-beta.2");
+        assert_eq!(key.get_value::<String, _>("Publisher").unwrap(), "kyaemma");
         assert_eq!(key.get_value::<String, _>("InstallerVersion").unwrap(), env!("CARGO_PKG_VERSION"));
         drop(key);
         assert!(!paths.startup.exists());
@@ -641,6 +667,67 @@ mod tests {
         // Déjà désinstallé : relancer ne fait rien et ne signale pas d’erreur.
         uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
         fs::remove_file(&paths.startup).unwrap();
+    }
+    #[test]
+    fn uninstall_keeps_locked_and_read_only_foreign_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated_paths(&d);
+        install(
+            &paths,
+            &stage(&d, "stage1"),
+            d.path(),
+            &Receipt::new("0.1.0-beta.2", 1, false),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let locked = paths.root.join("private.json");
+        let read_only = paths.root.join("notes.txt");
+        fs::write(&locked, b"locked fixture").unwrap();
+        fs::write(&read_only, b"read-only fixture").unwrap();
+        let writable = fs::metadata(&read_only).unwrap().permissions();
+        let mut permissions = writable.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(&read_only, permissions).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap();
+
+        let result = uninstall_program(&paths, NO_APP, &mut |_| ());
+        drop(lock);
+        let kept_read_only = fs::metadata(&read_only).unwrap().permissions().readonly();
+        fs::set_permissions(&read_only, writable).unwrap();
+
+        let mut kept = result.unwrap();
+        kept.sort();
+        let mut expected = [read_only.clone(), locked.clone()];
+        expected.sort();
+        assert_eq!(kept, expected);
+        assert!(!paths.root.join("app.exe").exists());
+        assert!(!paths.root.join("uninstall.exe").exists());
+        assert!(!paths.menu.exists());
+        assert!(
+            RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(&paths.registry)
+                .is_err()
+        );
+        assert_eq!(fs::read(locked).unwrap(), b"locked fixture");
+        assert_eq!(fs::read(read_only).unwrap(), b"read-only fixture");
+        assert!(kept_read_only);
+    }
+
+    #[test]
+    fn wait_accepts_a_parent_that_has_already_exited() {
+        let mut parent = Command::new("cmd.exe")
+            .args(["/d", "/c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = NonZeroU32::new(parent.id()).unwrap();
+        assert!(parent.wait().unwrap().success());
+        drop(parent);
+        wait_for(pid).unwrap();
     }
     #[test]
     fn uninstall_waits_for_zanryo_to_close() {

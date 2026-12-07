@@ -325,7 +325,7 @@ pub fn remove(paths: &DataPaths, step: &mut dyn FnMut(usize)) -> Result<Kept> {
     step(2);
     remove_known(
         &paths.roaming,
-        &["zanryo-v1.json"],
+        &["zanryo-v1.json", "zanryo-v1.json.hub-scope"],
         &[".tmp"],
         &[],
         &mut kept,
@@ -339,6 +339,9 @@ pub mod tests {
     use windows_sys::Win32::Security::Credentials::{
         CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW,
     };
+
+    // Les cibles sont isolées, mais CredEnumerateW énumère le même coffre pour ces tests.
+    static VAULT_FIXTURES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     pub fn isolated(d: &tempfile::TempDir) -> DataPaths {
         let name = d
@@ -379,6 +382,7 @@ pub mod tests {
     pub fn fill(paths: &DataPaths) {
         fs::create_dir_all(&paths.roaming).unwrap();
         fs::write(paths.roaming.join("zanryo-v1.json"), b"{}").unwrap();
+        fs::write(paths.roaming.join("zanryo-v1.json.hub-scope"), b"{}").unwrap();
         fs::write(paths.roaming.join(".tmpA1b2C3"), b"partial").unwrap();
         fs::create_dir_all(paths.local.join(r"EBWebView\Default\Local Storage")).unwrap();
         fs::write(
@@ -429,6 +433,9 @@ pub mod tests {
 
     #[test]
     fn removes_data_credentials_and_keeps_the_unknown() {
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = tempfile::Builder::new()
             .prefix("zanryo data é ")
             .tempdir()
@@ -451,6 +458,7 @@ pub mod tests {
         assert!(credentials(&paths.service).unwrap().is_empty());
         assert!(!paths.local.exists());
         assert!(!paths.roaming.join("zanryo-v1.json").exists());
+        assert!(!paths.roaming.join("zanryo-v1.json.hub-scope").exists());
         assert!(!paths.roaming.join(".tmpA1b2C3").exists());
         assert_eq!(kept.0, [paths.roaming.join("notes.txt")]);
         assert_eq!(fs::read(paths.roaming.join("notes.txt")).unwrap(), b"mine");
@@ -476,6 +484,9 @@ pub mod tests {
     #[test]
     fn refuses_while_zanryo_runs() {
         use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::CreateMutexW};
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = tempfile::tempdir().unwrap();
         let paths = isolated(&d);
         fill(&paths);
@@ -485,6 +496,7 @@ pub mod tests {
         assert!(app_running(&paths.mutex));
         assert!(remove(&paths, &mut |_| ()).is_err());
         assert!(paths.roaming.join("zanryo-v1.json").exists());
+        assert!(paths.roaming.join("zanryo-v1.json.hub-scope").exists());
         assert_eq!(credentials(&paths.service).unwrap().len(), 2);
         unsafe { CloseHandle(mutex) };
         assert!(!app_running(&paths.mutex));
@@ -494,6 +506,9 @@ pub mod tests {
 
     #[test]
     fn never_follows_a_junction() {
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = tempfile::tempdir().unwrap();
         let paths = isolated(&d);
         fill(&paths);

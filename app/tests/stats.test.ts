@@ -1,3 +1,5 @@
+// @ts-ignore Node test types are intentionally outside the frontend build.
+import process from 'node:process';
 // @ts-ignore Node's test runner types are not part of the frontend build.
 import { describe, test } from 'node:test';
 // @ts-ignore Node's test runner types are not part of the frontend build.
@@ -166,6 +168,23 @@ describe('lecture du graphique', () => {
       assert.ok(ticks.every((t, i) => i === 0 || t > ticks[i - 1]));
     }
     assert.deepEqual(niceTicks(NOW, NOW), []);
+  });
+
+  test('les graduations quotidiennes restent à minuit aux deux changements d’heure', () => {
+    const previousTimezone = process.env.TZ;
+    try {
+      process.env.TZ = 'Europe/Paris';
+      for (const [month, firstDay] of [[2, 26], [9, 22]]) {
+        const expected = Array.from({ length: 5 }, (_, i) => new Date(2026, month, firstDay + i).getTime());
+        const start = expected[0];
+        const end = new Date(2026, month, firstDay + 4, 12).getTime();
+        assert.notEqual(new Date(start).getTimezoneOffset(), new Date(end).getTimezoneOffset());
+        assert.deepEqual(niceTicks(start, end), expected);
+      }
+    } finally {
+      if (previousTimezone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimezone;
+    }
   });
 
   test('résumé : pic sur la plage, prochaine échéance seulement si elle est à venir', () => {

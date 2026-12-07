@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { normalizeHubUrl } from '$lib/hubUrl';
-  import { backend, type Config } from '$lib/backend';
+  import { backend } from '$lib/backend';
   import { app, errorMessage } from '$lib/store.svelte';
   import { plural } from '$lib/format';
   import { tr } from '$lib/i18n.svelte';
@@ -75,10 +75,7 @@
     const ok = same
       ? true
       : await attempt(async () => {
-          const config: Config = structuredClone($state.snapshot(snapshot.config));
-          // La synchronisation des mesures locales reste telle qu’elle est (désactivée au départ).
-          config.hub = { ...config.hub, url: value, enabled: true, allow_insecure_local: plainHttp && insecure };
-          app.snapshot = await backend.saveConfig(config);
+          app.snapshot = await backend.changeConfig({ kind: 'hub', url: value, enabled: true, allow_insecure_local: plainHttp && insecure }, snapshot.snapshot_revision);
         });
     if (ok) {
       error = '';
@@ -88,9 +85,10 @@
 
   async function runTest() {
     await attempt(async () => {
-      app.snapshot = await backend.testHub();
-      // Certaines défaillances sont rapportées dans le snapshot plutôt que par un rejet.
-      const failure = app.snapshot.remote.error;
+      const result = await backend.testHub();
+      app.snapshot = result;
+      // Certaines défaillances sont rapportées dans la réponse plutôt que par un rejet.
+      const failure = result.remote.error;
       if (failure) throw failure;
     });
   }

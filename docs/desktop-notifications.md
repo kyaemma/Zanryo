@@ -32,7 +32,9 @@ Les destinations de l’espace restent gérées et chiffrées par le Hub Go exis
 
 Un clic **Tester la destination** émet exactement un POST avec `{"destination":"discord"}` ou `{"destination":"telegram"}`. Le test n’a aucun fallback vers des observations réelles. `404`/`405` rend le test indisponible, `409` signale l’absence de destination, `429` respecte `Retry-After`, `401` signale la clé invalide et les erreurs restent assainies. L’acceptation fournisseur ne garantit pas la lecture par le destinataire. Le Hub conserve lui-même ses limites entre redémarrages ; le bouton affiche également une attente locale après chaque tentative.
 
-Si les mesures locales sont synchronisées au Hub, ce dernier peut aussi alerter sur ces mesures. Le panneau Desktop affiche cette situation : choisir un seul émetteur pour une même destination évite deux messages. Le Desktop ne modifie jamais automatiquement les destinations du Hub.
+Le Hub est l’émetteur des alertes pour les mesures éligibles à la synchronisation lorsque celle-ci est activée et qu’une clé est disponible. Si la file est pleine, le nouveau relevé reste dans l’historique local sans alerte de secours du Desktop. Un relevé du même cycle déjà en attente peut encore déclencher l’alerte lors de la reprise. Une alerte peut être perdue si aucun relevé en attente ne représente le franchissement. Les mesures d’une source liée à une collecte autonome restent sous la responsabilité du Hub.
+
+Une mesure de durée inconnue peut entrer dans la file avant la première réponse du Hub. Son envoi attend que le Hub annonce la prise en charge. Après une lecture confirmant que le Hub ne prend pas en charge ces durées, les nouveaux relevés concernés restent locaux. Desktop peut alors alerter dès qu’aucun relevé de la même source ne reste en attente d’envoi au Hub. Les destinations et seuils des deux émetteurs se configurent séparément.
 
 ## Contrat IPC
 

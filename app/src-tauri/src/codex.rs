@@ -8,12 +8,11 @@ use sha2::Sha256;
 use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{ChildStdin, ChildStdout, Command},
 };
 use tokio_util::sync::CancellationToken;
 
 struct Rpc {
-    child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
 }
@@ -208,17 +207,32 @@ pub async fn collect(
         command.env("CODEX_HOME", home);
     }
     #[cfg(windows)]
-    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    {
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
+    #[cfg(target_os = "linux")]
+    command.process_group(0);
     let mut child = command.spawn().map_err(
         |_| "Impossible de démarrer Codex. Vérifiez le chemin du binaire natif et ses permissions.",
     )?;
+    let group = match crate::claude::ProcessGroup::new(&child) {
+        Ok(group) => group,
+        Err(_) => {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+            return Err("Isolation du processus Codex indisponible.".into());
+        }
+    };
+    #[cfg(windows)]
+    if let Err(error) = resume_isolated_child(&child) {
+        drop(group);
+        let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+        return Err(error);
+    }
     let input = child.stdin.take().ok_or("Codex stdin indisponible.")?;
     let output = BufReader::new(child.stdout.take().ok_or("Codex stdout indisponible.")?);
-    let mut rpc = Rpc {
-        child,
-        input,
-        output,
-    };
+    let mut rpc = Rpc { input, output };
     let work = async {
         rpc.request(1, "initialize", json!({"clientInfo":{"name":"zanryo_desktop","title":"Zanryo","version":"0.1.0"},"capabilities":{"experimentalApi":true}})).await?;
         rpc.send(json!({"method":"initialized"})).await?;
@@ -258,9 +272,90 @@ pub async fn collect(
         _ = cancel.cancelled() => Err("Collecte annulée à la fermeture.".into()),
         result = tokio::time::timeout(Duration::from_secs(u64::from(timeout)), work) => result.unwrap_or_else(|_| Err("Délai de collecte Codex dépassé ; dernière mesure conservée.".into())),
     };
-    let _ = rpc.child.kill().await;
-    let _ = rpc.child.wait().await;
+    // Terminate the group before the leader is reaped and its ID can be reused.
+    drop(group);
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
     result
+}
+
+#[cfg(windows)]
+fn resume_isolated_child(child: &tokio::process::Child) -> Result<()> {
+    use std::{
+        mem,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
+                Thread32Next,
+            },
+            Threading::{
+                GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
+                THREAD_SUSPEND_RESUME,
+            },
+        },
+    };
+
+    let error = "Le processus Codex isolé n’a pas pu être démarré.";
+    let pid = child.id().ok_or(error)?;
+    // SAFETY: This creates an owned read-only snapshot of threads in the system.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(error.into());
+    }
+    // SAFETY: The successful snapshot call returned a new handle.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = THREADENTRY32 {
+        dwSize: mem::size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The snapshot and the initialized output buffer are valid.
+    if unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } == 0 {
+        return Err(error.into());
+    }
+    let mut initial = None;
+    loop {
+        if entry.dwSize
+            < (mem::offset_of!(THREADENTRY32, th32OwnerProcessID) + mem::size_of::<u32>()) as u32
+        {
+            return Err(error.into());
+        }
+        if entry.th32OwnerProcessID == pid && initial.replace(entry.th32ThreadID).is_some() {
+            return Err(error.into());
+        }
+        entry.dwSize = mem::size_of::<THREADENTRY32>() as u32;
+        // SAFETY: The same valid snapshot and buffer are reused for the next entry.
+        if unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } == 0 {
+            if std::io::Error::last_os_error().raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
+                return Err(error.into());
+            }
+            break;
+        }
+    }
+
+    // SAFETY: OpenThread returns a new handle with only query and resume rights.
+    let thread = unsafe {
+        OpenThread(
+            THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
+            0,
+            initial.ok_or(error)?,
+        )
+    };
+    if thread.is_null() {
+        return Err(error.into());
+    }
+    // SAFETY: The successful OpenThread returned a new handle.
+    let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+    // SAFETY: Re-check ownership on the open handle before resuming the sole thread
+    // of our still-owned child, which was created suspended and is now in the job.
+    let resumed = unsafe {
+        GetProcessIdOfThread(thread.as_raw_handle()) == pid
+            && ResumeThread(thread.as_raw_handle()) == 1
+    };
+    if resumed { Ok(()) } else { Err(error.into()) }
 }
 
 #[cfg(test)]
@@ -322,6 +417,91 @@ mod tests {
                 .contains("démarrer")
         );
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn codex_stops_descendants_on_timeout_and_cancellation() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join(if cfg!(windows) {
+            "codex-tree.exe"
+        } else {
+            "codex-tree"
+        });
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex_tree.rs");
+        assert!(
+            std::process::Command::new("rustc")
+                .arg(fixture)
+                .args(["--edition", "2024", "-o"])
+                .arg(&executable)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        for cancelled in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let unrelated = tempfile::tempdir().unwrap();
+            let source = Source {
+                id: "process-tree".into(),
+                label: "Codex process tree fixture".into(),
+                enabled: true,
+                binary: executable.to_string_lossy().into_owned(),
+                codex_home: Some(home.path().to_string_lossy().into_owned()),
+                provider: "codex".into(),
+                profile_dir: None,
+                hub_source_id: None,
+            };
+            let mut unrelated_process = Command::new(&executable)
+                .arg("descendant")
+                .env("CODEX_HOME", unrelated.path())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let cancellation = CancellationToken::new();
+            let control = cancellation.clone();
+            let collection = tokio::spawn(async move {
+                collect(
+                    &source,
+                    "fixture-salt",
+                    if cancelled { 5 } else { 1 },
+                    &control,
+                )
+                .await
+            });
+            let wait_for = |path: PathBuf| async move {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while !path.is_file() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("fixture did not start or complete");
+            };
+            wait_for(home.path().join("ready")).await;
+            wait_for(unrelated.path().join("ready")).await;
+            if cancelled {
+                cancellation.cancel();
+            }
+            let error = collection.await.unwrap().unwrap_err();
+            std::fs::write(unrelated.path().join("release"), []).unwrap();
+            std::fs::write(home.path().join("release"), []).unwrap();
+            wait_for(unrelated.path().join("continued")).await;
+            assert!(unrelated_process.wait().await.unwrap().success());
+            let continued = home.path().join("continued");
+            let result = tokio::time::timeout(Duration::from_millis(400), async {
+                while !continued.is_file() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            assert!(
+                result.is_err(),
+                "Codex descendant survived, cancellation={cancelled}"
+            );
+            assert!(error.contains(if cancelled { "annulée" } else { "Délai" }));
+        }
+    }
+
     #[tokio::test]
     #[ignore = "Explicit opt-in read-only local authenticated Codex smoke"]
     async fn live_read_only() {

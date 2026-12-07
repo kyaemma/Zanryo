@@ -183,10 +183,10 @@ async fn windows_notification_vault_roundtrip() {
         assert!(hub::saved_key(&slot).unwrap().is_none());
     }
 }
-struct Sink {
-    config: HubConfig,
+pub(super) struct Sink {
+    pub(super) config: HubConfig,
     requests: Arc<Mutex<Vec<(String, Value)>>>,
-    count: Arc<AtomicUsize>,
+    pub(super) count: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for Sink {
@@ -194,7 +194,7 @@ impl Drop for Sink {
         self.task.abort();
     }
 }
-async fn sink(status: u16, body: &str, extra: &str, delay_ms: u64) -> Sink {
+pub(super) async fn sink(status: u16, body: &str, extra: &str, delay_ms: u64) -> Sink {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let config = HubConfig {
         url: format!("http://{}", listener.local_addr().unwrap()),
@@ -360,6 +360,99 @@ fn transitions_survive_restart_and_never_include_labels() {
             .is_some()
     );
 }
+#[test]
+fn reactivating_a_rule_rebases_cycle_and_keeps_real_exhaustion() {
+    let mut settings = Settings::default();
+    let mut old = measured(100.0, 0);
+    let at = old.observed_at;
+    old.windows[0].resets_at = Some(at + chrono::Duration::minutes(1));
+    assert!(
+        settings
+            .plan_for_source(Channel::Discord, "local", &old)
+            .is_some()
+    );
+
+    settings
+        .source_rules
+        .push(crate::notifications::SourceRule {
+            source_id: "local".into(),
+            enabled: false,
+            threshold: 80.0,
+        });
+    let mut baseline = old.clone();
+    baseline.observed_at = at + chrono::Duration::minutes(2);
+    baseline.windows[0].resets_at = Some(at + chrono::Duration::hours(5));
+    baseline.windows[0].used_percent = 90.0;
+    assert!(
+        settings
+            .plan_for_source(Channel::Discord, "local", &baseline)
+            .is_none()
+    );
+    settings.source_rules[0].enabled = true;
+    settings.rebase(&[Record {
+        source_id: "local".into(),
+        latest: Some(baseline.clone()),
+        ..Default::default()
+    }]);
+
+    let mut repeat = baseline;
+    repeat.observed_at += chrono::Duration::minutes(1);
+    assert!(
+        settings
+            .plan_for_source(Channel::Discord, "local", &repeat)
+            .is_none()
+    );
+    repeat.observed_at += chrono::Duration::minutes(1);
+    repeat.windows[0].used_percent = 100.0;
+    let text = settings
+        .plan_for_source(Channel::Discord, "local", &repeat)
+        .unwrap();
+    assert!(text.contains("quota épuisé"));
+    repeat.observed_at += chrono::Duration::minutes(1);
+    assert!(
+        settings
+            .plan_for_source(Channel::Discord, "local", &repeat)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_reading_without_a_reset_does_not_hide_exhaustion_in_the_next_cycle() {
+    for rebase in [false, true] {
+        let mut settings = Settings::default();
+        let mut initial = measured(100.0, 0);
+        let at = initial.observed_at;
+        initial.windows[0].resets_at = Some(at + chrono::Duration::minutes(1));
+        assert!(settings.plan(Channel::Discord, &initial).is_some());
+
+        let mut middle = initial.clone();
+        middle.observed_at = at + chrono::Duration::seconds(30);
+        middle.windows[0].used_percent = 90.0;
+        middle.windows[0].resets_at = None;
+        if rebase {
+            settings.rebase(&[Record {
+                source_id: initial.source_id.clone(),
+                latest: Some(middle.clone()),
+                ..Default::default()
+            }]);
+        } else {
+            assert!(settings.plan(Channel::Discord, &middle).is_none());
+        }
+
+        let mut next = initial;
+        next.observed_at = at + chrono::Duration::minutes(2);
+        next.windows[0].resets_at = Some(at + chrono::Duration::hours(5));
+        assert!(
+            settings
+                .plan(Channel::Discord, &next)
+                .unwrap()
+                .contains("quota épuisé")
+        );
+        next.observed_at += chrono::Duration::seconds(1);
+        assert!(settings.plan(Channel::Discord, &next).is_none());
+    }
+}
+
 #[test]
 fn only_a_confirmed_new_cycle_rearms_high_and_payloads_are_bounded() {
     let mut settings = Settings::default();

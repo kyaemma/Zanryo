@@ -55,10 +55,14 @@
       app.fail(tr('Adresse en HTTP : cochez « J’accepte d’utiliser HTTP sur mon réseau local » pour l’enregistrer.', 'HTTP address: tick “I accept using HTTP on my local network” to save it.'));
       return;
     }
-    await app.saveConfig(
+    await app.changeConfig(
       'hub-config',
-      (config) => {
-        config.hub = { url: url.trim(), enabled, sync_enabled: sync, allow_insecure_local: insecure };
+      {
+        kind: 'hub',
+        url: url.trim() !== savedUrl ? url.trim() : undefined,
+        enabled: enabled !== savedEnabled ? enabled : undefined,
+        sync_enabled: sync !== savedSync ? sync : undefined,
+        allow_insecure_local: insecure !== savedInsecure ? insecure : undefined,
       },
       urlChanges
         ? tr('Adresse enregistrée. La clé et la file de synchronisation de l’ancien Hub ont été retirées.', 'Address saved. The key and sync queue of the old Hub have been removed.')

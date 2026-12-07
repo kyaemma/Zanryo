@@ -1,4 +1,4 @@
-import { backend, type Config, type Snapshot } from './backend';
+import { backend, type ConfigChange, type Snapshot } from './backend';
 import { tr } from './i18n.svelte';
 import { translateError } from './backendErrors';
 
@@ -22,7 +22,16 @@ class App {
   get native(): boolean {
     return isNative();
   }
-  snapshot = $state<Snapshot | null>(null);
+  #snapshot = $state<Snapshot | null>(null);
+
+  get snapshot(): Snapshot | null {
+    return this.#snapshot;
+  }
+  set snapshot(next: Snapshot | null) {
+    // Native capture order applies even when replies from different commands arrive out of order.
+    if (next && this.#snapshot && next.snapshot_revision <= this.#snapshot.snapshot_revision) return;
+    this.#snapshot = next;
+  }
   /** Échec de lecture du snapshot, distinct des erreurs d’action (toasts). */
   loadError = $state('');
   now = $state(Date.now());
@@ -111,20 +120,11 @@ class App {
     }
   }
 
-  /** Clone la configuration courante, applique la modification et la sauvegarde. */
-  async saveConfig(key: string, change: (config: Config) => void, success?: string): Promise<boolean> {
-    return (
-      (await this.run(
-        key,
-        async () => {
-          if (!this.snapshot) throw tr('Backend indisponible.', 'Backend unavailable.');
-          const config = structuredClone($state.snapshot(this.snapshot.config));
-          change(config);
-          this.snapshot = await backend.saveConfig(config);
-        },
-        success,
-      )) !== null
-    );
+  async changeConfig(key: string, change: ConfigChange, success?: string, snapshotRevision = this.snapshot?.snapshot_revision): Promise<boolean> {
+    return (await this.run(key, async () => {
+      if (snapshotRevision === undefined) throw tr('Backend indisponible.', 'Backend unavailable.');
+      this.snapshot = await backend.changeConfig(change, snapshotRevision);
+    }, success)) !== null;
   }
 }
 

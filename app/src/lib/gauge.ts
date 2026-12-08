@@ -14,17 +14,24 @@ export function remaining(used: number | null | undefined): number | null {
   return Math.round((100 - Math.min(100, Math.max(0, used))) * 10) / 10;
 }
 
-/** Noms lisibles des groupes dont le fournisseur ne donne qu’un identifiant technique. */
-const bucketNames: Record<string, Record<string, () => string>> = {
-  antigravity: { gemini: () => 'Gemini', '3p': () => tr('Claude et GPT', 'Claude and GPT') },
-};
+/**
+ * Noms lisibles des groupes dont le fournisseur ne donne qu’un identifiant technique. Des `Map` et
+ * non des objets : un identifiant reçu comme `constructor` ou `__proto__` ne doit atteindre aucune
+ * propriété héritée.
+ */
+const bucketNames: ReadonlyMap<string, ReadonlyMap<string, () => string>> = new Map([
+  ['antigravity', new Map([
+    ['gemini', () => 'Gemini'],
+    ['3p', () => tr('Claude et GPT', 'Claude and GPT')],
+  ])],
+]);
 
 /**
  * Nom affiché d’un groupe de quota. Seul l’affichage change : l’identifiant reçu reste la clé de
- * l’historique, des alertes et des fenêtres masquées.
+ * l’historique, des alertes et des fenêtres masquées. Un identifiant inconnu est rendu tel quel.
  */
 export function bucketName(provider: string, bucket: string): string {
-  return bucketNames[provider]?.[bucket]?.() ?? bucket;
+  return bucketNames.get(provider)?.get(bucket)?.() ?? bucket;
 }
 
 /**

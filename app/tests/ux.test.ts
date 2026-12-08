@@ -233,6 +233,15 @@ describe('réinitialisation prévue', () => {
     assert.equal(bucketName('antigravity', 'nouveau'), 'nouveau');
     assert.equal(bucketName('codex', '3p'), '3p');
   });
+
+  test('un identifiant inconnu reste tel quel, même s’il porte le nom d’une propriété héritée', () => {
+    const inherited = ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', '__defineGetter__'];
+    for (const name of inherited) {
+      assert.equal(bucketName('antigravity', name), name);
+      assert.equal(bucketName(name, name), name);
+      assert.equal(bucketName(name, 'gemini'), 'gemini');
+    }
+  });
 });
 
 describe('cartes en colonnes sans trou', () => {

@@ -123,6 +123,26 @@ func TestRunAgyBounds(t *testing.T) {
 	}
 }
 
+func TestAgyEligibilityFailure(t *testing.T) {
+	for _, message := range []string{"Eligibility check failed", "Your current account is not eligible for Antigravity"} {
+		t.Run(message, func(t *testing.T) {
+			const extra = " private-cli-detail"
+			reply := `{"status":"ERROR","error":` + strconv.Quote(message+extra) + `}`
+			if _, err := parseAgyUsage([]byte(reply), time.Now()); err != errAgyEligibility {
+				t.Fatalf("JSON refusal: %v", err)
+			}
+			dir := t.TempDir()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			for _, fd := range []string{"1", "2"} {
+				if _, err := runAgy(ctx, "/bin/sh", dir, dir, "-c", `printf '%s\n' "$1" >&"$2"; exit 1`, "agy", message+extra, fd); err != errAgyEligibility {
+					t.Fatalf("CLI failure on fd %s: %v", fd, err)
+				}
+			}
+		})
+	}
+}
+
 func TestAgyQuotaReadStopsOnLoginPrompt(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "agy")

@@ -1,8 +1,26 @@
-import { tr } from './i18n.svelte';
+import { i18n, tr } from './i18n.svelte';
+
+const antigravityEligibility = {
+  fr: {
+    title: 'Accès à Antigravity refusé.',
+    help: "Vérifiez l'état de votre compte Google dans l'application officielle Antigravity, puis relancez la collecte.",
+  },
+  en: {
+    title: 'Access to Antigravity denied.',
+    help: 'Check the status of your Google account in the official Antigravity app, then retry collection.',
+  },
+};
+
+export const antigravityEligibilityMessages = {
+  fr: `${antigravityEligibility.fr.title} ${antigravityEligibility.fr.help}`,
+  en: `${antigravityEligibility.en.title} ${antigravityEligibility.en.help}`,
+};
 
 /** Only known collector codes are translated. Arbitrary server text is never rendered or copied. */
 export interface Diagnostic { title: string; help: string; code: string }
 export function collectionIssue(raw: string): Diagnostic {
+  if (raw === antigravityEligibilityMessages.fr || raw === antigravityEligibilityMessages.en)
+    return { ...antigravityEligibility[i18n.locale], code: 'antigravity_eligibility_denied' };
   if (/^(CLI (Claude Code|Grok|Codex|native) absente|Exécutable agy indisponible|Claude Code CLI unavailable|cannot start grok|Impossible de démarrer (Grok|agy|la CLI Claude))/.test(raw))
     return { title: tr('La CLI du fournisseur est introuvable.', 'The provider CLI was not found.'), help: tr('Installez la CLI officielle sur la machine qui collecte et vérifiez son chemin dans la source.', 'Install the official CLI on the machine that collects, and check its path in the source.'), code: 'provider_cli_missing' };
   if (/^(Connectez agy|Connectez Claude|Session Grok|Claude subscription session|Antigravity sign-in required|Grok authentication|Session (d’abonnement )?Claude)/.test(raw))

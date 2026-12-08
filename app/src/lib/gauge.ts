@@ -14,6 +14,27 @@ export function remaining(used: number | null | undefined): number | null {
   return Math.round((100 - Math.min(100, Math.max(0, used))) * 10) / 10;
 }
 
+/** Noms lisibles des groupes dont le fournisseur ne donne qu’un identifiant technique. */
+const bucketNames: Record<string, Record<string, () => string>> = {
+  antigravity: { gemini: () => 'Gemini', '3p': () => tr('Claude et GPT', 'Claude and GPT') },
+};
+
+/**
+ * Nom affiché d’un groupe de quota. Seul l’affichage change : l’identifiant reçu reste la clé de
+ * l’historique, des alertes et des fenêtres masquées.
+ */
+export function bucketName(provider: string, bucket: string): string {
+  return bucketNames[provider]?.[bucket]?.() ?? bucket;
+}
+
+/**
+ * Claude renvoie sa fenêtre de session à 0 % et sans échéance tant qu’aucune session n’a commencé
+ * (réponse vérifiée sur Claude Code 2.1.289). Ailleurs, une échéance absente reste inconnue.
+ */
+export function sessionNotStarted(gauge: QuotaGauge): boolean {
+  return gauge.provider === 'claude' && gauge.window === 'session' && gauge.used === 0 && !gauge.resetsAt;
+}
+
 export interface GaugeView {
   left: number | null;
   level: Level;
@@ -32,7 +53,8 @@ export function describeGauge(gauge: QuotaGauge | null, health: Health, now: num
 
   let reset: GaugeView['reset'] = null;
   if (gauge) {
-    if (!gauge.resetsAt) reset = { text: tr('Réinitialisation inconnue', 'Reset time unknown'), past: false, at: null };
+    if (sessionNotStarted(gauge)) reset = { text: tr('Session non démarrée', 'Session not started'), past: false, at: null };
+    else if (!gauge.resetsAt) reset = { text: tr('Réinitialisation inconnue', 'Reset time unknown'), past: false, at: null };
     else {
       const delta = Date.parse(gauge.resetsAt) - now;
       reset =
@@ -48,8 +70,8 @@ export function describeGauge(gauge: QuotaGauge | null, health: Health, now: num
     gauge === null || left === null
       ? tr('Aucune mesure disponible', 'No reading available')
       : tr(
-          `Fenêtre de ${length} : ${percent(left)} % restant${stale ? ', données anciennes' : ''}${reset?.past ? ', réinitialisation prévue non confirmée' : ''}`,
-          `Window of ${length}: ${percent(left)}% left${stale ? ', stale data' : ''}${reset?.past ? ', expected reset not confirmed' : ''}`,
+          `Fenêtre de ${length} : ${percent(left)} % restant${stale ? ', données anciennes' : ''}${reset?.past ? ', réinitialisation prévue non confirmée' : ''}${gauge && sessionNotStarted(gauge) ? ', session non démarrée' : ''}`,
+          `Window of ${length}: ${percent(left)}% left${stale ? ', stale data' : ''}${reset?.past ? ', expected reset not confirmed' : ''}${gauge && sessionNotStarted(gauge) ? ', session not started' : ''}`,
         );
 
   return {

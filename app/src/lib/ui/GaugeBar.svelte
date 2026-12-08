@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Health, QuotaGauge } from '$lib/model';
-  import { describeGauge } from '$lib/gauge';
+  import { bucketName, describeGauge } from '$lib/gauge';
   import { percent } from '$lib/format';
   import { tr } from '$lib/i18n.svelte';
   import Icon from './Icon.svelte';
@@ -15,7 +15,7 @@
     <div class="id">
       {#if gauge}
         <strong>{v.length}</strong>
-        {#if detail}<span class="cap mono">{gauge.bucket}</span>{/if}
+        {#if detail}{@const name = bucketName(gauge.provider, gauge.bucket)}<span class="cap" class:mono={name === gauge.bucket}>{name}</span>{/if}
       {:else}
         <strong>{tr('Aucune fenêtre', 'No window')}</strong>
       {/if}

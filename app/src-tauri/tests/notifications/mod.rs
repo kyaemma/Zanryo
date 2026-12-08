@@ -1,7 +1,7 @@
 use super::*;
 use crate::notifications::{
-    Channel, DeliveryStatus, Destination, DestinationInput, Settings, Transport, valid_discord,
-    valid_telegram,
+    Channel, DISCORD_AVATAR, DeliveryStatus, Destination, DestinationInput, Settings, Transport,
+    valid_discord, valid_telegram,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -516,7 +516,7 @@ async fn provider_acceptance_mentions_and_telegram_payload() {
             assert!(headers.starts_with("POST /api/webhooks/123/FAKE_TOKEN?wait=true "));
             assert_eq!(
                 body,
-                &json!({"content":"Fixed fixture","allowed_mentions":{"parse":[]}})
+                &json!({"username":"Zanryo","avatar_url":DISCORD_AVATAR,"content":"Fixed fixture","allowed_mentions":{"parse":[]}})
             );
         } else {
             assert!(headers.starts_with("POST /bot123:FAKE_TOKEN/sendMessage "));

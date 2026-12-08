@@ -85,19 +85,22 @@
     <div class="row">
       {#if source.collecting && stage.kind !== 'reading'}<span class="busy"><Icon name="refresh" size={14} />{tr('Collecte…', 'Collecting…')}</span>{/if}
       {#if source.gauges.length > 0}
-        <button
-          class="btn quiet small"
-          class:filtered={hiddenN > 0}
-          type="button"
-          aria-label={tr(`Fenêtres affichées pour ${source.label}`, `Windows shown for ${source.label}`)}
-          title={tr('Fenêtres affichées', 'Windows shown')}
-          onclick={() => (picking = true)}
-        >
-          <Icon name="eye" size={15} />
-        </button>
+        <!-- Un filtre actif reste signalé : l’œil coloré ne se cache pas. -->
+        <span class="contextual" class:pinned={hiddenN > 0}>
+          <button
+            class="btn quiet small"
+            class:filtered={hiddenN > 0}
+            type="button"
+            aria-label={tr(`Fenêtres affichées pour ${source.label}`, `Windows shown for ${source.label}`)}
+            title={tr('Fenêtres affichées', 'Windows shown')}
+            onclick={() => (picking = true)}
+          >
+            <Icon name="eye" size={15} />
+          </button>
+        </span>
       {/if}
       {@render actions?.()}
-      <RemoveSource {source} />
+      <span class="contextual"><RemoveSource {source} /></span>
     </div>
   </header>
 
@@ -285,6 +288,23 @@
   }
   .filtered {
     color: var(--accent-hi);
+  }
+  /* Œil et corbeille, comme le crayon : visibles au survol de la carte ou dès que le clavier y entre. */
+  .contextual {
+    display: contents;
+  }
+  .contextual:not(.pinned) > :global(button) {
+    opacity: 0;
+    transition: opacity 0.14s;
+  }
+  .source:hover .contextual > :global(button),
+  .source:focus-within .contextual > :global(button) {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .contextual:not(.pinned) > :global(button) {
+      opacity: 1;
+    }
   }
   .masked {
     display: flex;

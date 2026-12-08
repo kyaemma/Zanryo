@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 // @ts-ignore Node's test runner types are not part of the frontend build.
 import assert from 'node:assert/strict';
 import { checkLabel, defaultLabel } from '../src/lib/labels';
-import { describeGauge } from '../src/lib/gauge';
+import { bucketName, describeGauge } from '../src/lib/gauge';
 import { rowSpan } from '../src/lib/masonry';
 import { healthLabel, hubState, localSources, railStatus, remoteSources, summaryLine, tally, type Health, type QuotaGauge, type QuotaSource } from '../src/lib/model';
 import type { RemoteWindow, Snapshot, SourceView } from '../src/lib/backend';
@@ -195,7 +195,7 @@ describe('validation des noms', () => {
 
 describe('réinitialisation prévue', () => {
   const gauge = (resetsAt: string | null, stale = false): QuotaGauge => ({
-    key: 'k', minutes: 300, bucket: 'codex', window: 'primary', used: 40, resetsAt, stale, collectedAt: '2026-01-01T10:00:00Z', note: null,
+    key: 'k', provider: 'codex', minutes: 300, bucket: 'codex', window: 'primary', used: 40, resetsAt, stale, collectedAt: '2026-01-01T10:00:00Z', note: null,
   });
 
   test('une échéance passée n’est pas présentée comme une réinitialisation confirmée', () => {
@@ -214,6 +214,24 @@ describe('réinitialisation prévue', () => {
     const future = describeGauge(gauge('2026-01-01T14:00:00Z'), 'fresh', NOW);
     assert.match(future.reset!.text, /dans 2 h/);
     assert.equal(future.reset!.past, false);
+  });
+
+  test('session Claude non démarrée : seulement à 0 % sans échéance, et seulement chez Claude', () => {
+    const session = (over: Partial<QuotaGauge>): QuotaGauge => ({ ...gauge(null), provider: 'claude', bucket: 'claude', window: 'session', used: 0, ...over });
+    const idle = describeGauge(session({}), 'fresh', NOW);
+    assert.equal(idle.reset?.text, 'Session non démarrée');
+    assert.match(idle.aria, /session non démarrée/);
+    assert.equal(describeGauge(session({ used: 3 }), 'fresh', NOW).reset?.text, 'Réinitialisation inconnue');
+    assert.equal(describeGauge(session({ window: 'seven_day' }), 'fresh', NOW).reset?.text, 'Réinitialisation inconnue');
+    assert.equal(describeGauge(session({ provider: 'antigravity' }), 'fresh', NOW).reset?.text, 'Réinitialisation inconnue');
+    assert.match(describeGauge(session({ resetsAt: '2026-01-01T14:00:00Z' }), 'fresh', NOW).reset!.text, /dans 2 h/);
+  });
+
+  test('les groupes Antigravity ont un nom lisible, les identifiants restent les clés', () => {
+    assert.equal(bucketName('antigravity', '3p'), 'Claude et GPT');
+    assert.equal(bucketName('antigravity', 'gemini'), 'Gemini');
+    assert.equal(bucketName('antigravity', 'nouveau'), 'nouveau');
+    assert.equal(bucketName('codex', '3p'), '3p');
   });
 });
 

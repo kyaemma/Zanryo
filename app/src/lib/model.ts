@@ -12,6 +12,8 @@ export type Origin = 'local' | 'hub' | 'client';
 
 export interface QuotaGauge {
   key: string;
+  /** Fournisseur de la source : il donne le sens de `bucket` et d’une échéance absente. */
+  provider: string;
   minutes: number;
   bucket: string;
   window: string;
@@ -61,8 +63,10 @@ export const healthHint: Record<Health, string> = {
 export function localSources(snapshot: Snapshot): QuotaSource[] {
   return snapshot.sources.map((view) => {
     const latest = view.latest;
+    const provider = view.source.provider ?? 'codex';
     const gauges: QuotaGauge[] = (latest?.windows ?? []).map((w) => ({
       key: `${w.bucket}/${w.window}`,
+      provider,
       minutes: w.window_minutes ?? 0,
       bucket: w.bucket,
       window: w.window,
@@ -83,7 +87,7 @@ export function localSources(snapshot: Snapshot): QuotaSource[] {
       label: view.source.label,
       hubLabel: null,
       origin: 'local',
-      provider: view.source.provider ?? 'codex',
+      provider,
       health,
       observedAt: latest?.observed_at ?? null,
       lastAttempt: view.last_attempt,
@@ -106,6 +110,7 @@ export function remoteSources(snapshot: Snapshot): QuotaSource[] {
     const notes = new Set(source.error ? [source.error] : []);
     const gauges: QuotaGauge[] = windows.map((w) => ({
       key: JSON.stringify([w.source, w.account ?? '', w.kind, w.bucket, w.window]),
+      provider: source.provider,
       minutes: w.window_minutes ?? 0,
       bucket: w.bucket,
       window: w.window,

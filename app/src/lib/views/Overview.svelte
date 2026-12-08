@@ -88,9 +88,14 @@
       {#if total > 0}
         <!-- Une seule grille : l’origine se lit sur l’écusson de chaque carte, cette ligne en donne la clé. -->
         <p class="legend faint small">
-          <span class="key"><span class="badge"><Icon name="desktop" size={11} /></span>{plural(local.length, tr('sur ce PC', 'on this PC'), tr('sur ce PC', 'on this PC'))}</span>
+          <!-- Une origine sans source n’est pas listée : « 0 sur ce PC » n’apprend rien. -->
+          {#if local.length > 0}
+            <span class="key"><span class="badge"><Icon name="desktop" size={11} /></span>{plural(local.length, tr('sur ce PC', 'on this PC'), tr('sur ce PC', 'on this PC'))}</span>
+          {/if}
           {#if hubReady}
-            <span class="key"><span class="badge hub"><Icon name="hub" size={11} /></span>{plural(remote.length, tr('via le Hub', 'via the Hub'), tr('via le Hub', 'via the Hub'))}</span>
+            {#if remote.length > 0}
+              <span class="key"><span class="badge hub"><Icon name="hub" size={11} /></span>{plural(remote.length, tr('via le Hub', 'via the Hub'), tr('via le Hub', 'via the Hub'))}</span>
+            {/if}
             <span>{tr('Hub consulté ', 'Hub checked ')}{ago(snapshot.remote.checked_at, app.now)}</span>
           {/if}
         </p>

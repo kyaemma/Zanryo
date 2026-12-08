@@ -125,6 +125,9 @@ func imageWebhook(t *testing.T) (*http.Client, *alertCapture) {
 			if _, ok := raw["flags"]; ok {
 				t.Error("V2 must not be set while uploading")
 			}
+			if raw["username"] != "Zanryo" || raw["avatar_url"] != discordAvatar {
+				t.Error("image alert not signed as Zanryo")
+			}
 
 			file := form.File["files[0]"][0]
 			f, err := file.Open()

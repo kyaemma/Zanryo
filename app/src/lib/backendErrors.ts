@@ -1,3 +1,4 @@
+import { antigravityEligibilityMessages } from './diagnostics';
 import { i18n } from './i18n.svelte';
 
 /**
@@ -396,6 +397,8 @@ const PATTERNS: [RegExp, string][] = [
 ];
 
 export function translateError(text: string): string {
+  if (text === antigravityEligibilityMessages.fr || text === antigravityEligibilityMessages.en)
+    return antigravityEligibilityMessages[i18n.locale];
   if (i18n.locale !== 'en') return text;
   const exact = EXACT[text];
   if (exact) return exact;

@@ -19,8 +19,9 @@ import (
 const agyOutputLimit = 1 << 20
 
 var (
-	errAgyAuth    = errors.New("Antigravity sign-in required; authenticate agy in the Hub profile")
-	errAgyNoQuota = errors.New("no Antigravity subscription quota available")
+	errAgyEligibility = errors.New("Access to Antigravity denied. Check the status of your Google account in the official Antigravity app, then retry collection.")
+	errAgyAuth        = errors.New("Antigravity sign-in required; authenticate agy in the Hub profile")
+	errAgyNoQuota     = errors.New("no Antigravity subscription quota available")
 )
 
 func checkAgySettings(home string) error {
@@ -80,6 +81,9 @@ func supportedAgyVersion(stdout []byte) bool {
 
 func agyDiagnosis(text string) error {
 	text = strings.ToLower(text)
+	if strings.Contains(text, "eligibility check failed") || strings.Contains(text, "your current account is not eligible for antigravity") {
+		return errAgyEligibility
+	}
 	for _, phrase := range []string{"please sign in", "not logged into", "authentication required", "login required", "credentials have expired"} {
 		if strings.Contains(text, phrase) {
 			return errAgyAuth

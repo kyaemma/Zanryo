@@ -7,6 +7,23 @@ import { translateError } from '../../src/lib/backendErrors';
 import { backend, type Snapshot } from '../../src/lib/backend';
 import { app } from '../../src/lib/store.svelte';
 import { HubFlow, hubFlows } from '../../src/lib/hubFlow.svelte';
+import { stageOf } from '../../src/lib/sourceState';
+
+const eligibilityFr = "Accès à Antigravity refusé. Vérifiez l'état de votre compte Google dans l'application officielle Antigravity, puis relancez la collecte.";
+const eligibilityEn = 'Access to Antigravity denied. Check the status of your Google account in the official Antigravity app, then retry collection.';
+
+function verifyEligibilityDiagnostic(expected: string) {
+  const collectedAt = '2026-11-06T12:00:00Z';
+  const gauges = [{ key: 'gemini/5h', bucket: 'gemini', window: '5h', minutes: 300, used: 40, resetsAt: null, stale: true, collectedAt, note: null }];
+  for (const [origin, error] of [['local', eligibilityFr], ['hub', eligibilityEn]] as const) {
+    const stage = stageOf({ origin, provider: 'antigravity', health: 'error', error, gauges, collecting: false, lastAttempt: collectedAt });
+    assert.equal(stage.technical?.code, 'antigravity_eligibility_denied');
+    assert.equal(stage.message, expected);
+    assert.equal(stage.kept, true);
+    assert.equal(stage.action, 'retry');
+    assert.equal(translateError(error), expected);
+  }
+}
 
 export function verify() {
   let translated = $derived(tr('Bonjour', 'Hello'));
@@ -28,6 +45,7 @@ export function verify() {
   assert.equal(rendered.at(-1), 'Hello');
   assert.equal(localStorage.getItem('zanryo.ui.locale'), 'en');
   assert.equal(error, 'Hub key required.');
+  verifyEligibilityDiagnostic(eligibilityEn);
   assert.equal(translateError('Version Antigravity trop ancienne (agy 1.0.0). Zanryo exige agy 1.1.11 ou plus récent.'), 'Antigravity version too old (agy 1.0.0). Zanryo requires agy 1.1.11 or newer.');
   assert.equal(translateError('Unknown diagnostic'), 'Unknown diagnostic');
   i18n.set('fr');
@@ -37,6 +55,7 @@ export function verify() {
   assert.equal(rendered.at(-1), 'Bonjour');
   assert.equal(localStorage.getItem('zanryo.ui.locale'), 'fr');
   assert.equal(error, 'Clé Hub requise.');
+  verifyEligibilityDiagnostic(eligibilityFr);
   i18n.set('auto');
   flushSync();
   assert.equal(i18n.locale, 'fr');

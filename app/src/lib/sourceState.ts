@@ -73,6 +73,11 @@ export function stageOf(source: Pick<QuotaSource, 'provider' | 'origin' | 'healt
             `Sign in to your subscription in the ${provider.cli} CLI ${where}, then try again.${old}`,
           ),
         };
+      case 'antigravity_eligibility_denied':
+        return {
+          kind: 'failed', tone: kept ? 'warn' : 'bad', label: tr('Accès refusé', 'Access denied'), kept, technical, action: 'retry',
+          message: `${issue.title} ${issue.help}`,
+        };
       case 'provider_quota_unavailable':
       case 'quota_unavailable':
         return {

@@ -360,6 +360,9 @@ pub struct ManagedDetail {
     pub last_attempt: Option<String>,
     pub error: Option<String>,
 }
+
+const HUB_AGY_ELIGIBILITY_DENIED: &str = "Access to Antigravity denied. Check the status of your Google account in the official Antigravity app, then retry collection.";
+
 impl ManagedDetail {
     fn checked(mut self, id: &str) -> Result<Self> {
         if self.id != id
@@ -370,6 +373,9 @@ impl ManagedDetail {
             return Err("Réglages de source Hub incompatibles.".into());
         }
         self.error = self.error.filter(|e| !e.is_empty()).map(|e| {
+            if self.provider == "antigravity" && e == HUB_AGY_ELIGIBILITY_DENIED {
+                return HUB_AGY_ELIGIBILITY_DENIED.into();
+            }
             let e = e.to_ascii_lowercase();
             if e.contains("authentication") || e.contains("sign-in") || e.contains("session missing") || e.contains("expired") {
                 "Session fournisseur absente ou expirée. Connectez ce profil depuis cette fenêtre."
@@ -409,6 +415,9 @@ impl ProviderSource {
         }
         // The remote may be older or compromised: don't forward arbitrary process output.
         self.error = self.error.filter(|e| !e.is_empty()).map(|e| {
+            if self.provider == "antigravity" && e == HUB_AGY_ELIGIBILITY_DENIED {
+                return HUB_AGY_ELIGIBILITY_DENIED.into();
+            }
             let e = e.to_lowercase();
             if e.contains("authentication") || e.contains("sign-in") || e.contains("session missing") || e.contains("expired") {
                 "Session fournisseur absente ou expirée. Reconnectez la CLI directement sur le Hub."
@@ -1298,6 +1307,28 @@ mod tests {
         assert!(!serde_json::to_string(&state).unwrap().contains("PRIVATE"));
     }
     use super::*;
+
+    #[test]
+    fn hub_source_checks_keep_only_the_fixed_antigravity_eligibility_diagnostic() {
+        let expected = "Access to Antigravity denied. Check the status of your Google account in the official Antigravity app, then retry collection.";
+        let decorated = format!("{expected} private-cli-detail");
+        for (error, recognized) in [(expected, true), (decorated.as_str(), false)] {
+            let reply = serde_json::json!({
+                "id": "fixture", "label": "Fixture", "provider": "antigravity", "enabled": true,
+                "ready": true, "interval_minutes": 15, "login_command": "agy", "error": error,
+            });
+            let managed: ManagedDetail = serde_json::from_value(reply.clone()).unwrap();
+            let provider: ProviderSource = serde_json::from_value(reply).unwrap();
+            for displayed in [
+                managed.checked("fixture").unwrap().error.unwrap(),
+                provider.checked("fixture").unwrap().error.unwrap(),
+            ] {
+                assert_eq!(displayed == expected, recognized);
+                assert!(!displayed.contains("private-cli-detail"));
+            }
+        }
+    }
+
     #[test]
     fn url_security() {
         for url in [

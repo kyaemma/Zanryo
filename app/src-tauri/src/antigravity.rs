@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 const NO_QUOTA: &str = "Aucun quota d’abonnement Antigravity disponible.";
 const AUTH_REQUIRED: &str = "Connectez agy à votre compte Google avant de tester la source.";
+const ELIGIBILITY_DENIED: &str = "Accès à Antigravity refusé. Vérifiez l'état de votre compte Google dans l'application officielle Antigravity, puis relancez la collecte.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,7 +156,11 @@ struct Bucket {
 
 fn diagnosis(text: &str) -> Option<&'static str> {
     let text = text.to_ascii_lowercase();
-    if [
+    if text.contains("eligibility check failed")
+        || text.contains("your current account is not eligible for antigravity")
+    {
+        Some(ELIGIBILITY_DENIED)
+    } else if [
         "please sign in",
         "not logged into",
         "authentication required",
@@ -415,6 +420,48 @@ pub async fn collect(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const ELIGIBILITY_ERRORS: [&str; 2] = [
+        "Eligibility check failed",
+        "Your current account is not eligible for Antigravity",
+    ];
+
+    #[test]
+    fn eligibility_failure_in_json_returns_a_fixed_diagnostic() {
+        for message in ELIGIBILITY_ERRORS {
+            let reply =
+                json!({"status": "ERROR", "error": format!("{message} private-cli-detail")});
+            let result = parse_usage(&serde_json::to_vec(&reply).unwrap(), Utc::now());
+            assert_eq!(result.unwrap_err(), ELIGIBILITY_DENIED);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn eligibility_failure_on_cli_exit_returns_a_fixed_diagnostic() {
+        let profile = tempfile::tempdir().unwrap();
+        for message in ELIGIBILITY_ERRORS {
+            let output = format!("{message} private-cli-detail");
+            for fd in ["1", "2"] {
+                let result = run(
+                    Path::new("/bin/sh"),
+                    profile.path(),
+                    profile.path(),
+                    &[
+                        "-c",
+                        r#"printf '%s\n' "$1" >&"$2"; exit 1"#,
+                        "agy",
+                        &output,
+                        fd,
+                    ],
+                    Instant::now() + Duration::from_secs(5),
+                    &CancellationToken::new(),
+                )
+                .await;
+                assert_eq!(result.unwrap_err(), ELIGIBILITY_DENIED);
+            }
+        }
+    }
 
     #[tokio::test]
     async fn login_prompt_interrupts_quota_read_before_eof() {

@@ -169,7 +169,7 @@
     </section>
     <section class="stack section">
       <h3>{tr('2. Lire les quotas', '2. Read quotas')}</h3>
-      {#if detail.error}<p class="callout warn small">{detail.error}</p>
+      {#if detail.error}<p class="callout warn small">{errorMessage(detail.error)}</p>
       {:else if detail.last_observed}<p class="faint small">{tr('Dernière mesure :', 'Last measurement:')} {ago(detail.last_observed, now)}. {tr('Les fenêtres reçues sont disponibles dans l’aperçu et l’historique.', 'Received windows are available in the overview and history.')}</p>
       {:else}<p class="faint small">{tr('Aucune mesure reçue. Une connexion réussie ne garantit pas que le fournisseur expose ses quotas.', 'No measurement received. A successful sign-in does not guarantee that the provider exposes its quotas.')}</p>{/if}
       <!-- La lecture est automatique après la connexion : ce bouton ne sert qu’à relancer. -->

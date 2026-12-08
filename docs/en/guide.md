@@ -39,7 +39,7 @@ bun run tauri dev
 
 To build the Windows GPUI installer and Desktop package, follow the [installer build guide](../../installer/README.md#build).
 
-Windows is the tested desktop platform. Linux implements a tray popover through StatusNotifierItem, with a menu-only fallback when no compatible host is available. This does not establish support for every desktop environment or Wayland configuration. A saved Hub key on Linux may not survive a logout or reboot. macOS is not supported.
+Windows is the tested desktop platform. Linux implements a tray popover through StatusNotifierItem, with a menu-only fallback when no compatible host is available. This does not establish support for every desktop environment or Wayland configuration. Remembering credentials on Linux requires an unlocked Secret Service with a persistent default collection, such as GNOME Keyring or KWallet. macOS is not supported.
 
 On first launch, choose **Zanryo Lite** or **Zanryo Complete**, or **Skip for now** to decide later.
 
@@ -197,7 +197,7 @@ When local readings are waiting to be sent to an unreachable Hub, a short notice
 - There is no Zanryo cloud. Your data stays on your computer and on the Hub you host.
 - Provider session files are never copied from Desktop to the Hub. The one-time browser code for Claude or Antigravity is passed to the CLI waiting on the Hub and kept in memory only.
 - Account identities are stored as fingerprints or aliases, not as email addresses.
-- Desktop keeps your Hub key and local alert destinations in the Windows Credential Manager or the Linux kernel keyring, or in memory only if you choose.
+- Desktop keeps your saved Hub key and local alert destinations in Windows Credential Manager or in the persistent default collection of the Linux desktop Secret Service. If the Linux vault is missing or locked, unlock or set up your desktop vault and retry, or turn off remembering to keep the value in memory until Desktop exits. Entries from older Linux builds can still be read while present in the kernel keyring. Save them again to move them to the persistent vault before a reboot clears the kernel keyring.
 - Every Hub data route requires your key, even on localhost. Only `/health` is open.
 - Alert destinations saved on the Hub through the app or API are encrypted with AES-GCM. Keep database and key backups private and separate. Destinations set through environment variables are only as private as the host.
 - The Hub has **no built-in TLS**. Never expose its plain HTTP port to the internet.

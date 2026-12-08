@@ -579,6 +579,10 @@ async fn patch_hub_alert_settings(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
+    if let Some(success) = hub::run_vault_worker() {
+        std::process::exit(i32::from(!success));
+    }
+    #[cfg(target_os = "linux")]
     tray::prefer_x11();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {

@@ -39,3 +39,169 @@ macro_rules! trf {
         if crate::lang::en() { format!($en $(, $arg)*) } else { format!($fr $(, $arg)*) }
     };
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ErrorKind {
+    UnknownInstallation,
+    ForeignShortcut,
+    AppOpen,
+    Locked,
+    Integration,
+    Unexpected,
+    Cancelled,
+    Release,
+    Package,
+    Conflict,
+    Busy,
+    WebView,
+    ReinstallBackup,
+    UninstalledDataRemaining,
+}
+
+impl ErrorKind {
+    fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::UnknownInstallation => (
+                "Installation non reconnue. Vérifiez le dossier de Zanryo et son entrée dans les Paramètres Windows.",
+                "Unrecognised installation. Check the Zanryo folder and its entry in Windows Settings.",
+            ),
+            Self::ForeignShortcut => (
+                "Un raccourci étranger occupe l'emplacement de Zanryo. Vérifiez les raccourcis du menu Démarrer et du dossier Démarrage.",
+                "Another shortcut occupies Zanryo's location. Check the Start menu and Startup folder shortcuts.",
+            ),
+            Self::AppOpen => (
+                "Zanryo est ouvert. Quittez-le depuis la zone de notification.",
+                "Zanryo is running. Quit it from the notification area.",
+            ),
+            Self::Locked => (
+                "Un fichier de Zanryo est verrouillé. Fermez les applications qui l'utilisent.",
+                "A Zanryo file is locked. Close any applications using it.",
+            ),
+            Self::Integration => (
+                "Windows n'a pas pu vérifier ou mettre à jour l'intégration de Zanryo.",
+                "Windows couldn't check or update the Zanryo integration.",
+            ),
+            Self::Unexpected => (
+                "Une erreur inattendue a interrompu l'opération.",
+                "An unexpected error stopped the operation.",
+            ),
+            Self::Cancelled => (
+                "Vous avez annulé l'opération.",
+                "You cancelled the operation.",
+            ),
+            Self::Release => (
+                "Publication signée indisponible ou refusée. Vérifiez votre connexion et la date de Windows, puis réessayez avec le dernier installeur.",
+                "The signed release is unavailable or was rejected. Check your connection and the Windows date, then try again with the latest installer.",
+            ),
+            Self::Package => (
+                "Le téléchargement ou la vérification du paquet a échoué. Vérifiez votre connexion, puis réessayez.",
+                "The package download or verification failed. Check your connection, then try again.",
+            ),
+            Self::Conflict => (
+                "Une autre installation de Zanryo ou ses fichiers occupent encore l’ancien ou le nouvel emplacement. Vérifiez les raccourcis et les entrées dans les Paramètres Windows.",
+                "Another Zanryo installation or its files still occupies the old or new location. Check the shortcuts and Windows Settings entries.",
+            ),
+            Self::ReinstallBackup => (
+                "La réinstallation a échoué. Une sauvegarde de la version précédente reste dans le dossier de préparation. Conservez les fichiers avant de demander de l’aide.",
+                "Reinstall failed. A backup of the previous version remains in the staging folder. Keep the files and ask for help.",
+            ),
+            Self::UninstalledDataRemaining => (
+                "Zanryo est désinstallé. Certaines données locales restent sur ce PC.",
+                "Zanryo was uninstalled. Some local data remains on this PC.",
+            ),
+            Self::WebView => (
+                "WebView2 Runtime est requis. Installez-le depuis le site de Microsoft, puis réessayez.",
+                "WebView2 Runtime is required. Install it from Microsoft's website and try again.",
+            ),
+            Self::Busy => (
+                "Une autre opération Zanryo est en cours. Attendez qu'elle se termine.",
+                "Another Zanryo operation is in progress. Wait for it to finish.",
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Recovery {
+    Unchanged,
+    Restored,
+    Incomplete,
+}
+
+impl Recovery {
+    fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Unchanged => (
+                "L'ancienne installation et vos données ont été conservées.",
+                "Your previous installation and data were kept.",
+            ),
+            Self::Restored => (
+                "L'ancienne installation a été restaurée. Vos données ont été conservées.",
+                "Your previous installation was restored. Your data was kept.",
+            ),
+            Self::Incomplete => (
+                "La restauration de l'ancienne installation est incomplète. Vos données ont été conservées. Gardez les fichiers en place pour permettre une restauration.",
+                "The previous installation was only partially restored. Your data was kept. Leave the existing files in place to allow recovery.",
+            ),
+        }
+    }
+}
+
+/// Diagnostic d'une opération affiché par GPUI. Les détails fournisseurs restent hors de l'écran.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UiError {
+    pub kind: ErrorKind,
+    pub recovery: Option<Recovery>,
+}
+
+impl UiError {
+    pub fn message(self) -> &'static str {
+        let (fr, en) = self.kind.text();
+        tr(fr, en)
+    }
+
+    pub fn recovery_message(self) -> Option<&'static str> {
+        self.recovery.map(|recovery| {
+            let (fr, en) = recovery.text();
+            tr(fr, en)
+        })
+    }
+
+    pub fn retryable(self) -> bool {
+        self.recovery != Some(Recovery::Incomplete)
+            && !matches!(
+                self.kind,
+                ErrorKind::UnknownInstallation
+                    | ErrorKind::Conflict
+                    | ErrorKind::ReinstallBackup
+                    | ErrorKind::UninstalledDataRemaining
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_outcomes_are_distinct_in_both_languages() {
+        let (restored_fr, restored_en) = Recovery::Restored.text();
+        let (incomplete_fr, incomplete_en) = Recovery::Incomplete.text();
+        assert!(restored_fr.contains("a été restaurée"));
+        assert!(restored_en.contains("was restored"));
+        assert!(incomplete_fr.contains("incomplète"));
+        assert!(incomplete_en.contains("partially restored"));
+        let error = UiError {
+            kind: ErrorKind::Integration,
+            recovery: Some(Recovery::Incomplete),
+        };
+        assert!(!error.retryable());
+        assert!(
+            UiError {
+                recovery: Some(Recovery::Restored),
+                ..error
+            }
+            .retryable()
+        );
+    }
+}

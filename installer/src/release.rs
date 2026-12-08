@@ -21,6 +21,7 @@ pub const CHANNEL: &str = "beta";
 pub const MANIFEST_NAME: &str = "zanryo-release.json";
 pub const SIGNATURE_NAME: &str = "zanryo-release.json.sig";
 /// Adresse fixe du canal : une release GitHub dont seuls le manifeste et sa signature changent.
+#[cfg(not(feature = "qualification"))]
 pub const CHANNEL_URL: &str = "https://github.com/kyaemma/Zanryo/releases/download/channel-beta";
 const SCHEMA: u64 = 1;
 const MAX_DOCUMENT: usize = 64 * 1024;
@@ -433,7 +434,7 @@ mod tests {
 
     #[test]
     fn downgrade_and_replay_are_refused() {
-        let installed = |v: &str, serial| Receipt { desktop: v.into(), installer: "0.1.0-beta.1".into(), serial, startup: false };
+        let installed = |v: &str, serial| Receipt::new(v, serial, false);
         let mut r = rules("2026-11-30");
         r.installed = Rules::current(Some(&installed("0.1.0-beta.10", 5))).installed;
         // Plus récente (beta.10 < beta.11, ordre numérique) ou identique : acceptée.

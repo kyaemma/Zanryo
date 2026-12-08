@@ -237,6 +237,44 @@ Before publishing:
    repeat installation from public assets in that environment, including offline/retry.
    Draft-only validation is not a successful public download.
 
+### Migrating from the Tauri NSIS installer
+
+The Windows NSIS package before commit \`92945a9\` reported Desktop \`0.1.0\`.
+It installed under \`%LOCALAPPDATA%\Zanryo\`, with its own \`Uninstall\Zanryo\`
+and \`Software\kyaemma\Zanryo\` entries. The old release workflow and the
+[Tauri CLI 2.12.4 NSIS template](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.4/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi)
+document this layout. GPUI checks the registration, Windows version resources of both
+executables, the NSIS uninstaller header and the Start menu shortcut before offering to migrate.
+A recognized GPUI installation plus legacy installation markers blocks operations sharing
+the same files or data until the conflict is resolved.
+
+The signed beta channel must offer Desktop \`0.1.0-beta.2\` or later for this path.
+The historical NSIS version predates the beta numbering. GPUI receipts still enforce their
+usual Desktop version and manifest serial checks. The production version and manifest floor
+need to be set as part of the release.
+
+Migration preserves the historical Desktop data paths, the Windows credential namespace,
+provider CLI sessions and the Hub connection. GPUI checks the new installation and Windows
+registration before retiring the old program files. Existing managed Desktop and startup
+shortcuts and an exact legacy Windows Run command are retargeted. A foreign file or shortcut
+in an optional location is kept and reported. The installer never runs the historical
+uninstaller. If cancellation or an error occurs, it attempts to restore the previous program,
+links and registration. A resource changed by another program is preserved and may leave an
+incomplete restoration. Keep any reported files and the staging directory in that case.
+The rollback is in-process and does not guarantee recovery after power loss or a forced exit.
+
+For native migration tests, use the isolated qualification settings above with a freshly
+signed synthetic beta.2 channel. Set \`ZANRYO_NSIS_TEST_BINARIES\` to an isolated directory
+containing synthetic \`app.exe\` and \`uninstall.exe\`. Use the historical Tauri version resources
+on the synthetic application and a real NSIS uninstaller produced by the historical
+template. Redirect any legacy setup used to produce these files to a disposable profile
+and disjoint registry keys. The tests construct their own temporary profiles, registry
+keys, mutex and credential target. Never supply binaries from a live installation.
+
+\`\`\`powershell
+cargo test --manifest-path installer/Cargo.toml --locked --features qualification windows::legacy_tests:: -- --ignored --test-threads=1
+\`\`\`
+
 ### Windows Settings regression test
 
 Run this test in a disposable Windows x64 VM or account with WebView2 and the Windows build

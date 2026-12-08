@@ -9,7 +9,11 @@
 //!
 //! Jamais touchés : les sessions des CLI des fournisseurs (`~/.codex`, `~/.claude`…), les données du
 //! Hub distant, et tout fichier ou dossier inconnu, laissé en place et signalé.
-use crate::{lang::tr, package::safe_path};
+use crate::{
+    diagnostic::Diagnostic,
+    lang::{ErrorKind, tr},
+    package::safe_path,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -89,14 +93,7 @@ pub fn ensure_closed_message() -> &'static str {
 }
 
 pub fn ensure_closed(mutex: &str) -> Result<()> {
-    ensure!(
-        !app_running(mutex),
-        "{}",
-        tr(
-            "Zanryo est ouvert. Quittez-le depuis la zone de notification (clic droit sur l'icône, puis « Quitter Zanryo »), puis réessayez.",
-            "Zanryo is running. Quit it from the notification area (right-click the icon, then “Quit Zanryo”), then try again."
-        )
-    );
+    ensure!(!app_running(mutex), Diagnostic::new(ErrorKind::AppOpen));
     Ok(())
 }
 

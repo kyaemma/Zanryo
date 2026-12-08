@@ -1,6 +1,9 @@
 //! A closed, versioned payload. No code from the archive runs before its digest is checked.
 //! Which payload to install comes from the signed release manifest (`release.rs`).
-use crate::lang::tr;
+use crate::{
+    diagnostic::Diagnostic,
+    lang::{ErrorKind, tr},
+};
 use anyhow::{Context, Result, bail, ensure};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -75,8 +78,7 @@ impl Package {
 pub fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     ensure!(
         !cancel.load(Ordering::Relaxed),
-        "{}",
-        tr("Installation annulée ; vous pouvez réessayer.", "Installation cancelled; you can try again.")
+        Diagnostic::new(ErrorKind::Cancelled)
     );
     Ok(())
 }
@@ -246,10 +248,24 @@ pub struct Receipt {
     #[serde(default)]
     pub serial: u64,
     pub startup: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub migrated_desktop: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub migrated_run: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !value
 }
 impl Receipt {
     pub fn new(desktop: &str, serial: u64, startup: bool) -> Self {
-        Self { desktop: desktop.into(), installer: env!("CARGO_PKG_VERSION").into(), serial, startup }
+        Self {
+            desktop: desktop.into(),
+            installer: env!("CARGO_PKG_VERSION").into(),
+            serial,
+            startup,
+            migrated_desktop: false,
+            migrated_run: false,
+        }
     }
 }
 pub fn owned_root(root: &Path) -> Result<Option<Receipt>> {

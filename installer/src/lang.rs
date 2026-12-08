@@ -45,6 +45,7 @@ pub enum ErrorKind {
     UnknownInstallation,
     ForeignShortcut,
     AppOpen,
+    AppStatus,
     Locked,
     Integration,
     Unexpected,
@@ -72,6 +73,10 @@ impl ErrorKind {
             Self::AppOpen => (
                 "Zanryo est ouvert. Quittez-le depuis la zone de notification.",
                 "Zanryo is running. Quit it from the notification area.",
+            ),
+            Self::AppStatus => (
+                "Windows ne permet pas de vérifier si Zanryo est ouvert. Fermez Zanryo et rouvrez l'installeur si ce message persiste.",
+                "Windows could not check whether Zanryo is running. Close Zanryo and reopen the installer if this message remains.",
             ),
             Self::Locked => (
                 "Un fichier de Zanryo est verrouillé. Fermez les applications qui l'utilisent.",

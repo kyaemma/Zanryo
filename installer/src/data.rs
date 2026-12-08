@@ -26,7 +26,10 @@ pub const IDENTIFIER: &str = "fr.kyaemma.zanryo";
 /// Build de qualification : identité à part (données, coffre, mutex, inscription Windows), pour
 /// essayer le vrai parcours sans toucher à une installation ni aux données de l’utilisateur.
 #[cfg(feature = "qualification")]
-pub const IDENTIFIER: &str = "fr.kyaemma.zanryo.qualification";
+pub const IDENTIFIER: &str = concat!(
+    "fr.kyaemma.zanryo.qualification",
+    env!("ZANRYO_QUALIFY_SUFFIX")
+);
 
 /// `%LOCALAPPDATA%` et `%APPDATA%`. Une build de qualification les place sous
 /// `ZANRYO_QUALIFY_ROOT` (fixé à la compilation) : un profil fictif, jetable.
@@ -68,8 +71,34 @@ impl DataPaths {
     }
 }
 
-/// Zanryo Desktop tourne-t-il (n’importe quelle installation, pour cet utilisateur) ?
-pub fn app_running(mutex: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AppState {
+    Closed,
+    Open,
+    Unknown,
+}
+
+impl AppState {
+    fn open_error(code: Option<i32>) -> Self {
+        match code {
+            Some(code) if code == windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND as i32 => {
+                Self::Closed
+            }
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn diagnostic(self) -> Option<ErrorKind> {
+        match self {
+            Self::Closed => None,
+            Self::Open => Some(ErrorKind::AppOpen),
+            Self::Unknown => Some(ErrorKind::AppStatus),
+        }
+    }
+}
+
+/// Vérifie le mutex Desktop de la session courante. Une erreur de lecture est indéterminée.
+pub fn app_state(mutex: &str) -> AppState {
     use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::OpenMutexW};
     const SYNCHRONIZE: u32 = 0x0010_0000;
     let name: Vec<u16> = mutex.encode_utf16().chain(Some(0)).collect();
@@ -77,10 +106,10 @@ pub fn app_running(mutex: &str) -> bool {
     unsafe {
         let handle = OpenMutexW(SYNCHRONIZE, 0, name.as_ptr());
         if handle.is_null() {
-            return false;
+            return AppState::open_error(std::io::Error::last_os_error().raw_os_error());
         }
         CloseHandle(handle);
-        true
+        AppState::Open
     }
 }
 
@@ -93,7 +122,9 @@ pub fn ensure_closed_message() -> &'static str {
 }
 
 pub fn ensure_closed(mutex: &str) -> Result<()> {
-    ensure!(!app_running(mutex), Diagnostic::new(ErrorKind::AppOpen));
+    if let Some(reason) = app_state(mutex).diagnostic() {
+        return Err(Diagnostic::new(reason).into());
+    }
     Ok(())
 }
 
@@ -410,6 +441,18 @@ pub mod tests {
         );
     }
     #[test]
+    fn denied_mutex_access_does_not_count_as_closed() {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND};
+        let denied = AppState::open_error(Some(ERROR_ACCESS_DENIED as i32));
+        assert_eq!(denied, AppState::Unknown);
+        assert_eq!(denied.diagnostic(), Some(ErrorKind::AppStatus));
+        assert_eq!(
+            AppState::open_error(Some(ERROR_FILE_NOT_FOUND as i32)),
+            AppState::Closed
+        );
+    }
+
+    #[test]
     fn owned_targets_only() {
         let s = "fr.kyaemma.zanryo";
         assert!(owned_target(
@@ -490,13 +533,13 @@ pub mod tests {
         let name: Vec<u16> = paths.mutex.encode_utf16().chain(Some(0)).collect();
         let mutex = unsafe { CreateMutexW(std::ptr::null(), 1, name.as_ptr()) };
         assert!(!mutex.is_null());
-        assert!(app_running(&paths.mutex));
+        assert_eq!(app_state(&paths.mutex), AppState::Open);
         assert!(remove(&paths, &mut |_| ()).is_err());
         assert!(paths.roaming.join("zanryo-v1.json").exists());
         assert!(paths.roaming.join("zanryo-v1.json.hub-scope").exists());
         assert_eq!(credentials(&paths.service).unwrap().len(), 2);
         unsafe { CloseHandle(mutex) };
-        assert!(!app_running(&paths.mutex));
+        assert_eq!(app_state(&paths.mutex), AppState::Closed);
         remove(&paths, &mut |_| ()).unwrap();
         assert!(credentials(&paths.service).unwrap().is_empty());
     }

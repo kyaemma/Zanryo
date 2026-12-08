@@ -309,6 +309,17 @@ cargo build --manifest-path installer/Cargo.toml --locked --features qualificati
    lock. Confirm the result lists `notes.txt`, the Settings entry and managed files are removed,
    and both the foreign file and app-data marker remain. Release the lock with `$lock.Dispose()`.
 
+For the two uninstall options, build two qualification variants with different
+`ZANRYO_QUALIFY_ROOT` and `ZANRYO_QUALIFY_INSTANCE` values (for example `keep` and
+`erase`). The instance name isolates the Settings entry, mutex and credential namespace.
+Use `--release` to exercise the graphical-subsystem worker used for distribution.
+For each instance, record the installed file hashes, the synthetic credential and the
+temporary worker path. The default **Uninstall** action keeps the data. To test deletion,
+open **Deletion options…**, acknowledge the permanent deletion, then select
+**Uninstall and delete**. After closing each worker, verify its executable and folder
+are gone. The keep instance must retain all data hashes and its credential, even after
+the erase instance ran. The erase instance must retain foreign files and CLI sessions.
+
 No automatic background updates, Authenticode signing or WebView2 bootstrapper is included.
 Do not call the beta qualified until the disposable-machine lifecycle test is completed.
 

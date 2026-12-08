@@ -26,9 +26,13 @@ impl LegacyPaths {
         );
         #[cfg(feature = "qualification")]
         let (product, desktop, run_key) = (
-            "Zanryo.qualification",
+            concat!("Zanryo.qualification", env!("ZANRYO_QUALIFY_SUFFIX")),
             roaming.join("Desktop"),
-            r"Software\ZanryoQualification\Run",
+            concat!(
+                r"Software\ZanryoQualification",
+                env!("ZANRYO_QUALIFY_SUFFIX"),
+                r"\Run"
+            ),
         );
         #[cfg(not(feature = "qualification"))]
         let _ = roaming;

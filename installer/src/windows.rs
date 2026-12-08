@@ -2,6 +2,7 @@
 use crate::{
     data,
     diagnostic::{self, Diagnostic},
+    flow::UninstallData,
     handoff,
     lang::{ErrorKind, UiError, tr},
     package::{self, Receipt},
@@ -27,7 +28,7 @@ const UNINSTALL_PARENT: &str = r"Software\Microsoft\Windows\CurrentVersion\Unins
 #[cfg(not(feature = "qualification"))]
 const DISPLAY_NAME: &str = "Zanryo";
 #[cfg(feature = "qualification")]
-const DISPLAY_NAME: &str = "Zanryo (qualification)";
+const DISPLAY_NAME: &str = concat!("Zanryo (qualification", env!("ZANRYO_QUALIFY_LABEL"), ")");
 
 pub struct Paths {
     pub root: PathBuf,
@@ -467,11 +468,36 @@ pub fn uninstall_steps() -> [&'static str; 4] {
     ]
 }
 
-/// Désinstalle le programme, sans toucher aux données. Rejouable : reprend une désinstallation
-/// partielle sans erreur. Rend ce qui a été gardé parce que ce n’est pas à Zanryo.
-pub fn uninstall_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)) -> Result<Vec<PathBuf>> {
-    step(0);
+pub fn uninstall(
+    paths: &Paths,
+    data: &data::DataPaths,
+    choice: UninstallData,
+    step: &mut dyn FnMut(usize),
+) -> Result<Vec<PathBuf>> {
     let _lock = paths.lock()?;
+    let mut kept = remove_program(paths, &data.mutex, step)?;
+    if choice == UninstallData::Erase {
+        let offset = uninstall_steps().len();
+        let data = data::remove(data, &mut |i| step(offset + i))
+            .context(Diagnostic::new(ErrorKind::UninstalledDataRemaining))?;
+        kept.extend(data.0);
+    }
+    Ok(kept)
+}
+
+#[cfg(test)]
+fn uninstall_program(
+    paths: &Paths,
+    mutex: &str,
+    step: &mut dyn FnMut(usize),
+) -> Result<Vec<PathBuf>> {
+    let _lock = paths.lock()?;
+    remove_program(paths, mutex, step)
+}
+
+/// Remove only recognized program files and integration. Interrupted removal can be retried.
+fn remove_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)) -> Result<Vec<PathBuf>> {
+    step(0);
     legacy::guard_current_mutation(paths)?;
     guard_current_settings(paths)?;
     data::ensure_closed(mutex)?;
@@ -917,6 +943,51 @@ mod tests {
         assert_eq!(diagnostic::ui(&error).kind, ErrorKind::Integration);
         assert!(format!("{error:#}").contains("HRESULT Some("));
         assert!(!format!("{error:#}").contains("été déjà"));
+    }
+
+    #[test]
+    fn uninstall_modes_preserve_or_erase_only_the_expected_files() {
+        for choice in [UninstallData::Keep, UninstallData::Erase] {
+            let d = tempfile::tempdir().unwrap();
+            let paths = isolated_paths(&d);
+            let data = data::tests::isolated(&d);
+            fs::create_dir_all(&data.roaming).unwrap();
+            let preferences = data.local.join("EBWebView/Default/Preferences");
+            fs::create_dir_all(preferences.parent().unwrap()).unwrap();
+            let managed = [
+                data.roaming.join("zanryo-v1.json"),
+                data.roaming.join("zanryo-v1.json.hub-scope"),
+                preferences,
+            ];
+            for path in &managed {
+                fs::write(path, b"synthetic data").unwrap();
+            }
+            let foreign = data.roaming.join("notes.txt");
+            fs::write(&foreign, b"foreign").unwrap();
+            install(
+                &paths,
+                &stage(&d, "stage-choice"),
+                d.path(),
+                &Receipt::new("0.1.0-beta.2", 1, false),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+
+            let mut steps = Vec::new();
+            uninstall(&paths, &data, choice, &mut |step| steps.push(step)).unwrap();
+            assert!(!paths.root.exists());
+            assert!(!recognized_settings(&paths).unwrap());
+            assert_eq!(fs::read(&foreign).unwrap(), b"foreign");
+            if choice == UninstallData::Keep {
+                assert_eq!(steps, [0, 1, 2, 3]);
+                for path in &managed {
+                    assert_eq!(fs::read(path).unwrap(), b"synthetic data");
+                }
+            } else {
+                assert_eq!(steps, [0, 1, 2, 3, 4, 5, 6]);
+                assert!(managed.iter().all(|path| !path.exists()));
+            }
+        }
     }
 
     #[test]

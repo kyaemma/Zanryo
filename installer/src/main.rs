@@ -14,8 +14,8 @@ mod screen;
 mod theme;
 mod widgets;
 mod windows;
-use anyhow::Context as _;
-use flow::{Action, Offer, Stage};
+use data::AppState;
+use flow::{Action, Offer, Stage, UninstallData};
 use gpui::{
     App, Application, AssetSource, Bounds, Context, SharedString, Task, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, size,
@@ -82,12 +82,12 @@ pub struct Installer {
     pub launch_at_startup: bool,
     pub open_after: bool,
     pub show_options: bool,
-    /// Désinstallation : « Supprimer également mes données locales », désactivé par défaut.
-    pub remove_data: bool,
-    /// Réinitialisation : case « J’ai compris » qui débloque le bouton.
+    /// Reporte le choix exécuté sur l’écran de résultat.
+    pub uninstall_data: UninstallData,
+    /// Confirmation des opérations qui effacent les données locales.
     pub acknowledged: bool,
     /// Zanryo tourne-t-il ? Relevé à l’ouverture d’une confirmation.
-    pub app_open: bool,
+    pub app_state: AppState,
     pub step: usize,
     pub steps: Vec<&'static str>,
     /// Éléments laissés en place parce qu’ils ne viennent pas de Zanryo.
@@ -98,6 +98,7 @@ pub struct Installer {
     busy: Arc<AtomicBool>,
     _ticker: Option<Task<()>>,
     _peek: Option<Task<()>>,
+    _app_watch: Option<Task<()>>,
 }
 impl Installer {
     fn new(mode: Mode, installed: Option<package::Receipt>, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Self {
@@ -113,9 +114,9 @@ impl Installer {
             launch_at_startup: false,
             open_after: mode != Mode::Migration,
             show_options: false,
-            remove_data: false,
+            uninstall_data: UninstallData::Keep,
             acknowledged: false,
-            app_open: false,
+            app_state: AppState::Closed,
             step: 0,
             steps: Vec::new(),
             kept: Vec::new(),
@@ -124,11 +125,12 @@ impl Installer {
             busy,
             _ticker: None,
             _peek: None,
+            _app_watch: None,
         };
         if mode == Mode::Uninstall {
             this.confirm(Action::Uninstall);
         } else if mode == Mode::Migration {
-            this.app_open = data::app_running(&Self::mutex());
+            this.app_state = data::app_state(&Self::mutex());
         } else if mode == Mode::Blocked {
             this.stage = Stage::Error;
         }
@@ -189,12 +191,17 @@ impl Installer {
         self.stage = Stage::Confirm;
         self.status.clear();
         self.error = None;
-        self.remove_data = false;
+        self.uninstall_data = UninstallData::Keep;
         self.acknowledged = false;
-        self.app_open = data::app_running(&Self::mutex());
+        self.app_state = data::app_state(&Self::mutex());
     }
     /// Retour au choix de la maintenance ; fermeture quand on vient des Paramètres Windows.
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.stage == Stage::ConfirmErase {
+            self.confirm(Action::Uninstall);
+            cx.notify();
+            return;
+        }
         if self.mode == Mode::Uninstall {
             cx.quit();
             return;
@@ -205,10 +212,44 @@ impl Installer {
         self.error = None;
         cx.notify();
     }
-    pub fn recheck(&mut self, cx: &mut Context<Self>) {
-        self.app_open = data::app_running(&Self::mutex());
-        cx.notify();
+    pub fn prepare_data_erase(&mut self, cx: &mut Context<Self>) {
+        if self.stage == Stage::Confirm && self.action == Action::Uninstall {
+            self.acknowledged = false;
+            self.stage = Stage::ConfirmErase;
+            cx.notify();
+        }
     }
+
+    fn watches_app(&self) -> bool {
+        matches!(self.stage, Stage::Confirm | Stage::ConfirmErase)
+            || (self.mode == Mode::Migration && self.stage == Stage::Welcome)
+    }
+
+    fn watch_app(&mut self, cx: &mut Context<Self>) {
+        self._app_watch = Some(cx.spawn(async move |entity, cx| {
+            let mutex = Self::mutex();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                if entity
+                    .update(cx, |this, cx| {
+                        if this.watches_app() {
+                            let running = data::app_state(&mutex);
+                            if this.app_state != running {
+                                this.app_state = running;
+                                cx.notify();
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::SeqCst);
         self.status = tr("Annulation demandée ; attente de l'opération en cours…", "Cancelling; waiting for the current step…").into();
@@ -318,7 +359,15 @@ impl Installer {
     }
     /// Réinitialisation : efface les données locales, garde le programme.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
-        self.action = Action::Reset;
+        if self.preview
+            || self.stage != Stage::Confirm
+            || self.action != Action::Reset
+            || !self.acknowledged
+            || self.busy.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        self.acknowledged = false;
         self.steps = data::steps().to_vec();
         self.start_steps();
         self.run(cx, move |tx| {
@@ -331,12 +380,22 @@ impl Installer {
         });
     }
     /// Désinstallation, avec ou sans les données locales.
-    pub fn uninstall(&mut self, cx: &mut Context<Self>) {
-        if self.preview {
+    pub fn uninstall(&mut self, choice: UninstallData, cx: &mut Context<Self>) {
+        if self.preview
+            || self.action != Action::Uninstall
+            || !choice.confirmed(self.stage, self.acknowledged)
+            || self.busy.load(Ordering::SeqCst)
+        {
             return;
         }
-        self.action = Action::Uninstall;
-        let with_data = self.remove_data;
+        self.app_state = data::app_state(&Self::mutex());
+        if self.app_state != AppState::Closed {
+            cx.notify();
+            return;
+        }
+        self.acknowledged = false;
+        self.uninstall_data = choice;
+        let with_data = choice == UninstallData::Erase;
         self.steps = windows::uninstall_steps().to_vec();
         if with_data {
             self.steps.extend(data::steps());
@@ -345,20 +404,9 @@ impl Installer {
         self.run(cx, move |tx| {
             let paths = windows::Paths::user()?;
             let data = data::DataPaths::user()?;
-            let mut kept = windows::uninstall_program(&paths, &data.mutex, &mut |i| {
+            windows::uninstall(&paths, &data, choice, &mut |i| {
                 let _ = tx.send(Event::Step(i));
-            })?;
-            if with_data {
-                let offset = windows::uninstall_steps().len();
-                let more = data::remove(&data, &mut |i| {
-                    let _ = tx.send(Event::Step(offset + i));
-                })
-                .context(diagnostic::Diagnostic::new(
-                    ErrorKind::UninstalledDataRemaining,
-                ))?;
-                kept.extend(more.0);
-            }
-            Ok(kept)
+            })
         });
     }
     fn start_steps(&mut self) {
@@ -429,7 +477,7 @@ impl Installer {
                                             this.stage = Stage::Error;
                                             this.error = Some(e);
                                             this.status.clear();
-                                            this.app_open = data::app_running(&Self::mutex());
+                                            this.app_state = data::app_state(&Self::mutex());
                                         }
                                     }
                                 }
@@ -450,8 +498,10 @@ impl Installer {
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         match self.action {
             Action::Install => self.install(cx),
-            Action::Reset => self.reset(cx),
-            Action::Uninstall => self.uninstall(cx),
+            Action::Reset | Action::Uninstall => {
+                self.confirm(self.action);
+                cx.notify();
+            }
         }
     }
     pub fn launch(&mut self, cx: &mut Context<Self>) {
@@ -499,6 +549,7 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
     };
     let (stage, action) = match name.split('-').next().unwrap_or_default() {
         "reset" | "open" => (Stage::Confirm, Action::Reset),
+        "uninstall" if name.contains("data") => (Stage::ConfirmErase, Action::Uninstall),
         "uninstall" => (Stage::Confirm, Action::Uninstall),
         "working" if name.ends_with("reset") => (Stage::Working, Action::Reset),
         "working" => (Stage::Working, Action::Uninstall),
@@ -508,14 +559,18 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
         "download" => (Stage::Download, Action::Install),
         _ => (Stage::Welcome, Action::Install),
     };
-    if stage == Stage::Confirm {
+    if matches!(stage, Stage::Confirm | Stage::ConfirmErase) {
         s.confirm(action);
     }
     s.stage = stage;
     s.action = action;
-    s.app_open = name.starts_with("open");
+    if name.starts_with("open") {
+        s.app_state = AppState::Open;
+    }
     s.acknowledged = name.ends_with("ack");
-    s.remove_data = name.contains("data");
+    if name.contains("data") {
+        s.uninstall_data = UninstallData::Erase;
+    }
     if stage == Stage::Working {
         s.steps = if action == Action::Reset {
             data::steps().to_vec()
@@ -531,7 +586,7 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
     }
     if stage == Stage::Error {
         s.status = data::ensure_closed_message().into();
-        s.app_open = true;
+        s.app_state = AppState::Open;
     }
     if stage == Stage::Download {
         s.progress = 0.42;
@@ -712,6 +767,7 @@ fn main() {
                         ).into();
                     }
                     s.check_release(cx);
+                    s.watch_app(cx);
                     s
                 })
             },

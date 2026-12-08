@@ -8,6 +8,12 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize, Zeroizing};
 
+/// Every Discord message is signed as Zanryo, with its logo, whatever the webhook is called.
+/// Discord fetches the avatar itself from this public address; Desktop never downloads it.
+pub const DISCORD_NAME: &str = "Zanryo";
+pub const DISCORD_AVATAR: &str =
+    "https://raw.githubusercontent.com/kyaemma/Zanryo/main/branding/discord/zanryo-avatar.png";
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
@@ -420,7 +426,7 @@ impl Transport {
             let (url, body, discord) = match destination {
                 Destination::Discord(url) => (
                     Url::parse(&format!("{}?wait=true", **url)).ok(),
-                    serde_json::json!({"content":text,"allowed_mentions":{"parse":[]}}),
+                    serde_json::json!({"username":DISCORD_NAME,"avatar_url":DISCORD_AVATAR,"content":text,"allowed_mentions":{"parse":[]}}),
                     true,
                 ),
                 Destination::Telegram { token, chat } => (

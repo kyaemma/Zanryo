@@ -75,14 +75,14 @@ func (s *Service) deliverAlertPayload(ctx context.Context, space string, d alert
 			return alertDelivery{}, errInvalidAlert
 		}
 		// An empty array explicitly suppresses everyone, role and user mentions.
-		payload = map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}}
+		payload = map[string]any{"username": discordName, "avatar_url": discordAvatar, "content": text, "allowed_mentions": map[string]any{"parse": []string{}}}
 		if len(png) > 0 && !test {
 			if !validAlertPNG(png) {
 				return alertDelivery{}, errAlertDelivery
 			}
 			filename = discordAccordName
 			attachment = png
-			payload = map[string]any{"allowed_mentions": map[string]any{"parse": []string{}}, "attachments": []any{map[string]any{"id": 0, "filename": filename, "description": discordImageDescription(text)}}}
+			payload = map[string]any{"username": discordName, "avatar_url": discordAvatar, "allowed_mentions": map[string]any{"parse": []string{}}, "attachments": []any{map[string]any{"id": 0, "filename": filename, "description": discordImageDescription(text)}}}
 		}
 		if test {
 			payload = discordTestPayload()
@@ -179,12 +179,20 @@ var discordBanner []byte
 
 const discordBannerName = "zanryo-banner.png"
 
+// Every Discord message is signed as Zanryo, with its logo, whatever the webhook is called. Discord
+// fetches the avatar itself from this public address; the Hub never downloads it.
+const (
+	discordName   = "Zanryo"
+	discordAvatar = "https://raw.githubusercontent.com/kyaemma/Zanryo/main/branding/discord/zanryo-avatar.png"
+)
+
 // The explicit destination test keeps its existing classic banner embed.
 const discordAccent = 0xB06880
 
 func discordTestPayload() map[string]any {
 	return map[string]any{
-		"username": "Zanryo - Hub",
+		"username":   discordName,
+		"avatar_url": discordAvatar,
 		"embeds": []any{map[string]any{
 			"color":       discordAccent,
 			"title":       "Test de notification Zanryo Hub",

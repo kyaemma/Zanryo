@@ -14,7 +14,7 @@ const eligibilityEn = 'Access to Antigravity denied. Check the status of your Go
 
 function verifyEligibilityDiagnostic(expected: string) {
   const collectedAt = '2026-11-06T12:00:00Z';
-  const gauges = [{ key: 'gemini/5h', bucket: 'gemini', window: '5h', minutes: 300, used: 40, resetsAt: null, stale: true, collectedAt, note: null }];
+  const gauges = [{ key: 'gemini/5h', provider: 'antigravity', bucket: 'gemini', window: '5h', minutes: 300, used: 40, resetsAt: null, stale: true, collectedAt, note: null }];
   for (const [origin, error] of [['local', eligibilityFr], ['hub', eligibilityEn]] as const) {
     const stage = stageOf({ origin, provider: 'antigravity', health: 'error', error, gauges, collecting: false, lastAttempt: collectedAt });
     assert.equal(stage.technical?.code, 'antigravity_eligibility_denied');

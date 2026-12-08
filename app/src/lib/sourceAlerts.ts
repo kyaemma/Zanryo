@@ -1,6 +1,7 @@
 import type { Snapshot, SourceAlertRule } from './backend';
 import { localSources, remoteSources, type QuotaSource } from './model';
 import { percent, windowLength } from './format';
+import { bucketName } from './gauge';
 import { tr } from './i18n.svelte';
 
 export type AlertMode = 'inherit' | 'custom' | 'mute';
@@ -27,7 +28,7 @@ export function alertWindows(source: QuotaSource): { key: string; label: string;
   return [...unique].map(([key, gauge]) => ({
     key,
     label: gauge.minutes > 0 && Number.isFinite(gauge.minutes) ? windowLength(gauge.minutes) : gauge.window || tr('Durée inconnue', 'Unknown duration'),
-    detail: [gauge.bucket, gauge.window].filter(Boolean).join(' · '),
+    detail: [gauge.bucket && bucketName(source.provider, gauge.bucket), gauge.window].filter(Boolean).join(' · '),
   }));
 }
 

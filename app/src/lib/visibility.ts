@@ -1,4 +1,5 @@
 import { windowLength } from './format';
+import { bucketName } from './gauge';
 import type { QuotaGauge, QuotaSource } from './model';
 
 /**
@@ -41,7 +42,7 @@ export function windowChoices(source: QuotaSource): { id: string; label: string;
     return {
       id: windowId(source.key, g.key),
       label: windowLength(g.minutes),
-      detail: twins.length > 1 ? (byBucket ? g.bucket : g.window) : null,
+      detail: twins.length > 1 ? (byBucket ? bucketName(g.provider, g.bucket) : g.window) : null,
     };
   });
 }

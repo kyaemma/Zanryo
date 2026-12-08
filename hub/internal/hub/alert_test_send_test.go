@@ -74,9 +74,10 @@ func decodeDiscordTest(t *testing.T, r *http.Request) map[string]json.RawMessage
 	if json.Unmarshal([]byte(form.Value["payload_json"][0]), &body) != nil {
 		t.Fatal("invalid payload_json")
 	}
-	var username string
+	var username, avatar string
 	json.Unmarshal(body["username"], &username)
-	if username != "Zanryo - Hub" || body["content"] != nil || body["avatar_url"] != nil {
+	json.Unmarshal(body["avatar_url"], &avatar)
+	if username != "Zanryo" || avatar != discordAvatar || body["content"] != nil {
 		t.Error("unexpected Discord identity or content")
 	}
 	var embeds []map[string]json.RawMessage
@@ -126,8 +127,14 @@ func TestExplicitAlertContractAndIsolation(t *testing.T) {
 		if r.URL.Host == "discord.com" {
 			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
 				body = decodeDiscordTest(t, r)
-			} else if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&body) != nil || body["embeds"] != nil || body["username"] != nil {
+			} else if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&body) != nil || body["embeds"] != nil {
 				t.Fatal("automatic Discord alert must stay plain JSON text")
+			}
+			var username, avatar string
+			json.Unmarshal(body["username"], &username)
+			json.Unmarshal(body["avatar_url"], &avatar)
+			if username != "Zanryo" || avatar != discordAvatar {
+				t.Error("Discord message not signed as Zanryo")
 			}
 			if r.URL.RawQuery != "wait=true" {
 				t.Error("Discord delivery was not confirmed")

@@ -4,6 +4,7 @@
   import { app, errorMessage } from '$lib/store.svelte';
   import { hubConfigured } from '$lib/model';
   import { clock, percent, windowLength } from '$lib/format';
+  import { bucketName } from '$lib/gauge';
   import { i18n, tr } from '$lib/i18n.svelte';
   import type { View } from '$lib/nav';
   import Icon from '$lib/ui/Icon.svelte';
@@ -29,6 +30,7 @@
   });
   const events = $derived((data?.events ?? []).filter(e => (!source || e.source_id === source) && (category === 'all' || (category === 'collection') === e.kind.startsWith('collection_'))).slice().reverse());
   const names = $derived(new Map(sources.map(s => [s.id, s.label])));
+  const providers = $derived(new Map(sources.map(s => [s.id, s.provider ?? 'codex'])));
   const options = $derived([...new Set((data?.events ?? []).map(e => e.source_id))]);
   const name = (id: string) => names.get(id) ?? tr(`Source retirée · ${id.slice(0, 8)}`, `Removed source · ${id.slice(0, 8)}`);
   const date = (at: string) => new Date(at).toLocaleDateString(i18n.intl, { weekday: 'long', day: 'numeric', month: 'long' });
@@ -82,7 +84,7 @@
               <article class:good class:bad={event.kind === 'exhausted'}>
                 <div class="marker"><Icon name={good ? 'check' : event.kind === 'collection_failed' ? 'warn' : 'bell'} size={15} /></div>
                 <div class="entry"><div class="entry-head"><h3>{titles[event.kind]}</h3><time datetime={event.at} title={clock(event.at)}>{new Date(event.at).toLocaleTimeString(i18n.intl, { hour: '2-digit', minute: '2-digit' })}</time></div><p class="source">{name(event.source_id)}{#if event.minutes} · {windowLength(event.minutes)}{/if}</p>
-                  {#if event.used !== null}<p class="detail">{percent(event.used)} {tr('% utilisé', '% used')}{#if event.threshold !== null} · {tr('seuil', 'threshold')} {percent(event.threshold)} %{/if}{#if event.bucket}<span class="mono"> · {event.bucket} / {event.window}</span>{/if}</p>{/if}
+                  {#if event.used !== null}<p class="detail">{percent(event.used)} {tr('% utilisé', '% used')}{#if event.threshold !== null} · {tr('seuil', 'threshold')} {percent(event.threshold)} %{/if}{#if event.bucket}<span class="mono"> · {bucketName(providers.get(event.source_id) ?? '', event.bucket)} / {event.window}</span>{/if}</p>{/if}
                   {#if event.account}<p class="account">{tr('Compte', 'Account')} {event.account.slice(0, 8)} · {tr('identité pseudonyme', 'pseudonymous identity')}</p>{/if}
                 </div>
               </article>

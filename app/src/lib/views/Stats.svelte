@@ -3,7 +3,7 @@
   import { app } from '$lib/store.svelte';
   import { tr } from '$lib/i18n.svelte';
   import { clock, percent, plural, span, windowLength, ago } from '$lib/format';
-  import { remaining } from '$lib/gauge';
+  import { bucketName, remaining } from '$lib/gauge';
   import { hubConfigured, localSources, shownRemote, type QuotaSource } from '$lib/model';
   import { prefs } from '$lib/prefs.svelte';
   import { providerOf } from '$lib/providers';
@@ -76,10 +76,11 @@
   // lire que lorsqu’une source en a eu plusieurs, pour distinguer des séries qu’on ne doit pas mêler.
   const multiAccount = $derived(new Set(series.map((s) => s.account)).size > 1);
   const accountOf = (s: { account: string }) => (multiAccount ? (s.account ? s.account.slice(0, 6) : tr('sans alias', 'no alias')) : '');
+  const pool = (s: { bucket: string }) => bucketName(selected?.provider ?? '', s.bucket);
   const seriesName = (s: { minutes: number; bucket: string; window: string; account: string }) =>
     tr(
-      `Fenêtre de ${windowLength(s.minutes)}${accountOf(s) ? `, compte ${accountOf(s)}` : ''} (${s.bucket} · ${s.window})`,
-      `Window of ${windowLength(s.minutes)}${accountOf(s) ? `, account ${accountOf(s)}` : ''} (${s.bucket} · ${s.window})`,
+      `Fenêtre de ${windowLength(s.minutes)}${accountOf(s) ? `, compte ${accountOf(s)}` : ''} (${pool(s)} · ${s.window})`,
+      `Window of ${windowLength(s.minutes)}${accountOf(s) ? `, account ${accountOf(s)}` : ''} (${pool(s)} · ${s.window})`,
     );
   const rangeLabel = (id: RangeId) => RANGES.find((r) => r.id === id)?.label ?? tr('Tout', 'All');
   const sameProvider = $derived(!!selected && sources.some((s) => s.key !== selected.key && s.provider === selected.provider));
@@ -165,7 +166,7 @@
               >
                 <span class="stack-t">
                   <span class="name">{windowLength(s.minutes)}{#if accountOf(s)}<span class="acct">{tr(' · compte ', ' · account ')}{accountOf(s)}</span>{/if}</span>
-                  <span class="tag mono">{s.bucket} · {s.window}</span>
+                  <span class="tag mono">{pool(s)} · {s.window}</span>
                 </span>
                 {#if last}<span class="val">{percent(remaining(last.used) ?? 0)}<small>%</small></span>{/if}
               </button>

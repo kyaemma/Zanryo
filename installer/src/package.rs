@@ -12,7 +12,7 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -221,17 +221,35 @@ pub fn verify_extract(p: &Package, archive: &Path, dest: &Path, cancel: &AtomicB
     ensure!(mz == *b"MZ", "{}", tr("Exécutable Desktop invalide", "Invalid Desktop executable"));
     Ok(())
 }
-/// Refuse junctions/symlinks in every existing ancestor, including the install root.
+/// Refuse reparse points along the path and require existing parent paths to be directories.
 pub fn safe_path(path: &Path) -> Result<()> {
-    for ancestor in path.ancestors() {
-        if let Ok(meta) = fs::symlink_metadata(ancestor) {
-            use std::os::windows::fs::MetadataExt;
-            ensure!(
-                meta.file_attributes() & 0x400 == 0,
-                "{}",
-                trf!("Lien ou jonction interdit : {}", "Links and junctions are not allowed: {}", ancestor.display())
-            );
-        }
+    use std::os::windows::fs::MetadataExt;
+    ensure!(
+        path.is_absolute(),
+        "{}",
+        tr("Chemin Windows non absolu", "Windows path is not absolute")
+    );
+    let ancestors: Vec<_> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        let meta = match fs::symlink_metadata(ancestor) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(
+            meta.file_attributes() & 0x400 == 0,
+            "{}",
+            trf!("Lien ou jonction interdit : {}", "Links and junctions are not allowed: {}", ancestor.display())
+        );
+        ensure!(
+            ancestor == path || meta.is_dir(),
+            "{}",
+            trf!(
+                "Le chemin parent n’est pas un répertoire : {}",
+                "Parent path is not a directory: {}",
+                ancestor.display()
+            )
+        );
     }
     Ok(())
 }
@@ -368,6 +386,7 @@ pub fn remove_program_files(root: &Path, kept: &mut Vec<std::path::PathBuf>) -> 
 }
 /// Dernière étape : le programme de désinstallation et le reçu, puis le dossier s’il est vide.
 pub fn finish_program_removal(root: &Path) -> Result<()> {
+    safe_path(root)?;
     if !root.exists() {
         return Ok(());
     }
@@ -388,57 +407,23 @@ pub(crate) fn plain_file(path: &Path) -> Result<bool> {
     let meta = fs::symlink_metadata(path)?;
     Ok(meta.is_file() && meta.file_attributes() & 0x400 == 0)
 }
-/// Restes d’une installation interrompue (`.zanryo-stage-*` à côté du dossier du programme) :
-/// effacés seulement s’ils ont exactement la forme que l’installeur leur donne.
-pub fn remove_stage_leftovers(parent: &Path, kept: &mut Vec<std::path::PathBuf>) -> Result<()> {
+/// Staging siblings can contain recovery files, belong to an ongoing download, or be foreign.
+pub fn report_staging_dirs(parent: &Path, kept: &mut Vec<PathBuf>) -> Result<()> {
     safe_path(parent)?;
     let Ok(entries) = fs::read_dir(parent) else {
         return Ok(());
     };
     for entry in entries {
         let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(".zanryo-stage-") {
-            continue;
-        }
-        let path = entry.path();
-        if stage_shaped(&path)? {
-            fs::remove_dir_all(&path).with_context(|| trf!("Impossible de supprimer {}", "Cannot delete {}", path.display()))?;
-        } else {
-            kept.push(path);
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".zanryo-stage-")
+        {
+            kept.push(entry.path());
         }
     }
     Ok(())
-}
-fn stage_shaped(path: &Path) -> Result<bool> {
-    use std::os::windows::fs::MetadataExt;
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
-        return Ok(false);
-    }
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let ok = if name == "package.zip" {
-            plain_file(&entry.path())?
-        } else if name == "payload" || name == "previous" {
-            let inner = entry.path();
-            let m = fs::symlink_metadata(&inner)?;
-            m.is_dir()
-                && m.file_attributes() & 0x400 == 0
-                && fs::read_dir(&inner)?.all(|e| {
-                    e.is_ok_and(|e| {
-                        INSTALLED.iter().any(|n| e.file_name() == *n) && plain_file(&e.path()).unwrap_or(false)
-                    })
-                })
-        } else {
-            false
-        };
-        if !ok {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -613,7 +598,7 @@ mod tests {
         finish_program_removal(&root).unwrap();
     }
     #[test]
-    fn stage_leftovers_only_when_recognised() {
+    fn staging_directories_are_reported_without_deleting_their_contents() {
         let d = tempfile::tempdir().unwrap();
         let ours = d.path().join(".zanryo-stage-abc");
         fs::create_dir_all(ours.join("payload")).unwrap();
@@ -627,9 +612,11 @@ mod tests {
         let other = d.path().join("SomeApp");
         fs::create_dir(&other).unwrap();
         let mut kept = vec![];
-        remove_stage_leftovers(d.path(), &mut kept).unwrap();
-        assert!(!ours.exists());
-        assert_eq!(kept, [odd.clone()]);
+        report_staging_dirs(d.path(), &mut kept).unwrap();
+        kept.sort();
+        assert_eq!(kept, [ours.clone(), odd.clone()]);
+        assert_eq!(fs::read(ours.join("package.zip")).unwrap(), b"zip");
+        assert_eq!(fs::read(ours.join("previous/install.json")).unwrap(), b"{}");
         assert!(odd.join("payload/notes.txt").exists() && other.exists());
     }
     #[test]

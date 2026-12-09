@@ -21,7 +21,7 @@ impl LegacyPaths {
         #[cfg(not(feature = "qualification"))]
         let (product, desktop, run_key) = (
             "Zanryo",
-            desktop_folder()?,
+            data::known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop)?,
             r"Software\Microsoft\Windows\CurrentVersion\Run",
         );
         #[cfg(feature = "qualification")]
@@ -56,46 +56,15 @@ impl LegacyPaths {
                 return Ok(true);
             }
         }
-        let vendor_location =
-            open_registry(&self.vendor)?.and_then(|key| key.get_value::<String, _>("").ok());
-        Ok(vendor_location
-            .is_some_and(|value| same_path_value(&value, &self.root.to_string_lossy()))
-            || read_run(self)?.is_some_and(|value| run_points_to(&value, &self.root)))
-    }
-}
-
-#[cfg(not(feature = "qualification"))]
-fn desktop_folder() -> Result<PathBuf> {
-    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
-    use windows_sys::Win32::{
-        System::Com::CoTaskMemFree,
-        UI::Shell::{FOLDERID_Desktop, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath},
-    };
-    let mut buffer = ptr::null_mut();
-    // SAFETY: the shell allocates a terminated string, freed with CoTaskMemFree.
-    let result = unsafe {
-        SHGetKnownFolderPath(
-            &FOLDERID_Desktop,
-            KF_FLAG_DONT_VERIFY as u32,
-            ptr::null_mut(),
-            &mut buffer,
-        )
-    };
-    ensure!(
-        result >= 0 && !buffer.is_null(),
-        "Desktop folder HRESULT {result:#x}"
-    );
-    let desktop = unsafe {
-        let mut len = 0;
-        while *buffer.add(len) != 0 {
-            len += 1;
+        // Even a custom or malformed location marks a potentially coexisting install.
+        // Only inspect() can authorize migration, and it checks the exact default path.
+        if let Some(key) = open_registry(&self.vendor)? {
+            if read_raw(&key, "")?.is_some() {
+                return Ok(true);
+            }
         }
-        let path = OsString::from_wide(std::slice::from_raw_parts(buffer, len));
-        CoTaskMemFree(buffer.cast());
-        PathBuf::from(path)
-    };
-    ensure!(desktop.is_absolute(), "Desktop folder is not absolute");
-    Ok(desktop)
+        Ok(read_run(self)?.is_some_and(|value| run_points_to(&value, &self.root)))
+    }
 }
 
 #[derive(Debug)]

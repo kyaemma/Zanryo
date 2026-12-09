@@ -20,7 +20,7 @@ publication:
   "channel": "beta",
   "serial": 202612011030,
   "expires": "2027-05-30",
-  "minimum_installer": "0.1.0-beta.1",
+  "minimum_installer": "0.1.0-beta.2",
   "desktop": {
     "version": "0.1.0-beta.2",
     "url": "https://github.com/kyaemma/Zanryo/releases/download/v0.1.0-beta.2/Zanryo-0.1.0-beta.2-windows-x64.zip",
@@ -104,7 +104,8 @@ installer then runs `--check-release <manifest> <zip>`: manifest rules, size, SH
 extraction, without installation.
 
 The manual **Release Desktop** workflow creates a **draft + prerelease** `v<version>` with the
-ZIP, the unsigned manifest and, when asked, the installer. CI never signs and never publishes.
+ZIP, the unsigned manifest and the installer for beta.2 or when explicitly requested.
+CI never signs or publishes.
 **Draft assets are not publicly downloadable.** The workflow refuses to overwrite a release.
 
 ## Publishing a version (manual)
@@ -123,20 +124,22 @@ ZIP, the unsigned manifest and, when asked, the installer. CI never signs and ne
 
    It asks the key password (hidden), signs with `tauri signer`, then has the installer verify
    signature, rules, size, SHA-256 and extraction (`--verify-release`).
-3. Publish both files on the channel, in one command:
+3. When the installer changes, upload it to the channel first. For beta.2, confirm the
+   [stable download](https://github.com/kyaemma/Zanryo/releases/download/channel-beta/Zanryo-Installer.exe)
+   serves the exact new installer before replacing either manifest file. Then upload both
+   manifest files in one command (GitHub still replaces the assets separately):
 
    ```powershell
    gh release upload channel-beta zanryo-release.json zanryo-release.json.sig --clobber
    ```
 
-   (Create the channel once: `gh release create channel-beta --prerelease --title "Zanryo beta channel" --notes "Signed release manifest read by Zanryo-Installer.exe."`.
-   Upload `Zanryo-Installer.exe` there too, as its stable download link, whenever it changes.)
+   (Create the channel once: `gh release create channel-beta --prerelease --title "Zanryo beta channel" --notes "Signed release manifest read by Zanryo-Installer.exe."`.)
 4. Renewal before `expires`, without rebuilding: regenerate the manifest from the same ZIP
    (`new-release-manifest.ps1 -Archive … -Version …`, new serial and expiry), sign, upload.
 
 `serial` defaults to the UTC time `yyyyMMddHHmm`, always increasing. `-ExpiresInDays` (180 by
-default, at most 400) sets the expiry. Raise `-MinimumInstaller` only when older installers must
-stop (new manifest format, revoked key).
+default, at most 400) sets the expiry. The beta.2 floor is `-MinimumInstaller 0.1.0-beta.2`.
+Keep it when renewing the beta.2 manifest.
 
 ## Installation and removal
 
@@ -252,8 +255,8 @@ the same files or data until the conflict is resolved.
 
 The signed beta channel must offer Desktop \`0.1.0-beta.2\` or later for this path.
 The historical NSIS version predates the beta numbering. GPUI receipts still enforce their
-usual Desktop version and manifest serial checks. The production version and manifest floor
-need to be set as part of the release.
+usual Desktop version and manifest serial checks. The beta.2 manifest requires the beta.2
+bootstrapper for both updates and migrations.
 
 Migration preserves the historical Desktop data paths, the Windows credential namespace,
 provider CLI sessions and the Hub connection. GPUI checks the new installation and Windows

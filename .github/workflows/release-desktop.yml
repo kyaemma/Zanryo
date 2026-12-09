@@ -11,7 +11,7 @@ on:
         default: ''
         type: string
       installer:
-        description: Also build Zanryo-Installer.exe (only when the installer changed)
+        description: Also build Zanryo-Installer.exe (always built for beta.2)
         required: true
         default: false
         type: boolean
@@ -43,10 +43,10 @@ jobs:
       - name: Build Desktop ZIP, unsigned manifest and (optionally) the installer
         shell: pwsh
         run: |
-          $params = @{}
-          if ($env:VERSION) { $params.Version = $env:VERSION }
-          # The installer embeds installer/keys/release.pub (public key only); it fails if absent.
-          if ('${{ inputs.installer }}' -ne 'true') { $params.DesktopOnly = $true }
+          $version = if ($env:VERSION) { $env:VERSION } else { (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version }
+          $params = @{ Version = $version }
+          # The beta.2 manifest requires a new bootstrapper with the release public key.
+          if ($version -ne '0.1.0-beta.2' -and '${{ inputs.installer }}' -ne 'true') { $params.DesktopOnly = $true }
           ./installer/scripts/build-distribution.ps1 @params
       - name: Retain build artifacts
         uses: actions/upload-artifact@v4

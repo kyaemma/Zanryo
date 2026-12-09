@@ -59,7 +59,8 @@ classify() {
                 hub_changed=true
                 hub_renderer=true
                 ;;
-            hub/Dockerfile|hub/.dockerignore|hub/internal/hub/alert_image*|hub/internal/hub/alert_delivery*)
+            # Alert payload and its inputs (measurement, stored state, and runtime configuration).
+            hub/Dockerfile|hub/.dockerignore|hub/internal/hub/alert*.go|hub/internal/hub/collector.go|hub/internal/hub/store.go|hub/internal/hub/server.go)
                 hub_changed=true
                 hub_go=true
                 hub_renderer=true

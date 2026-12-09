@@ -7,8 +7,8 @@ param(
     # Monotonic rank: a manifest below the installed one is refused. Default: UTC time, yyyyMMddHHmm.
     [uint64]$Serial = [uint64]([DateTime]::UtcNow.ToString('yyyyMMddHHmm')),
     [int]$ExpiresInDays = 180,
-    # Oldest installer able to read this manifest (the first with signed manifests by default).
-    [string]$MinimumInstaller = '0.1.0-beta.1',
+    # Oldest installer supported by this release.
+    [string]$MinimumInstaller = '0.1.0-beta.2',
     [string]$Channel = 'beta'
 )
 $ErrorActionPreference = 'Stop'

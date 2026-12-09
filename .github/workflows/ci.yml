@@ -77,18 +77,13 @@ jobs:
         # Les autres fichiers de tests/ sont des modules de backend.rs, pas des cibles à part.
         run: cargo test --lib --test backend
 
-  installer:
+  desktop-release:
     needs: changes
     if: needs.changes.outputs.installer == 'true'
-    name: Installeur (tests et distribution Windows)
+    name: Desktop (ZIP et manifeste Windows)
     runs-on: windows-latest
-    env:
-      # Réduit le travail de compilation des tests GPUI et la taille du cache.
-      # rust-cache inclut cette option Cargo dans sa clé.
-      CARGO_PROFILE_TEST_DEBUG: '0'
-    defaults:
-      run:
-        working-directory: installer
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -98,22 +93,88 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      # Le job sur main fournit un cache réutilisable par les PR suivantes.
+      # Les jobs Windows sur main alimentent les caches réutilisés par les PR.
+      # Ce cache compile uniquement le workspace Desktop.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            installer
-            app/src-tauri
+          workspaces: app/src-tauri
+
+      - name: Construire le ZIP et le manifeste
+        shell: pwsh
+        run: ./installer/scripts/build-distribution.ps1 -DesktopOnly
+
+      - name: Transmettre le paquet Desktop
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-desktop-${{ github.run_attempt }}
+          path: dist-desktop/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  installer:
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    name: Installeur (tests et build GPUI Windows)
+    runs-on: windows-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      # Appliqué au profil test uniquement et inclus dans la clé du cache.
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: installer
 
       - name: Tests isolés
+        working-directory: installer
         run: cargo test --locked
 
-      - name: Distribution Windows sans publication
-        working-directory: .
+      - name: Construire l’installeur de contrôle
         shell: pwsh
-        # Aucune clé privée en CI : installeur de contrôle sans clé, manifeste non signé vérifié
-        # par l'exécutable produit (règles, empreinte et contenu du ZIP).
-        run: ./installer/scripts/build-distribution.ps1 -NoReleaseKey
+        env:
+          ZANRYO_RELEASE_PUBKEY: none
+        run: |
+          . ./installer/scripts/distribution-tools.ps1
+          Build-ZanryoInstaller -Destination "$env:RUNNER_TEMP/Zanryo-Installer.exe"
+
+      - name: Transmettre l’installeur
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-installer-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Zanryo-Installer.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  distribution:
+    needs: [desktop-release, installer]
+    name: Validation de la distribution Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Récupérer le paquet Desktop et l’installeur
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.desktop-release.outputs.artifact }},${{ needs.installer.outputs.artifact }}
+          merge-multiple: true
+          path: dist-desktop
+
+      - name: Vérifier le manifeste et le ZIP avec l’installeur
+        shell: pwsh
+        run: |
+          . ./installer/scripts/distribution-tools.ps1
+          Test-ZanryoDistribution -Directory dist-desktop
+          Write-ZanryoChecksums -Directory dist-desktop
 
   hub:
     needs: changes
@@ -178,7 +239,7 @@ jobs:
   required:
     name: CI globale
     if: always()
-    needs: [changes, desktop, installer, hub, hub-image]
+    needs: [changes, desktop, desktop-release, installer, distribution, hub, hub-image]
     runs-on: ubuntu-latest
     steps:
       - name: Vérifier les résultats attendus
@@ -198,7 +259,9 @@ jobs:
           outputs = selection["outputs"]
           checks = {
               "desktop": ("desktop",),
+              "desktop-release": ("installer",),
               "installer": ("installer",),
+              "distribution": ("installer",),
               "hub": ("hub_go", "hub_renderer"),
               "hub-image": ("hub_image",),
           }

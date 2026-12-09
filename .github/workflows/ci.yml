@@ -1,22 +1,48 @@
 # Vérifications du dépôt : app Desktop, installeur et Hub.
 #
-# Vérifications des PR vers main, également disponibles manuellement.
+# Vérifications des PR et de main, également disponibles manuellement.
 name: CI
 
 on:
   workflow_dispatch:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Sélection des vérifications
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.select.outputs.desktop }}
+      installer: ${{ steps.select.outputs.installer }}
+      hub_go: ${{ steps.select.outputs.hub_go }}
+      hub_renderer: ${{ steps.select.outputs.hub_renderer }}
+      hub_image: ${{ steps.select.outputs.hub_image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Analyser les fichiers modifiés
+        id: select
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/scripts/select-ci.sh "$GITHUB_EVENT_NAME" "$BASE_SHA" "$HEAD_SHA"
+
   desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     name: Desktop (tests Rust et frontend)
     # Le tray, la fenêtre compacte et les commandes natives visent Windows.
     runs-on: windows-latest
@@ -51,36 +77,108 @@ jobs:
         # Les autres fichiers de tests/ sont des modules de backend.rs, pas des cibles à part.
         run: cargo test --lib --test backend
 
-  installer:
-    name: Installeur (tests et distribution Windows)
+  desktop-release:
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    name: Desktop (ZIP et manifeste Windows)
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: installer
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: oven-sh/setup-bun@v2
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      # Les jobs Windows sur main alimentent les caches réutilisés par les PR.
+      # Ce cache compile uniquement le workspace Desktop.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Construire le ZIP et le manifeste
+        shell: pwsh
+        run: ./installer/scripts/build-distribution.ps1 -DesktopOnly
+
+      - name: Transmettre le paquet Desktop
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-desktop-${{ github.run_attempt }}
+          path: dist-desktop/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  installer:
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    name: Installeur (tests et build GPUI Windows)
+    runs-on: windows-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      # Appliqué au profil test uniquement et inclus dans la clé du cache.
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            installer
-            app/src-tauri
+          workspaces: installer
 
       - name: Tests isolés
+        working-directory: installer
         run: cargo test --locked
 
-      - name: Distribution Windows sans publication
-        working-directory: .
+      - name: Construire l’installeur de contrôle
         shell: pwsh
-        # Aucune clé privée en CI : installeur de contrôle sans clé, manifeste non signé vérifié
-        # par l'exécutable produit (règles, empreinte et contenu du ZIP).
-        run: ./installer/scripts/build-distribution.ps1 -NoReleaseKey
+        env:
+          ZANRYO_RELEASE_PUBKEY: none
+        run: |
+          . ./installer/scripts/distribution-tools.ps1
+          Build-ZanryoInstaller -Destination "$env:RUNNER_TEMP/Zanryo-Installer.exe"
+
+      - name: Transmettre l’installeur
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-installer-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Zanryo-Installer.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  distribution:
+    needs: [desktop-release, installer]
+    name: Validation de la distribution Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Récupérer le paquet Desktop et l’installeur
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.desktop-release.outputs.artifact }},${{ needs.installer.outputs.artifact }}
+          merge-multiple: true
+          path: dist-desktop
+
+      - name: Vérifier le manifeste et le ZIP avec l’installeur
+        shell: pwsh
+        run: |
+          . ./installer/scripts/distribution-tools.ps1
+          Test-ZanryoDistribution -Directory dist-desktop
+          Write-ZanryoChecksums -Directory dist-desktop
 
   hub:
+    needs: changes
+    if: needs.changes.outputs.hub_go == 'true' || needs.changes.outputs.hub_renderer == 'true'
     name: Hub (tests Go et renderer)
     runs-on: ubuntu-latest
     defaults:
@@ -90,23 +188,28 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
+        if: needs.changes.outputs.hub_go == 'true'
         with:
           go-version-file: hub/go.mod
           cache-dependency-path: hub/go.sum
 
       - name: Tests Go
+        if: needs.changes.outputs.hub_go == 'true'
         run: go test ./...
 
       - name: Analyse Go
+        if: needs.changes.outputs.hub_go == 'true'
         run: go vet ./...
 
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.hub_renderer == 'true'
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: hub/renderer/package-lock.json
 
       - name: Renderer (types et tests)
+        if: needs.changes.outputs.hub_renderer == 'true'
         working-directory: hub/renderer
         run: |
           npm ci
@@ -115,6 +218,8 @@ jobs:
           npm run test:runtime
 
   hub-image:
+    needs: changes
+    if: needs.changes.outputs.hub_image == 'true'
     name: Hub (image Docker, sans publication)
     runs-on: ubuntu-latest
     steps:
@@ -130,3 +235,46 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  required:
+    name: CI globale
+    if: always()
+    needs: [changes, desktop, desktop-release, installer, distribution, hub, hub-image]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier les résultats attendus
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          jobs = json.loads(os.environ["JOBS"])
+          selection = jobs["changes"]
+          if selection["result"] != "success":
+              sys.exit(f"Sélection CI : {selection['result']}")
+
+          outputs = selection["outputs"]
+          checks = {
+              "desktop": ("desktop",),
+              "desktop-release": ("installer",),
+              "installer": ("installer",),
+              "distribution": ("installer",),
+              "hub": ("hub_go", "hub_renderer"),
+              "hub-image": ("hub_image",),
+          }
+          valid = True
+          for job, flags in checks.items():
+              values = [outputs.get(flag) for flag in flags]
+              if any(value not in ("true", "false") for value in values):
+                  print(f"{job} : sélection manquante ou invalide")
+                  valid = False
+                  continue
+              expected = "success" if "true" in values else "skipped"
+              result = jobs[job]["result"]
+              print(f"{job} : {result} (attendu : {expected})")
+              valid &= result == expected
+          sys.exit(0 if valid else 1)
+          PY

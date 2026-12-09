@@ -17,11 +17,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. "$PSScriptRoot/distribution-tools.ps1"
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
 Push-Location $repo
 $workspace = $null
 $previousKey = $env:ZANRYO_RELEASE_PUBKEY
-$previousFlags = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
 try {
     $dirty = git status --porcelain --untracked-files=no
     if ($LASTEXITCODE -or $dirty) { throw 'Distribution builds require a clean tracked checkout so SOURCE.txt identifies the built code' }
@@ -67,33 +67,14 @@ try {
     $manifestPath = Join-Path $out.FullName 'zanryo-release.json'
     & "$PSScriptRoot/new-release-manifest.ps1" -Archive $archive.FullName -Version $Version -Output $manifestPath -ExpiresInDays $ExpiresInDays
     if (!$DesktopOnly) {
-        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
-        cargo build --manifest-path installer/Cargo.toml --release --locked --target x86_64-pc-windows-msvc
-        if ($LASTEXITCODE) { throw 'GPUI build failed' }
-        $metadata = cargo metadata --manifest-path installer/Cargo.toml --format-version 1 --no-deps | ConvertFrom-Json
-        if ($LASTEXITCODE) { throw 'cargo metadata failed' }
-        $installer = Join-Path $out 'Zanryo-Installer.exe'
-        Copy-Item (Join-Path $metadata.target_directory 'x86_64-pc-windows-msvc/release/zanryo-installer.exe') $installer
-        # The distributed binary checks the manifest rules and the actual ZIP (no signature yet).
-        $info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path $installer).Path)
-        $info.Arguments = "--check-release `"$manifestPath`" `"$($archive.FullName)`""
-        $info.UseShellExecute = $false
-        $info.RedirectStandardOutput = $true
-        $info.RedirectStandardError = $true
-        $process = [Diagnostics.Process]::Start($info)
-        $report = $process.StandardOutput.ReadToEnd() + $process.StandardError.ReadToEnd()
-        $process.WaitForExit()
-        if ($process.ExitCode -ne 0) { throw "Installer refused the built manifest or ZIP: $report" }
-        Write-Host $report.Trim()
+        Build-ZanryoInstaller -Destination (Join-Path $out.FullName 'Zanryo-Installer.exe')
+        Test-ZanryoDistribution -Directory $out.FullName
     }
     Copy-Item (Join-Path $payload 'LICENSE'),(Join-Path $payload 'THIRD_PARTY_NOTICES.md'),(Join-Path $payload 'DEPENDENCY_LICENSES.txt'),(Join-Path $payload 'SOURCE.txt') -Destination $out
-    Get-ChildItem $out -File | Where-Object Name -ne 'zanryo-release.json' | Sort-Object Name | ForEach-Object {
-        "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
-    } | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
+    Write-ZanryoChecksums -Directory $out.FullName
     Write-Host "Distribution prepared in $($out.FullName). The manifest is unsigned: sign it by hand (installer/scripts/sign-release.ps1)."
 } finally {
     $env:ZANRYO_RELEASE_PUBKEY = $previousKey
-    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $previousFlags
     if ($null -ne $workspace) {
         $target = [IO.Path]::GetFullPath($workspace.FullName)
         $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())

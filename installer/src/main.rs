@@ -5,6 +5,7 @@
 #[macro_use]
 mod lang;
 mod data;
+mod diagnostic;
 mod flow;
 mod handoff;
 mod package;
@@ -13,12 +14,13 @@ mod screen;
 mod theme;
 mod widgets;
 mod windows;
-use flow::{Action, Offer, Stage};
-use lang::tr;
+use data::AppState;
+use flow::{Action, Offer, Stage, UninstallData};
 use gpui::{
     App, Application, AssetSource, Bounds, Context, SharedString, Task, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
+use lang::{ErrorKind, Recovery, UiError, tr};
 use std::{
     borrow::Cow,
     path::PathBuf,
@@ -52,7 +54,7 @@ enum Event {
     Stage(Stage),
     Step(usize),
     Offer(release::Release),
-    Finished(Result<Vec<PathBuf>, String>),
+    Finished(Result<Vec<PathBuf>, UiError>),
 }
 /// Comment la fenêtre a été ouverte.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,6 +63,8 @@ pub enum Mode {
     Install,
     /// Zanryo est installé : réinstaller, réinitialiser ou désinstaller.
     Maintenance,
+    Migration,
+    Blocked,
     /// Ouvert par Paramètres Windows → Désinstaller (copie temporaire) : confirmation directe.
     Uninstall,
 }
@@ -74,15 +78,16 @@ pub struct Installer {
     pub offer: Offer,
     pub progress: f32,
     pub status: String,
+    pub error: Option<UiError>,
     pub launch_at_startup: bool,
     pub open_after: bool,
     pub show_options: bool,
-    /// Désinstallation : « Supprimer également mes données locales », désactivé par défaut.
-    pub remove_data: bool,
-    /// Réinitialisation : case « J’ai compris » qui débloque le bouton.
+    /// Reporte le choix exécuté sur l’écran de résultat.
+    pub uninstall_data: UninstallData,
+    /// Confirmation des opérations qui effacent les données locales.
     pub acknowledged: bool,
     /// Zanryo tourne-t-il ? Relevé à l’ouverture d’une confirmation.
-    pub app_open: bool,
+    pub app_state: AppState,
     pub step: usize,
     pub steps: Vec<&'static str>,
     /// Éléments laissés en place parce qu’ils ne viennent pas de Zanryo.
@@ -93,6 +98,7 @@ pub struct Installer {
     busy: Arc<AtomicBool>,
     _ticker: Option<Task<()>>,
     _peek: Option<Task<()>>,
+    _app_watch: Option<Task<()>>,
 }
 impl Installer {
     fn new(mode: Mode, installed: Option<package::Receipt>, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Self {
@@ -104,12 +110,13 @@ impl Installer {
             offer: Offer::Checking,
             progress: 0.0,
             status: String::new(),
+            error: None,
             launch_at_startup: false,
-            open_after: true,
+            open_after: mode != Mode::Migration,
             show_options: false,
-            remove_data: false,
+            uninstall_data: UninstallData::Keep,
             acknowledged: false,
-            app_open: false,
+            app_state: AppState::Closed,
             step: 0,
             steps: Vec::new(),
             kept: Vec::new(),
@@ -118,9 +125,14 @@ impl Installer {
             busy,
             _ticker: None,
             _peek: None,
+            _app_watch: None,
         };
         if mode == Mode::Uninstall {
             this.confirm(Action::Uninstall);
+        } else if mode == Mode::Migration {
+            this.app_state = data::app_state(&Self::mutex());
+        } else if mode == Mode::Blocked {
+            this.stage = Stage::Error;
         }
         this
     }
@@ -137,15 +149,28 @@ impl Installer {
     /// Cherche la publication signée du canal, en arrière-plan, pour l’afficher.
     /// L’installation la vérifie de nouveau elle-même : ceci n’est qu’un aperçu.
     pub fn check_release(&mut self, cx: &mut Context<Self>) {
-        if self.preview || self.mode == Mode::Uninstall {
+        if self.preview
+            || matches!(self.mode, Mode::Uninstall | Mode::Blocked)
+            || self.error.is_some_and(|e| e.kind == ErrorKind::Conflict)
+        {
             return;
         }
         self.offer = Offer::Checking;
         let installed = self.installed.clone();
+        let migration = self.mode == Mode::Migration;
         self._peek = Some(cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move { release::fetch(installed.as_ref()).map_err(|e| format!("{e:#}")) })
+                .spawn(async move {
+                    let result = release::fetch(installed.as_ref()).and_then(|release| {
+                        if migration {
+                            windows::ensure_migration_version(&release.version())?;
+                        }
+                        Ok(release)
+                    });
+                    diagnostic::wrap(result, ErrorKind::Release)
+                        .map_err(|e| diagnostic::ui(&e).message().to_owned())
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.offer = match found {
@@ -165,12 +190,18 @@ impl Installer {
         self.action = action;
         self.stage = Stage::Confirm;
         self.status.clear();
-        self.remove_data = false;
+        self.error = None;
+        self.uninstall_data = UninstallData::Keep;
         self.acknowledged = false;
-        self.app_open = data::app_running(&Self::mutex());
+        self.app_state = data::app_state(&Self::mutex());
     }
     /// Retour au choix de la maintenance ; fermeture quand on vient des Paramètres Windows.
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.stage == Stage::ConfirmErase {
+            self.confirm(Action::Uninstall);
+            cx.notify();
+            return;
+        }
         if self.mode == Mode::Uninstall {
             cx.quit();
             return;
@@ -178,12 +209,47 @@ impl Installer {
         self.stage = Stage::Welcome;
         self.action = Action::Install;
         self.status.clear();
+        self.error = None;
         cx.notify();
     }
-    pub fn recheck(&mut self, cx: &mut Context<Self>) {
-        self.app_open = data::app_running(&Self::mutex());
-        cx.notify();
+    pub fn prepare_data_erase(&mut self, cx: &mut Context<Self>) {
+        if self.stage == Stage::Confirm && self.action == Action::Uninstall {
+            self.acknowledged = false;
+            self.stage = Stage::ConfirmErase;
+            cx.notify();
+        }
     }
+
+    fn watches_app(&self) -> bool {
+        matches!(self.stage, Stage::Confirm | Stage::ConfirmErase)
+            || (self.mode == Mode::Migration && self.stage == Stage::Welcome)
+    }
+
+    fn watch_app(&mut self, cx: &mut Context<Self>) {
+        self._app_watch = Some(cx.spawn(async move |entity, cx| {
+            let mutex = Self::mutex();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                if entity
+                    .update(cx, |this, cx| {
+                        if this.watches_app() {
+                            let running = data::app_state(&mutex);
+                            if this.app_state != running {
+                                this.app_state = running;
+                                cx.notify();
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::SeqCst);
         self.status = tr("Annulation demandée ; attente de l'opération en cours…", "Cancelling; waiting for the current step…").into();
@@ -200,32 +266,91 @@ impl Installer {
             (Some(r), Mode::Maintenance) => r.startup,
             _ => self.launch_at_startup,
         };
+        let migration = self.mode == Mode::Migration;
         self.run(cx, move |tx| {
-            anyhow::ensure!(windows::webview_available(), "{}", tr("WebView2 Runtime requis. Installez-le depuis https://developer.microsoft.com/microsoft-edge/webview2/ puis réessayez.", "WebView2 Runtime is required. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and try again."));
-            let paths = windows::Paths::user()?;
-            // Le reçu relu à l’instant fait foi contre les retours en arrière.
-            let installed = package::owned_root(&paths.root).ok().flatten();
-            let release = release::fetch(installed.as_ref())?;
-            let _ = tx.send(Event::Offer(release.clone()));
-            let p = release.desktop.clone();
-            let receipt = package::Receipt::new(&p.version, release.serial, startup);
-            let parent = paths.root.parent().unwrap();
-            package::safe_path(parent)?;
-            std::fs::create_dir_all(parent)?;
-            let workspace = tempfile::Builder::new().prefix(".zanryo-stage-").tempdir_in(parent)?;
-            let archive = workspace.path().join("package.zip");
-            package::download(&p, &archive, &cancel, &mut |n, total| {
-                let _ = tx.send(Event::Progress(n, total));
+            let preparing = (|| {
+                anyhow::ensure!(
+                    windows::webview_available(),
+                    diagnostic::Diagnostic::new(ErrorKind::WebView)
+                );
+                let paths = windows::Paths::user()?;
+                let data = data::DataPaths::user()?;
+                data::ensure_closed(&data.mutex)?;
+                // Always re-read the GPUI receipt for signed release checks. The historical
+                // build has no GPUI receipt and is handled only after explicit migration.
+                let installed = diagnostic::wrap(
+                    package::owned_root(&paths.root),
+                    ErrorKind::UnknownInstallation,
+                )?;
+                if migration && installed.is_some() {
+                    return Err(diagnostic::Diagnostic::new(ErrorKind::Conflict).into());
+                }
+                let release =
+                    diagnostic::wrap(release::fetch(installed.as_ref()), ErrorKind::Release)?;
+                if migration {
+                    windows::ensure_migration_version(&release.version())?;
+                }
+                let _ = tx.send(Event::Offer(release.clone()));
+                let p = release.desktop;
+                let receipt = package::Receipt::new(&p.version, release.serial, startup);
+                let parent = paths
+                    .root
+                    .parent()
+                    .ok_or_else(|| diagnostic::Diagnostic::new(ErrorKind::UnknownInstallation))?;
+                package::safe_path(parent)?;
+                std::fs::create_dir_all(parent)?;
+                let workspace = tempfile::Builder::new()
+                    .prefix(".zanryo-stage-")
+                    .tempdir_in(parent)?;
+                let archive = workspace.path().join("package.zip");
+                diagnostic::wrap(
+                    package::download(&p, &archive, &cancel, &mut |n, total| {
+                        let _ = tx.send(Event::Progress(n, total));
+                    }),
+                    ErrorKind::Package,
+                )?;
+                let _ = tx.send(Event::Stage(Stage::Verify));
+                let stage = workspace.path().join("payload");
+                std::fs::create_dir(&stage)?;
+                diagnostic::wrap(
+                    package::verify_extract(&p, &archive, &stage, &cancel),
+                    ErrorKind::Package,
+                )?;
+                Ok((paths, data, receipt, workspace, stage))
+            })();
+            let (paths, data, receipt, workspace, stage) = preparing.map_err(|e| {
+                if migration {
+                    diagnostic::recovery(e, ErrorKind::Unexpected, Recovery::Unchanged)
+                } else {
+                    e
+                }
             })?;
-            let _ = tx.send(Event::Stage(Stage::Verify));
-            let stage = workspace.path().join("payload");
-            std::fs::create_dir(&stage)?;
-            package::verify_extract(&p, &archive, &stage, &cancel)?;
             let _ = tx.send(Event::Stage(Stage::Install));
+            if migration {
+                let result = windows::migrate(
+                    &paths,
+                    &stage,
+                    workspace.path(),
+                    &receipt,
+                    &cancel,
+                    &data.mutex,
+                );
+                if diagnostic::ui_recovery(&result) == Some(Recovery::Incomplete)
+                    || workspace.path().join("legacy-previous/app.exe").exists()
+                    || workspace
+                        .path()
+                        .join("legacy-previous/uninstall.exe")
+                        .exists()
+                {
+                    let _ = workspace.keep();
+                }
+                return result;
+            }
+            data::ensure_closed(&data.mutex)?;
             if let Err(e) = windows::install(&paths, &stage, workspace.path(), &receipt, &cancel) {
                 if workspace.path().join("previous").exists() {
-                    let saved = workspace.keep();
-                    return Err(e.context(trf!("Sauvegarde précédente conservée dans {}", "Previous version kept in {}", saved.display())));
+                    let _ = workspace.keep();
+                    return Err(e.context(diagnostic::Diagnostic::new(ErrorKind::ReinstallBackup)));
                 }
                 return Err(e);
             }
@@ -234,7 +359,15 @@ impl Installer {
     }
     /// Réinitialisation : efface les données locales, garde le programme.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
-        self.action = Action::Reset;
+        if self.preview
+            || self.stage != Stage::Confirm
+            || self.action != Action::Reset
+            || !self.acknowledged
+            || self.busy.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        self.acknowledged = false;
         self.steps = data::steps().to_vec();
         self.start_steps();
         self.run(cx, move |tx| {
@@ -247,12 +380,22 @@ impl Installer {
         });
     }
     /// Désinstallation, avec ou sans les données locales.
-    pub fn uninstall(&mut self, cx: &mut Context<Self>) {
-        if self.preview {
+    pub fn uninstall(&mut self, choice: UninstallData, cx: &mut Context<Self>) {
+        if self.preview
+            || self.action != Action::Uninstall
+            || !choice.confirmed(self.stage, self.acknowledged)
+            || self.busy.load(Ordering::SeqCst)
+        {
             return;
         }
-        self.action = Action::Uninstall;
-        let with_data = self.remove_data;
+        self.app_state = data::app_state(&Self::mutex());
+        if self.app_state != AppState::Closed {
+            cx.notify();
+            return;
+        }
+        self.acknowledged = false;
+        self.uninstall_data = choice;
+        let with_data = choice == UninstallData::Erase;
         self.steps = windows::uninstall_steps().to_vec();
         if with_data {
             self.steps.extend(data::steps());
@@ -261,24 +404,16 @@ impl Installer {
         self.run(cx, move |tx| {
             let paths = windows::Paths::user()?;
             let data = data::DataPaths::user()?;
-            let mut kept = windows::uninstall_program(&paths, &data.mutex, &mut |i| {
+            windows::uninstall(&paths, &data, choice, &mut |i| {
                 let _ = tx.send(Event::Step(i));
-            })?;
-            if with_data {
-                let offset = windows::uninstall_steps().len();
-                let more = data::remove(&data, &mut |i| {
-                    let _ = tx.send(Event::Step(offset + i));
-                })
-                .map_err(|e| e.context(tr("Programme désinstallé, mais les données locales n'ont pas toutes été supprimées", "Program uninstalled, but some local data could not be deleted")))?;
-                kept.extend(more.0);
-            }
-            Ok(kept)
+            })
         });
     }
     fn start_steps(&mut self) {
         self.stage = Stage::Working;
         self.step = 0;
         self.status.clear();
+        self.error = None;
         self.kept.clear();
     }
     /// Lance un travail en arrière-plan et relaie ses événements à la fenêtre.
@@ -291,11 +426,12 @@ impl Installer {
             return;
         }
         self.cancel.store(false, Ordering::SeqCst);
+        self.error = None;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&tx)))
                 .unwrap_or_else(|_| Err(anyhow::anyhow!(tr("Erreur interne", "Internal error"))));
-            let _ = tx.send(Event::Finished(result.map_err(|e| format!("{e:#}"))));
+            let _ = tx.send(Event::Finished(result.map_err(|e| diagnostic::ui(&e))));
         });
         self._ticker = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -339,8 +475,9 @@ impl Installer {
                                         }
                                         Err(e) => {
                                             this.stage = Stage::Error;
-                                            this.status = e;
-                                            this.app_open = data::app_running(&Self::mutex());
+                                            this.error = Some(e);
+                                            this.status.clear();
+                                            this.app_state = data::app_state(&Self::mutex());
                                         }
                                     }
                                 }
@@ -361,16 +498,22 @@ impl Installer {
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         match self.action {
             Action::Install => self.install(cx),
-            Action::Reset => self.reset(cx),
-            Action::Uninstall => self.uninstall(cx),
+            Action::Reset | Action::Uninstall => {
+                self.confirm(self.action);
+                cx.notify();
+            }
         }
     }
     pub fn launch(&mut self, cx: &mut Context<Self>) {
         if self.preview {
             return;
         }
-        if let Err(e) = windows::launch() {
-            self.status = trf!("Lancement impossible : {:#}", "Cannot launch: {:#}", e);
+        if windows::launch().is_err() {
+            self.status = tr(
+                "Lancement impossible. Ouvrez Zanryo depuis le menu Démarrer.",
+                "Could not launch Zanryo. Open it from the Start menu.",
+            )
+            .into();
         } else {
             self.status = tr("Zanryo lancé.", "Zanryo launched.").into();
         }
@@ -406,6 +549,7 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
     };
     let (stage, action) = match name.split('-').next().unwrap_or_default() {
         "reset" | "open" => (Stage::Confirm, Action::Reset),
+        "uninstall" if name.contains("data") => (Stage::ConfirmErase, Action::Uninstall),
         "uninstall" => (Stage::Confirm, Action::Uninstall),
         "working" if name.ends_with("reset") => (Stage::Working, Action::Reset),
         "working" => (Stage::Working, Action::Uninstall),
@@ -415,14 +559,18 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
         "download" => (Stage::Download, Action::Install),
         _ => (Stage::Welcome, Action::Install),
     };
-    if stage == Stage::Confirm {
+    if matches!(stage, Stage::Confirm | Stage::ConfirmErase) {
         s.confirm(action);
     }
     s.stage = stage;
     s.action = action;
-    s.app_open = name.starts_with("open");
+    if name.starts_with("open") {
+        s.app_state = AppState::Open;
+    }
     s.acknowledged = name.ends_with("ack");
-    s.remove_data = name.contains("data");
+    if name.contains("data") {
+        s.uninstall_data = UninstallData::Erase;
+    }
     if stage == Stage::Working {
         s.steps = if action == Action::Reset {
             data::steps().to_vec()
@@ -438,7 +586,7 @@ fn preview(name: &str, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Instal
     }
     if stage == Stage::Error {
         s.status = data::ensure_closed_message().into();
-        s.app_open = true;
+        s.app_state = AppState::Open;
     }
     if stage == Stage::Download {
         s.progress = 0.42;
@@ -552,21 +700,32 @@ fn main() {
         .map(|s| s.to_string_lossy().into_owned());
     #[cfg(not(debug_assertions))]
     let preview_name: Option<String> = None;
-    let (mode, installed) = if preview_name.is_some() {
-        (Mode::Maintenance, None)
+    let (mode, installed, startup, error, kept_legacy_dir) = if preview_name.is_some() {
+        (Mode::Maintenance, None, false, None, false)
     } else {
         match windows::start(&args[1..], forced.as_deref()) {
             windows::Start::Exit => return,
-            windows::Start::Install => (Mode::Install, None),
-            windows::Start::Maintenance(r) => (Mode::Maintenance, r),
-            windows::Start::Uninstall => (Mode::Uninstall, None),
+            windows::Start::Install { kept_legacy_dir } => {
+                (Mode::Install, None, false, None, kept_legacy_dir)
+            }
+            windows::Start::Maintenance(r, conflict) => (
+                Mode::Maintenance,
+                Some(r),
+                false,
+                conflict.then(|| diagnostic::Diagnostic::new(ErrorKind::Conflict).ui()),
+                false,
+            ),
+            windows::Start::Migration(startup) => (Mode::Migration, None, startup, None, false),
+            windows::Start::Blocked(error) => (Mode::Blocked, None, false, Some(error), false),
+            windows::Start::Uninstall => (Mode::Uninstall, None, false, None, false),
         }
     };
     Application::new().with_assets(Assets).run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(640.), px(560.)), cx);
         let title = match mode {
             Mode::Install => tr("Installer Zanryo", "Install Zanryo"),
-            Mode::Maintenance => "Zanryo",
+            Mode::Maintenance | Mode::Blocked => "Zanryo",
+            Mode::Migration => tr("Migrer Zanryo", "Migrate Zanryo"),
             Mode::Uninstall => tr("Désinstaller Zanryo", "Uninstall Zanryo"),
         };
         cx.open_window(
@@ -599,7 +758,16 @@ fn main() {
                 }
                 cx.new(|cx| {
                     let mut s = Installer::new(mode, installed, cancel, busy);
+                    s.launch_at_startup = startup;
+                    s.error = error;
+                    if kept_legacy_dir {
+                        s.status = tr(
+                            "Des fichiers sont présents dans l’ancien dossier. Ils seront conservés.",
+                            "Files remain in the old folder. They will be kept.",
+                        ).into();
+                    }
                     s.check_release(cx);
+                    s.watch_app(cx);
                     s
                 })
             },

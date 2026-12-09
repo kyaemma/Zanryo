@@ -5,8 +5,9 @@
 //! (U+2019), qu'il ne compte pas comme une lettre, et écrirait « n / ’a ».
 use crate::{
     Installer, Mode,
-    flow::{Action, Offer, Stage},
-    lang::tr,
+    data::AppState,
+    flow::{Action, Offer, Stage, UninstallData},
+    lang::{ErrorKind, tr},
     theme::*,
     widgets::*,
 };
@@ -23,12 +24,20 @@ fn tagline() -> &'static str {
 }
 fn megabytes(size: u64) -> String {
     let mb = size as f64 / 1048576.;
-    if crate::lang::en() { format!("{mb:.1} MB") } else { format!("{mb:.1} Mo").replace('.', ",") }
+    if crate::lang::en() {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{mb:.1} Mo").replace('.', ",")
+    }
 }
 /// Ce que le canal signé propose, sous l’accueil.
 fn offer_line(s: &Installer) -> String {
     match &s.offer {
-        Offer::Checking => tr("Recherche de la dernière version signée…", "Looking for the latest signed version…").into(),
+        Offer::Checking => tr(
+            "Recherche de la dernière version signée…",
+            "Looking for the latest signed version…",
+        )
+        .into(),
         Offer::Ready(r) => trf!(
             "Zanryo {} · {} · publication signée",
             "Zanryo {} · {} · signed release",
@@ -41,21 +50,39 @@ fn offer_line(s: &Installer) -> String {
 /// L’installeur a sa propre version, distincte de celle de Zanryo Desktop.
 fn installer_line() -> &'static str {
     tr(
-        concat!("Installeur ", env!("CARGO_PKG_VERSION"), " · Windows x64 · pour vous seul"),
-        concat!("Installer ", env!("CARGO_PKG_VERSION"), " · Windows x64 · for you only"),
+        concat!(
+            "Installeur ",
+            env!("CARGO_PKG_VERSION"),
+            " · Windows x64 · pour vous seul"
+        ),
+        concat!(
+            "Installer ",
+            env!("CARGO_PKG_VERSION"),
+            " · Windows x64 · for you only"
+        ),
     )
 }
 /// Ligne d’état de la mise à jour, sous les choix de la maintenance.
 fn update_line(s: &Installer) -> Option<String> {
     match &s.offer {
-        Offer::Checking => Some(tr("Recherche d'une mise à jour signée…", "Looking for a signed update…").into()),
+        Offer::Checking => Some(
+            tr(
+                "Recherche d'une mise à jour signée…",
+                "Looking for a signed update…",
+            )
+            .into(),
+        ),
         Offer::Ready(_) if s.update().is_some() => None,
         Offer::Ready(r) => Some(trf!(
             "À jour : {} est la dernière version publiée.",
             "Up to date: {} is the latest published version.",
             r.desktop.version
         )),
-        Offer::Unavailable(e) => Some(trf!("Mise à jour indisponible : {}", "Update unavailable: {}", e)),
+        Offer::Unavailable(e) => Some(trf!(
+            "Mise à jour indisponible : {}",
+            "Update unavailable: {}",
+            e
+        )),
     }
 }
 #[cfg(not(feature = "qualification"))]
@@ -74,17 +101,32 @@ fn heading(s: &Installer) -> &'static str {
         (Stage::Welcome, _) if s.mode == Mode::Maintenance => {
             tr("Zanryo est installé", "Zanryo is installed")
         }
+        (Stage::Welcome, _) if s.mode == Mode::Migration => tr(
+            "Une ancienne version de Zanryo est installée",
+            "An older version of Zanryo is installed",
+        ),
         (Stage::Welcome, _) => tr("Installer Zanryo", "Install Zanryo"),
         (Stage::Download, _) => tr("Téléchargement…", "Downloading…"),
         (Stage::Verify, _) => tr("Vérification du paquet…", "Checking the package…"),
+        (Stage::Install, _) if s.mode == Mode::Migration => tr("Migration…", "Migrating…"),
         (Stage::Install, _) => tr("Installation…", "Installing…"),
         (Stage::Confirm, Action::Reset) => tr("Réinitialiser Zanryo ?", "Reset Zanryo?"),
         (Stage::Confirm, _) => tr("Désinstaller Zanryo ?", "Uninstall Zanryo?"),
+        (Stage::ConfirmErase, _) => tr("Supprimer les données locales ?", "Delete local data?"),
         (Stage::Working, Action::Reset) => tr("Réinitialisation…", "Resetting…"),
         (Stage::Working, _) => tr("Désinstallation…", "Uninstalling…"),
+        (Stage::Done, Action::Install) if s.mode == Mode::Migration => {
+            tr("Migration terminée", "Migration complete")
+        }
         (Stage::Done, Action::Install) => tr("Zanryo est installé", "Zanryo is installed"),
         (Stage::Done, Action::Reset) => tr("Zanryo est réinitialisé", "Zanryo has been reset"),
         (Stage::Done, Action::Uninstall) => tr("Zanryo est désinstallé", "Zanryo is uninstalled"),
+        (Stage::Error, _) if s.mode == Mode::Blocked => {
+            tr("Installation bloquée", "Installation blocked")
+        }
+        (Stage::Error, _) if s.mode == Mode::Migration => {
+            tr("Migration interrompue", "Migration stopped")
+        }
         (Stage::Error, Action::Install) => tr("Installation interrompue", "Installation stopped"),
         (Stage::Error, Action::Reset) => tr("Réinitialisation interrompue", "Reset stopped"),
         (Stage::Error, Action::Uninstall) => {
@@ -94,11 +136,18 @@ fn heading(s: &Installer) -> &'static str {
 }
 
 fn detail(s: &Installer) -> String {
-    if !s.status.is_empty() {
+    if s.stage == Stage::Error {
+        if let Some(error) = s.error {
+            return error.message().into();
+        }
+    } else if !s.status.is_empty() && !(s.stage == Stage::Done && s.mode == Mode::Migration) {
         return s.status.clone();
     }
     match (s.stage, s.action) {
         (Stage::Welcome, _) if s.mode == Mode::Maintenance => {
+            if let Some(error) = s.error.filter(|error| error.kind == ErrorKind::Conflict) {
+                return error.message().into();
+            }
             if s.installed_version().is_empty() {
                 tr(
                     "Installation incomplète détectée. Que voulez-vous faire ?",
@@ -113,6 +162,11 @@ fn detail(s: &Installer) -> String {
                 )
             }
         }
+        (Stage::Welcome, _) if s.mode == Mode::Migration => tr(
+            "Migrez vers la version proposée. Vos réglages, historiques et connexions sont conservés.",
+            "Migrate to the offered version. Your settings, history and sign-ins are kept.",
+        )
+        .into(),
         (Stage::Welcome, _) => tagline().into(),
         (Stage::Download, _) => tr("Connexion à GitHub…", "Connecting to GitHub…").into(),
         (Stage::Verify, _) => tr(
@@ -135,7 +189,16 @@ fn detail(s: &Installer) -> String {
             "The program, its shortcuts and its Windows registration will be removed.",
         )
         .into(),
+        (Stage::ConfirmErase, _) => tr(
+            "Cette désinstallation effacera définitivement les données locales de Zanryo.",
+            "This uninstallation will permanently erase Zanryo's local data.",
+        ).into(),
         (Stage::Working, _) => s.steps.get(s.step).copied().unwrap_or_default().into(),
+        (Stage::Done, Action::Install) if s.mode == Mode::Migration => tr(
+            "Zanryo est prêt dans son nouvel emplacement. Vos données sont conservées.",
+            "Zanryo is ready in its new location. Your data was kept.",
+        )
+        .into(),
         (Stage::Done, Action::Install) => match s.installed_version() {
             "" => tr(
                 "Installation terminée. Vos données personnelles sont conservées.",
@@ -153,7 +216,7 @@ fn detail(s: &Installer) -> String {
             "It will start from scratch next time. Your CLI sign-ins and your Hub were not touched.",
         )
         .into(),
-        (Stage::Done, _) if s.remove_data => tr(
+        (Stage::Done, _) if s.uninstall_data == UninstallData::Erase => tr(
             "Le programme et vos données locales ont été supprimés. Vos connexions aux CLI et votre Hub n'ont pas été touchés.",
             "The program and your local data were deleted. Your CLI sign-ins and your Hub were not touched.",
         )
@@ -196,13 +259,44 @@ fn actions(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
                 Box::new(|_, _, cx| cx.quit()),
             ))
             // Même version publiée : réinstaller répare. Canal injoignable : on peut revérifier.
-            .when(matches!(s.offer, Offer::Ready(_)) && s.update().is_none(), |r| {
-                r.child(quiet(
-                    "reinstall",
-                    tr("Réinstaller", "Reinstall"),
-                    Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
-                ))
-            })
+            .when(
+                matches!(s.offer, Offer::Ready(_))
+                    && !maintenance_conflict(s)
+                    && s.update().is_none(),
+                |r| {
+                    r.child(quiet(
+                        "reinstall",
+                        tr("Réinstaller", "Reinstall"),
+                        Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
+                    ))
+                },
+            )
+            .when(
+                matches!(s.offer, Offer::Unavailable(_)) && !maintenance_conflict(s),
+                |r| {
+                    r.child(quiet(
+                        "recheck-release",
+                        tr("Vérifier à nouveau", "Check again"),
+                        Box::new(cx.listener(|this, _, _, cx| this.check_release(cx))),
+                    ))
+                },
+            ),
+        Stage::Welcome if s.mode == Mode::Migration => row
+            .child(quiet(
+                "close-migration",
+                tr("Conserver l'ancienne version", "Keep the old version"),
+                Box::new(|_, _, cx| cx.quit()),
+            ))
+            .when(
+                matches!(s.offer, Offer::Ready(_)) && s.app_state == AppState::Closed,
+                |r| {
+                    r.child(primary(
+                        "migrate",
+                        tr("Migrer", "Migrate"),
+                        Box::new(cx.listener(|this, _, _, cx| this.install(cx))),
+                    ))
+                },
+            )
             .when(matches!(s.offer, Offer::Unavailable(_)), |r| {
                 r.child(quiet(
                     "recheck-release",
@@ -233,30 +327,47 @@ fn actions(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
             tr("Annuler", "Cancel"),
             Box::new(cx.listener(|this, _, _, cx| this.cancel(cx))),
         )),
-        Stage::Confirm => {
-            let (id, label, enabled) = match s.action {
-                Action::Reset => (
-                    "do-reset",
-                    tr("Réinitialiser", "Reset"),
-                    s.acknowledged && !s.app_open,
-                ),
-                _ => ("do-uninstall", tr("Désinstaller", "Uninstall"), !s.app_open),
-            };
-            row.child(quiet(
+        Stage::Confirm if s.action == Action::Reset => row
+            .child(quiet(
                 "back",
                 tr("Annuler", "Cancel"),
                 Box::new(cx.listener(|this, _, _, cx| this.back(cx))),
             ))
             .child(danger(
-                id,
-                label,
-                enabled,
-                Box::new(cx.listener(|this, _, _, cx| match this.action {
-                    Action::Reset => this.reset(cx),
-                    _ => this.uninstall(cx),
-                })),
+                "do-reset",
+                tr("Réinitialiser", "Reset"),
+                s.acknowledged && s.app_state == AppState::Closed,
+                Box::new(cx.listener(|this, _, _, cx| this.reset(cx))),
+            )),
+        Stage::Confirm => row
+            .child(quiet(
+                "back",
+                tr("Annuler", "Cancel"),
+                Box::new(cx.listener(|this, _, _, cx| this.back(cx))),
             ))
-        }
+            .child(quiet(
+                "prepare-data-erase",
+                tr("Options de suppression…", "Deletion options…"),
+                Box::new(cx.listener(|this, _, _, cx| this.prepare_data_erase(cx))),
+            ))
+            .child(danger(
+                "uninstall-keep",
+                tr("Désinstaller", "Uninstall"),
+                s.app_state == AppState::Closed,
+                Box::new(cx.listener(|this, _, _, cx| this.uninstall(UninstallData::Keep, cx))),
+            )),
+        Stage::ConfirmErase => row
+            .child(quiet(
+                "back-from-erase",
+                tr("Retour", "Back"),
+                Box::new(cx.listener(|this, _, _, cx| this.back(cx))),
+            ))
+            .child(danger(
+                "uninstall-erase",
+                tr("Désinstaller et effacer", "Uninstall and delete"),
+                s.acknowledged && s.app_state == AppState::Closed,
+                Box::new(cx.listener(|this, _, _, cx| this.uninstall(UninstallData::Erase, cx))),
+            )),
         Stage::Working => row,
         Stage::Done => row
             .child(quiet(
@@ -277,12 +388,33 @@ fn actions(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
                 tr("Fermer", "Close"),
                 Box::new(|_, _, cx| cx.quit()),
             ))
-            .child(primary(
-                "retry",
-                tr("Réessayer", "Try again"),
-                Box::new(cx.listener(|this, _, _, cx| this.retry(cx))),
-            )),
+            .when(
+                s.mode != Mode::Blocked && s.error.is_none_or(|e| e.retryable()),
+                |r| {
+                    r.child(primary(
+                        "retry",
+                        tr("Réessayer", "Try again"),
+                        Box::new(cx.listener(|this, _, _, cx| this.retry(cx))),
+                    ))
+                },
+            ),
     }
+}
+
+fn open_after(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
+    checkbox(
+        "open-after",
+        s.open_after,
+        tr(
+            "Ouvrir Zanryo à la fin de l'installation",
+            "Open Zanryo when installation finishes",
+        ),
+        None,
+        Box::new(cx.listener(|this, _, _, cx| {
+            this.open_after = !this.open_after;
+            cx.notify();
+        })),
+    )
 }
 
 fn options(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
@@ -306,19 +438,7 @@ fn options(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
                 cx.notify();
             })),
         ))
-        .child(checkbox(
-            "open-after",
-            s.open_after,
-            tr(
-                "Ouvrir Zanryo à la fin de l'installation",
-                "Open Zanryo when installation finishes",
-            ),
-            None,
-            Box::new(cx.listener(|this, _, _, cx| {
-                this.open_after = !this.open_after;
-                cx.notify();
-            })),
-        ))
+        .child(open_after(s, cx))
         .child(
             div()
                 .flex()
@@ -349,7 +469,13 @@ fn card() -> gpui::Div {
 }
 
 /// Zanryo est ouvert : rien ne part tant qu’il tourne. Un bouton pour vérifier à nouveau.
-fn app_open_notice(cx: &mut Context<Installer>) -> impl IntoElement {
+fn app_open_notice(state: AppState) -> impl IntoElement {
+    let message = state.diagnostic().unwrap_or(ErrorKind::AppStatus);
+    let text = crate::lang::UiError {
+        kind: message,
+        recovery: None,
+    }
+    .message();
     div()
         .w(px(460.))
         .px(px(14.))
@@ -368,16 +494,8 @@ fn app_open_notice(cx: &mut Context<Installer>) -> impl IntoElement {
                 .min_w_0()
                 .text_size(px(12.5))
                 .text_color(c(TEXT_2))
-                .child(tr(
-                    "Zanryo est ouvert. Quittez-le depuis la zone de notification (clic droit, « Quitter Zanryo »).",
-                    "Zanryo is running. Quit it from the notification area (right-click, “Quit Zanryo”).",
-                )),
+                .child(text),
         )
-        .child(quiet(
-            "recheck",
-            tr("Vérifier", "Check again"),
-            Box::new(cx.listener(|this, _, _, cx| this.recheck(cx))),
-        ))
 }
 
 fn label(text: &'static str) -> impl IntoElement {
@@ -429,21 +547,26 @@ fn confirm(s: &Installer, cx: &mut Context<Installer>) -> AnyElement {
                     cx.notify();
                 })),
             )),
-        _ => card()
+        _ if s.stage == Stage::ConfirmErase => card()
+            .child(label(tr("EFFACÉ", "DELETED")))
+            .child(item(tr(
+                "Sources, réglages, historique, préférences et clés de Zanryo dans le coffre Windows.",
+                "Zanryo's sources, settings, history, preferences and keys in the Windows vault.",
+            ), c(BAD)))
             .child(checkbox(
-                "remove-data",
-                s.remove_data,
-                tr("Supprimer également mes données locales", "Also delete my local data"),
-                Some(tr(
-                    "Sources, réglages, historique, préférences et clés du coffre Windows. Sans cette option, tout est conservé pour une prochaine installation.",
-                    "Sources, settings, history, preferences and keys in the Windows credential vault. Without this option, everything is kept for a future installation.",
-                )),
-                Box::new(cx.listener(|this, _, _, cx| {
-                    this.remove_data = !this.remove_data;
+                "ack-erase", s.acknowledged,
+                tr("Je confirme la suppression définitive des données locales.", "I confirm permanent deletion of the local data."),
+                None, Box::new(cx.listener(|this, _, _, cx| {
+                    this.acknowledged = !this.acknowledged;
                     cx.notify();
                 })),
             ))
-            .child(div().h(px(4.)))
+            .child(item(kept_always(), c(OK))),
+        _ => card()
+            .child(item(tr(
+                "Vos données locales seront conservées.",
+                "Your local data will be kept.",
+            ), c(OK)))
             .child(item(kept_always(), c(OK))),
     };
     div()
@@ -452,7 +575,9 @@ fn confirm(s: &Installer, cx: &mut Context<Installer>) -> AnyElement {
         .items_center()
         .gap(px(10.))
         .child(body)
-        .when(s.app_open, |d| d.child(app_open_notice(cx)))
+        .when(s.app_state != AppState::Closed, |d| {
+            d.child(app_open_notice(s.app_state))
+        })
         .into_any_element()
 }
 
@@ -461,10 +586,7 @@ fn kept(s: &Installer) -> AnyElement {
     if s.kept.is_empty() {
         return div().into_any_element();
     }
-    let mut body = card().child(label(tr(
-        "LAISSÉS EN PLACE (NE VIENNENT PAS DE ZANRYO)",
-        "LEFT IN PLACE (NOT FROM ZANRYO)",
-    )));
+    let mut body = card().child(label(tr("ÉLÉMENTS CONSERVÉS", "ITEMS KEPT")));
     for path in s.kept.iter().take(3) {
         body = body.child(item(path.display().to_string(), c(TEXT_3)));
     }
@@ -475,6 +597,59 @@ fn kept(s: &Installer) -> AnyElement {
         ));
     }
     body.into_any_element()
+}
+
+fn maintenance_conflict(s: &Installer) -> bool {
+    s.error
+        .is_some_and(|error| error.kind == ErrorKind::Conflict)
+}
+
+fn migration(s: &Installer, cx: &mut Context<Installer>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            card()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(if matches!(s.offer, Offer::Unavailable(_)) {
+                            c(0xe2a53b)
+                        } else {
+                            c(TEXT_2)
+                        })
+                        .child(offer_line(s)),
+                )
+                .child(div().text_size(px(12.)).text_color(c(TEXT_3)).child(
+                    if s.launch_at_startup {
+                        tr(
+                            "Démarrage avec Windows activé",
+                            "Start with Windows enabled",
+                        )
+                    } else {
+                        tr(
+                            "Démarrage avec Windows désactivé",
+                            "Start with Windows disabled",
+                        )
+                    },
+                ))
+                .child(open_after(s, cx)),
+        )
+        .when(s.app_state != AppState::Closed, |d| {
+            d.child(app_open_notice(s.app_state))
+        })
+}
+
+fn status_line(text: impl Into<gpui::SharedString>) -> impl IntoElement {
+    let text: gpui::SharedString = text.into();
+    div()
+        .max_w(px(460.))
+        .text_center()
+        .text_size(px(12.))
+        .text_color(c(TEXT_3))
+        .child(text)
 }
 
 /// La fenêtre : tout au centre, une seule colonne (variante « Carte » retenue).
@@ -492,8 +667,8 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
             .into_any_element()
     };
     let compact = (s.show_options && stage == Stage::Welcome && s.mode == Mode::Install)
-        || stage == Stage::Confirm
-        || (stage == Stage::Welcome && s.mode == Mode::Maintenance);
+        || matches!(stage, Stage::Confirm | Stage::ConfirmErase)
+        || (stage == Stage::Welcome && matches!(s.mode, Mode::Maintenance | Mode::Migration));
     let mark: AnyElement = match stage {
         Stage::Done => round(0x52c48b24, "check", OK),
         Stage::Error => round(0xf0555e22, "alert", BAD),
@@ -511,6 +686,9 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
         }
     };
     let middle: AnyElement = match stage {
+        Stage::Welcome if s.mode == Mode::Maintenance && maintenance_conflict(s) => {
+            div().into_any_element()
+        }
         Stage::Welcome if s.mode == Mode::Maintenance => div()
             .w(px(460.))
             .flex()
@@ -565,6 +743,7 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
                 )
             })
             .into_any_element(),
+        Stage::Welcome if s.mode == Mode::Migration => migration(s, cx).into_any_element(),
         Stage::Welcome if s.show_options => div()
             .w(px(420.))
             .p(px(16.))
@@ -618,7 +797,7 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
                     }),
             )
             .into_any_element(),
-        Stage::Confirm => confirm(s, cx),
+        Stage::Confirm | Stage::ConfirmErase => confirm(s, cx),
         Stage::Working => {
             let total = s.steps.len().max(1);
             div()
@@ -640,18 +819,20 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
                 )
                 .into_any_element()
         }
-        Stage::Done => kept(s),
-        Stage::Error if s.action != Action::Install => div()
-            .max_w(px(460.))
-            .text_center()
-            .text_size(px(12.))
-            .text_color(c(TEXT_3))
-            .child(tr(
-                "Ce qui est déjà fait le reste ; réessayer reprend là où ça s'est arrêté.",
-                "What is done stays done; trying again resumes where it stopped.",
-            ))
+        Stage::Done if s.mode == Mode::Migration => div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(kept(s))
+            .when(!s.status.is_empty(), |d| d.child(status_line(s.status.clone())))
             .into_any_element(),
-        Stage::Error => div().into_any_element(),
+        Stage::Done => kept(s),
+        Stage::Error => div()
+            .when_some(s.error.and_then(|error| error.recovery_message()), |d, message| {
+                d.child(status_line(message))
+            })
+            .into_any_element(),
     };
     div()
         .size_full()
@@ -672,8 +853,13 @@ pub fn screen(s: &mut Installer, _window: &mut Window, cx: &mut Context<Installe
                 .justify_center()
                 .gap(px(14.))
                 .pb(px(20.))
-                // L’avertissement « Zanryo est ouvert » prend la place du logo sur la confirmation.
-                .when(!(stage == Stage::Confirm && s.app_open), |d| d.child(mark))
+                // L'avertissement « Zanryo est ouvert » remplace le logo quand il est affiché.
+                .when(
+                    !(s.app_state != AppState::Closed
+                        && (matches!(stage, Stage::Confirm | Stage::ConfirmErase)
+                            || (stage == Stage::Welcome && s.mode == Mode::Migration))),
+                    |d| d.child(mark),
+                )
                 .child(
                     div()
                         .mt(px(6.))

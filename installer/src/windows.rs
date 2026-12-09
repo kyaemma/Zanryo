@@ -1,6 +1,18 @@
 //! Windows integration is per-user only. Application data is never an install target.
-use crate::{data, handoff, lang::tr, package::{self, Receipt}};
+use crate::{
+    data,
+    diagnostic::{self, Diagnostic},
+    flow::UninstallData,
+    handoff,
+    lang::{ErrorKind, UiError, tr},
+    package::{self, Receipt},
+};
+mod legacy;
+#[cfg(all(test, feature = "qualification"))]
+mod legacy_tests;
 use anyhow::{Context, Result, ensure};
+use legacy::LegacyPaths;
+pub use legacy::{Detected, detect, ensure_migration_version, migrate};
 use std::os::windows::process::CommandExt;
 use std::{
     ffi::OsString,
@@ -10,19 +22,20 @@ use std::{
     process::Command,
     sync::atomic::AtomicBool,
 };
-use winreg::{RegKey, RegValue, enums::*};
+use winreg::{RegKey, RegValue, enums::*, types::ToRegValue};
 const NO_WINDOW: u32 = 0x08000000;
 const UNINSTALL_PARENT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 #[cfg(not(feature = "qualification"))]
 const DISPLAY_NAME: &str = "Zanryo";
 #[cfg(feature = "qualification")]
-const DISPLAY_NAME: &str = "Zanryo (qualification)";
+const DISPLAY_NAME: &str = concat!("Zanryo (qualification", env!("ZANRYO_QUALIFY_LABEL"), ")");
 
 pub struct Paths {
     pub root: PathBuf,
     pub menu: PathBuf,
     pub startup: PathBuf,
     pub registry: String,
+    legacy: LegacyPaths,
 }
 impl Paths {
     pub fn user() -> Result<Self> {
@@ -32,6 +45,7 @@ impl Paths {
             menu: roaming.join(r"Microsoft\Windows\Start Menu\Programs\Zanryo.lnk"),
             startup: roaming.join(r"Microsoft\Windows\Start Menu\Programs\Startup\Zanryo.lnk"),
             registry: format!(r"{UNINSTALL_PARENT}\{}", data::IDENTIFIER),
+            legacy: LegacyPaths::user(&local, &roaming)?,
         })
     }
     pub fn lock(&self) -> Result<File> {
@@ -41,98 +55,219 @@ impl Paths {
             .context(tr("Dossier d'installation invalide", "Invalid installation folder"))?;
         package::safe_path(parent)?;
         fs::create_dir_all(parent)?;
+        let lock_path = parent.join(".zanryo-install.lock");
+        package::safe_path(&lock_path)?;
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(parent.join(".zanryo-install.lock"))?;
-        lock.try_lock()
-            .context(tr("Une autre installation ou désinstallation est en cours", "Another installation or uninstallation is in progress"))?;
+            .open(lock_path)?;
+        lock.try_lock().context(Diagnostic::new(ErrorKind::Busy))?;
         Ok(lock)
     }
 }
-fn ps(script: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Result<()> {
-    let code = ps_code(script, vars)?;
-    ensure!(code == 0, "{}", trf!("Intégration Windows impossible (code {})", "Windows integration failed (code {})", code));
-    Ok(())
-}
-fn ps_code(script: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Result<i32> {
+fn ps_output(script: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Result<std::process::Output> {
+    let script = format!(
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); \
+         $OutputEncoding=[Console]::OutputEncoding; $ErrorActionPreference='Stop'; \
+         try {{ {script} }} catch {{ \
+            [Console]::Error.WriteLine(('0x{{0:X8}}' -f $_.Exception.HResult)); exit 1 \
+         }}"
+    );
     let mut cmd = Command::new("powershell.exe");
     cmd.creation_flags(NO_WINDOW)
-        .args(["-NoProfile", "-NonInteractive", "-Command", script]);
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script]);
     for (key, value) in vars {
         cmd.env(key, value);
     }
-    let output = cmd.output()?;
-    let code = output.status.code().unwrap_or(-1);
-    ensure!(
-        code == 0 || code == 3,
-        "{}",
-        trf!("Intégration Windows impossible : {}", "Windows integration failed: {}", String::from_utf8_lossy(&output.stderr))
-    );
-    Ok(code)
+    diagnostic::wrap(cmd.output().map_err(Into::into), ErrorKind::Integration)
 }
-/// Retire un raccourci s’il mène bien à notre `app.exe` ; un raccourci étranger au même nom est
-/// gardé (rend `false`) plutôt que de bloquer la désinstallation.
-fn remove_shortcut(path: &Path, root: &Path) -> Result<bool> {
+
+fn ps_code(script: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Result<i32> {
+    let output = ps_output(script, vars)?;
+    let code = output.status.code().unwrap_or(-1);
+    if matches!(code, 0 | 3) {
+        return Ok(code);
+    }
+    // Only the fixed HRESULT emitted by the wrapper is retained. The host can also write
+    // startup failures to stderr, so never display or log that stream.
+    let hresult = std::str::from_utf8(&output.stderr)
+        .ok()
+        .and_then(|s| s.trim().strip_prefix("0x"))
+        .filter(|s| s.len() == 8)
+        .and_then(|s| u32::from_str_radix(s, 16).ok());
+    let kind = match hresult {
+        Some(0x80070020 | 0x80070021) => ErrorKind::Locked,
+        _ => ErrorKind::Integration,
+    };
+    Err(anyhow::anyhow!(
+        "PowerShell exit {code}, HRESULT {hresult:?}"
+    ))
+    .context(Diagnostic::new(kind))
+}
+
+fn path_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn shortcut_exists(path: &Path) -> Result<bool> {
     package::safe_path(path)?;
-    if !path.exists() {
-        return Ok(true);
+    if !path_exists(path)? {
+        return Ok(false);
+    }
+    ensure!(
+        package::plain_file(path)?,
+        Diagnostic::new(ErrorKind::ForeignShortcut)
+    );
+    Ok(true)
+}
+
+fn shortcut_points_to(path: &Path, root: &Path) -> Result<bool> {
+    if !shortcut_exists(path)? {
+        return Ok(false);
     }
     let code = ps_code(
-        r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK); if (-not $l.TargetPath -or [IO.Path]::GetFullPath($l.TargetPath) -ne [IO.Path]::GetFullPath($env:Z_EXE)) { exit 3 }; Remove-Item -LiteralPath $env:Z_LINK"#,
+        r#"$s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK);
+        if (-not $l.TargetPath -or $l.Arguments -or -not [string]::Equals([IO.Path]::GetFullPath($l.TargetPath), [IO.Path]::GetFullPath($env:Z_EXE), [StringComparison]::OrdinalIgnoreCase)) { exit 3 }"#,
         &[("Z_LINK", path.as_os_str()), ("Z_EXE", root.join("app.exe").as_os_str())],
     )?;
     Ok(code == 0)
 }
+
+/// Retire un raccourci s’il mène bien à notre app.exe ; garde les raccourcis étrangers.
+fn remove_shortcut(path: &Path, root: &Path) -> Result<bool> {
+    if !shortcut_exists(path)? {
+        return Ok(true);
+    }
+    if !shortcut_points_to(path, root)? {
+        return Ok(false);
+    }
+    diagnostic::wrap(
+        fs::remove_file(path).map_err(Into::into),
+        ErrorKind::Integration,
+    )?;
+    Ok(true)
+}
+
 fn shortcut(path: &Path, root: &Path, create: bool) -> Result<()> {
-    package::safe_path(path)?;
-    if !create && !path.exists() {
+    write_shortcut(path, root, root, create)
+}
+
+fn write_shortcut(path: &Path, root: &Path, previous: &Path, create: bool) -> Result<()> {
+    let exists = shortcut_exists(path)?;
+    if !create && !exists {
         return Ok(());
     }
-    fs::create_dir_all(path.parent().context(tr("Chemin de raccourci invalide", "Invalid shortcut path"))?)?;
-    ps(
-        r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK); if ((Test-Path -LiteralPath $env:Z_LINK) -and [IO.Path]::GetFullPath($l.TargetPath) -ne [IO.Path]::GetFullPath($env:Z_EXE)) { throw 'Raccourci existant non géré' }; if ($env:Z_CREATE -eq 'yes') { $l.TargetPath=$env:Z_EXE; $l.WorkingDirectory=$env:Z_ROOT; $l.IconLocation=$env:Z_ICON; $l.Save() } else { Remove-Item -LiteralPath $env:Z_LINK }"#,
+    fs::create_dir_all(path.parent().context("Shortcut parent")?)?;
+    let code = ps_code(
+        r#"$s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:Z_LINK);
+        if ((Test-Path -LiteralPath $env:Z_LINK) -and
+            (-not $l.TargetPath -or $l.Arguments -or -not [string]::Equals([IO.Path]::GetFullPath($l.TargetPath), [IO.Path]::GetFullPath($env:Z_OLD_EXE), [StringComparison]::OrdinalIgnoreCase))) { exit 3 };
+        if ($env:Z_CREATE -eq 'yes') { $l.TargetPath=$env:Z_EXE; $l.WorkingDirectory=$env:Z_ROOT; $l.IconLocation=$env:Z_ICON; $l.Save() }
+        else { Remove-Item -LiteralPath $env:Z_LINK }"#,
         &[
             ("Z_LINK", path.as_os_str()),
             ("Z_ROOT", root.as_os_str()),
             ("Z_EXE", root.join("app.exe").as_os_str()),
+            ("Z_OLD_EXE", previous.join("app.exe").as_os_str()),
             ("Z_ICON", root.join("icon.ico").as_os_str()),
             (
                 "Z_CREATE",
                 std::ffi::OsStr::new(if create { "yes" } else { "no" }),
             ),
         ],
-    )
+    )?;
+    ensure!(code == 0, Diagnostic::new(ErrorKind::ForeignShortcut));
+    Ok(())
 }
 pub fn register(paths: &Paths, receipt: &Receipt) -> Result<()> {
     shortcut(&paths.menu, &paths.root, true)?;
     shortcut(&paths.startup, &paths.root, receipt.startup)?;
+    register_settings(paths, receipt)
+}
+fn register_settings(paths: &Paths, receipt: &Receipt) -> Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&paths.registry)?;
-    key.set_value("DisplayName", &DISPLAY_NAME)?;
-    // Version de Zanryo Desktop, telle que les Paramètres Windows l’affichent ; l’installeur a la
-    // sienne à part, puisqu’un même installeur pose plusieurs versions de Desktop.
-    key.set_value("DisplayVersion", &receipt.desktop)?;
-    key.set_value("InstallerVersion", &receipt.installer)?;
-    key.set_value("Publisher", &"kyaemma")?;
-    key.set_value("InstallLocation", &paths.root.to_string_lossy().as_ref())?;
-    key.set_value(
-        "DisplayIcon",
-        &paths.root.join("icon.ico").to_string_lossy().as_ref(),
-    )?;
-    let tool = paths.root.join("uninstall.exe");
-    key.set_value("UninstallString", &format!("\"{}\" --uninstall", tool.display()))?;
-    // « Modifier » dans les Paramètres Windows ouvre la maintenance (réinitialisation, réinstallation).
-    key.set_value("ModifyPath", &format!("\"{}\" --maintenance", tool.display()))?;
+    for (name, value) in settings_values(paths, receipt) {
+        key.set_raw_value(name, &value)?;
+    }
     match key.delete_value("NoModify") {
         Ok(()) => (),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e.into()),
     }
-    key.set_value("NoRepair", &1u32)?;
     Ok(())
 }
+
+fn settings_values(paths: &Paths, receipt: &Receipt) -> [(&'static str, RegValue); 9] {
+    let tool = paths.root.join("uninstall.exe");
+    [
+        ("DisplayName", DISPLAY_NAME.to_reg_value()),
+        ("DisplayVersion", receipt.desktop.to_reg_value()),
+        ("InstallerVersion", receipt.installer.to_reg_value()),
+        ("Publisher", "kyaemma".to_reg_value()),
+        (
+            "InstallLocation",
+            paths.root.to_string_lossy().as_ref().to_reg_value(),
+        ),
+        (
+            "DisplayIcon",
+            paths
+                .root
+                .join("icon.ico")
+                .to_string_lossy()
+                .as_ref()
+                .to_reg_value(),
+        ),
+        (
+            "ModifyPath",
+            format!("\"{}\" --maintenance", tool.display()).to_reg_value(),
+        ),
+        (
+            "UninstallString",
+            format!("\"{}\" --uninstall", tool.display()).to_reg_value(),
+        ),
+        ("NoRepair", 1u32.to_reg_value()),
+    ]
+}
+
+fn recognized_settings(paths: &Paths) -> Result<bool> {
+    let Some(key) = open_registry(&paths.registry)? else {
+        return Ok(false);
+    };
+    let expected = format!(
+        "\"{}\" --uninstall",
+        paths.root.join("uninstall.exe").display()
+    );
+    Ok(key
+        .get_value::<String, _>("DisplayName")
+        .is_ok_and(|value| value == DISPLAY_NAME)
+        && key
+            .get_value::<String, _>("InstallLocation")
+            .is_ok_and(|value| value == paths.root.to_string_lossy())
+        && key
+            .get_value::<String, _>("UninstallString")
+            .is_ok_and(|value| value == expected))
+}
+
+fn guard_current_settings(paths: &Paths) -> Result<()> {
+    ensure!(
+        open_registry(&paths.registry)?.is_none() || recognized_settings(paths)?,
+        Diagnostic::new(ErrorKind::UnknownInstallation)
+    );
+    Ok(())
+}
+
+fn prepare_stage(stage: &Path, receipt: &Receipt) -> Result<()> {
+    fs::copy(std::env::current_exe()?, stage.join("uninstall.exe"))?;
+    fs::write(stage.join("install.json"), serde_json::to_vec(receipt)?)?;
+    Ok(())
+}
+
 // Preserve exact pre-existing integration when any part of a transaction fails.
 struct IntegrationBackup {
     links: Vec<(PathBuf, Option<Vec<u8>>)>,
@@ -142,49 +277,65 @@ impl IntegrationBackup {
     fn capture(paths: &Paths) -> Result<Self> {
         let mut links = vec![];
         for path in [&paths.menu, &paths.startup] {
-            package::safe_path(path)?;
-            links.push((
-                path.clone(),
-                if path.exists() {
-                    Some(fs::read(path)?)
-                } else {
-                    None
-                },
-            ));
+            let bytes = shortcut_exists(path)?.then(|| fs::read(path)).transpose()?;
+            links.push((path.clone(), bytes));
         }
-        let registry = match RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry) {
-            Ok(key) => Some(key.enum_values().collect::<std::io::Result<Vec<_>>>()?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.into()),
-        };
+        let registry = registry_values(&paths.registry)?;
         Ok(Self { links, registry })
     }
     fn restore(self, paths: &Paths) -> Result<()> {
+        let mut result = Ok(());
         for (path, bytes) in self.links {
-            if let Some(bytes) = bytes {
-                fs::write(path, bytes)?;
-            } else if path.exists() {
-                fs::remove_file(path)?;
-            }
+            let restored = (|| {
+                package::safe_path(&path)?;
+                if let Some(bytes) = bytes {
+                    fs::write(&path, bytes)?;
+                } else if shortcut_exists(&path)? {
+                    fs::remove_file(&path)?;
+                }
+                Ok(())
+            })();
+            result = result.and(restored);
         }
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        if let Some(values) = self.registry {
-            let (key, _) = hkcu.create_subkey(&paths.registry)?;
-            let names = key
-                .enum_values()
-                .map(|v| v.map(|v| v.0))
-                .collect::<std::io::Result<Vec<_>>>()?;
-            for name in names {
+        let restored = restore_registry(&paths.registry, self.registry);
+        result.and(restored)
+    }
+}
+
+fn open_registry(path: &str) -> std::io::Result<Option<RegKey>> {
+    match RegKey::predef(HKEY_CURRENT_USER).open_subkey(path) {
+        Ok(key) => Ok(Some(key)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn registry_values(path: &str) -> Result<Option<Vec<(String, RegValue)>>> {
+    Ok(open_registry(path)?
+        .map(|key| key.enum_values().collect::<std::io::Result<_>>())
+        .transpose()?)
+}
+
+fn restore_registry(path: &str, snapshot: Option<Vec<(String, RegValue)>>) -> Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if let Some(values) = snapshot {
+        let (key, _) = hkcu.create_subkey(path)?;
+        let names = key
+            .enum_values()
+            .map(|v| v.map(|v| v.0))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        for name in names {
+            if !values.iter().any(|(previous, _)| previous == &name) {
                 key.delete_value(name)?;
             }
-            for (name, value) in values {
-                key.set_raw_value(name, &value)?;
-            }
-        } else if hkcu.open_subkey(&paths.registry).is_ok() {
-            hkcu.delete_subkey(&paths.registry)?;
         }
-        Ok(())
+        for (name, value) in values {
+            key.set_raw_value(name, &value)?;
+        }
+    } else if open_registry(path)?.is_some() {
+        hkcu.delete_subkey(path)?;
     }
+    Ok(())
 }
 pub fn webview_available() -> bool {
     let key = r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
@@ -222,8 +373,7 @@ fn preflight(root: &Path) -> Result<()> {
             .read(true)
             .write(true)
             .share_mode(0)
-            .open(entry.path())
-            .context(tr("Fichier verrouillé. Fermez Zanryo depuis la zone de notification avant de réessayer", "A file is locked. Quit Zanryo from the notification area before trying again"))?;
+            .open(entry.path())?;
     }
     Ok(())
 }
@@ -235,7 +385,15 @@ pub fn install(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let _lock = paths.lock()?;
-    if let Some(installed) = package::owned_root(&paths.root)? {
+    legacy::guard_current_mutation(paths)?;
+    guard_current_settings(paths)?;
+    let mut receipt = receipt.clone();
+    if let Some(installed) = diagnostic::wrap(
+        package::owned_root(&paths.root),
+        ErrorKind::UnknownInstallation,
+    )? {
+        receipt.migrated_desktop = installed.migrated_desktop;
+        receipt.migrated_run = installed.migrated_run;
         // The signed offer was checked before downloading. Another installer may
         // have committed a newer version since then: recheck under the install lock.
         ensure!(
@@ -252,14 +410,24 @@ pub fn install(
                    "A newer version was installed during the download. Downgrade refused.")
             );
         }
+    } else {
+        ensure!(
+            open_registry(&paths.registry)?.is_none(),
+            Diagnostic::new(ErrorKind::UnknownInstallation)
+        );
     }
     preflight(&paths.root)?;
-    fs::copy(std::env::current_exe()?, stage.join("uninstall.exe"))?;
-    fs::write(stage.join("install.json"), serde_json::to_vec(receipt)?)?;
+    prepare_stage(stage, &receipt)?;
+    for link in [&paths.menu, &paths.startup] {
+        ensure!(
+            !shortcut_exists(link)? || shortcut_points_to(link, &paths.root)?,
+            Diagnostic::new(ErrorKind::ForeignShortcut)
+        );
+    }
     let integration = IntegrationBackup::capture(paths)?;
     let backup = workspace.join("previous");
     if let Err(e) = package::replace(&paths.root, stage, &backup, cancel, || {
-        register(paths, receipt)
+        diagnostic::wrap(register(paths, &receipt), ErrorKind::Integration)
     }) {
         integration
             .restore(paths)
@@ -274,7 +442,7 @@ pub fn install(
 }
 pub fn launch() -> Result<()> {
     let paths = Paths::user()?;
-    package::owned_root(&paths.root)?.context(tr("Installation absente", "Not installed"))?;
+    legacy::current_receipt(&paths)?.context(tr("Installation absente", "Not installed"))?;
     Command::new(paths.root.join("app.exe"))
         .current_dir(&paths.root)
         .spawn()?;
@@ -290,20 +458,6 @@ fn message(text: &str) {
     }
 }
 
-/// Installation présente pour cet utilisateur, même partielle : `Some(None)` quand son reçu est
-/// illisible ou absent.
-pub fn installed(paths: &Paths) -> Option<Option<Receipt>> {
-    match package::owned_root(&paths.root) {
-        Ok(Some(receipt)) => return Some(Some(receipt)),
-        Ok(None) => (),
-        Err(_) => return Some(None),
-    }
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(&paths.registry)
-        .is_ok()
-        .then_some(None)
-}
-
 /// Étapes de la désinstallation du programme, dans l’ordre.
 pub fn uninstall_steps() -> [&'static str; 4] {
     [
@@ -314,11 +468,38 @@ pub fn uninstall_steps() -> [&'static str; 4] {
     ]
 }
 
-/// Désinstalle le programme, sans toucher aux données. Rejouable : reprend une désinstallation
-/// partielle sans erreur. Rend ce qui a été gardé parce que ce n’est pas à Zanryo.
-pub fn uninstall_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)) -> Result<Vec<PathBuf>> {
+pub fn uninstall(
+    paths: &Paths,
+    data: &data::DataPaths,
+    choice: UninstallData,
+    step: &mut dyn FnMut(usize),
+) -> Result<Vec<PathBuf>> {
+    let _lock = paths.lock()?;
+    let mut kept = remove_program(paths, &data.mutex, step)?;
+    if choice == UninstallData::Erase {
+        let offset = uninstall_steps().len();
+        let data = data::remove(data, &mut |i| step(offset + i))
+            .context(Diagnostic::new(ErrorKind::UninstalledDataRemaining))?;
+        kept.extend(data.0);
+    }
+    Ok(kept)
+}
+
+#[cfg(test)]
+fn uninstall_program(
+    paths: &Paths,
+    mutex: &str,
+    step: &mut dyn FnMut(usize),
+) -> Result<Vec<PathBuf>> {
+    let _lock = paths.lock()?;
+    remove_program(paths, mutex, step)
+}
+
+/// Remove only recognized program files and integration. Interrupted removal can be retried.
+fn remove_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)) -> Result<Vec<PathBuf>> {
     step(0);
-    let lock = paths.lock()?;
+    legacy::guard_current_mutation(paths)?;
+    guard_current_settings(paths)?;
     data::ensure_closed(mutex)?;
     preflight(&paths.root)?;
     step(1);
@@ -327,6 +508,19 @@ pub fn uninstall_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)
         if !remove_shortcut(link, &paths.root)? {
             kept.push(link.clone());
         }
+    }
+    if let Some(receipt) = legacy::current_receipt(paths).ok().flatten() {
+        if receipt.migrated_desktop && !remove_shortcut(&paths.legacy.desktop, &paths.root)? {
+            kept.push(paths.legacy.desktop.clone());
+        }
+        if receipt.migrated_run && !legacy::remove_migrated_run(paths)? {
+            kept.push(PathBuf::from(format!(
+                r"HKCU\{}\Zanryo",
+                paths.legacy.run_key
+            )));
+        }
+    } else {
+        legacy::report_unclaimed_integration(paths, &mut kept)?;
     }
     step(2);
     package::remove_program_files(&paths.root, &mut kept)?;
@@ -339,14 +533,14 @@ pub fn uninstall_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)
     package::finish_program_removal(&paths.root)?;
     let parent = paths.root.parent().context(tr("Dossier d'installation invalide", "Invalid installation folder"))?.to_path_buf();
     package::remove_stage_leftovers(&parent, &mut kept)?;
-    drop(lock);
-    let _ = fs::remove_file(parent.join(".zanryo-install.lock"));
     Ok(kept)
 }
 
 /// Réinitialise Zanryo : efface ses données locales, garde le programme installé.
 pub fn reset(paths: &Paths, data: &data::DataPaths, step: &mut dyn FnMut(usize)) -> Result<data::Kept> {
     let _lock = paths.lock()?;
+    legacy::guard_current_mutation(paths)?;
+    guard_current_settings(paths)?;
     data::remove(data, step)
 }
 
@@ -379,14 +573,16 @@ fn handoff(mode: handoff::Mode, lang: Option<&str>) -> Result<()> {
 }
 
 pub enum Start {
-    Install,
-    Maintenance(Option<Receipt>),
+    Install { kept_legacy_dir: bool },
+    Maintenance(Receipt, bool),
+    Migration(bool),
+    Blocked(UiError),
     Uninstall,
     Exit,
 }
 
 pub fn start(args: &[OsString], lang: Option<&str>) -> Start {
-    use handoff::{Launch, Mode};
+    use handoff::Launch;
     let paths = Paths::user().ok();
     let from_install = paths.as_ref().is_some_and(running_from_install);
     let result = match handoff::route(args, from_install) {
@@ -401,21 +597,25 @@ pub fn start(args: &[OsString], lang: Option<&str>) -> Start {
     match result {
         Ok(start) => start,
         Err(e) => {
-            message(&trf!(
-                "Maintenance impossible : {:#}",
-                "Cannot start maintenance: {:#}",
-                e
-            ));
+            message(diagnostic::ui(&e).message());
             Start::Exit
         }
     }
 }
 
 fn open_installer(paths: Option<&Paths>, maintenance: bool) -> Start {
-    match paths.and_then(installed) {
-        Some(receipt) => Start::Maintenance(receipt),
-        None if maintenance => Start::Maintenance(None),
-        None => Start::Install,
+    let detected = paths
+        .ok_or_else(|| Diagnostic::new(ErrorKind::UnknownInstallation).into())
+        .and_then(detect);
+    match detected {
+        Ok(Detected::Current(receipt)) => Start::Maintenance(receipt, false),
+        Ok(Detected::Coexisting(receipt)) => Start::Maintenance(receipt, true),
+        Ok(Detected::Legacy { startup }) if !maintenance => Start::Migration(startup),
+        Ok(Detected::Fresh { kept_legacy_dir }) if !maintenance => {
+            Start::Install { kept_legacy_dir }
+        }
+        Ok(_) => Start::Blocked(Diagnostic::new(ErrorKind::UnknownInstallation).ui()),
+        Err(e) => Start::Blocked(diagnostic::ui(&e)),
     }
 }
 
@@ -437,7 +637,21 @@ fn open_worker(mode: handoff::Mode, pid: NonZeroU32, paths: Option<&Paths>) -> R
     ))?;
     match mode {
         handoff::Mode::Maintenance => Ok(open_installer(paths, true)),
-        handoff::Mode::Uninstall => Ok(Start::Uninstall),
+        handoff::Mode::Uninstall => {
+            let paths = paths.context(Diagnostic::new(ErrorKind::UnknownInstallation))?;
+            if !matches!(paths.legacy.active(), Ok(false)) {
+                return Ok(Start::Blocked(Diagnostic::new(ErrorKind::Conflict).ui()));
+            }
+            // Settings may retry an interrupted uninstall after app.exe has already gone.
+            // Require GPUI's registration rather than interpreting a legacy entry as ours.
+            Ok(
+                if recognized_settings(paths)? || legacy::current_receipt(paths)?.is_some() {
+                    Start::Uninstall
+                } else {
+                    Start::Blocked(Diagnostic::new(ErrorKind::UnknownInstallation).ui())
+                },
+            )
+        }
     }
 }
 
@@ -491,13 +705,7 @@ mod tests {
     #[test]
     fn isolated_shortcuts_startup_registration_and_restore() {
         let d = tempfile::tempdir().unwrap();
-        let name = d.path().file_name().unwrap().to_string_lossy();
-        let paths = Paths {
-            root: d.path().join("app"),
-            menu: d.path().join("menu/Zanryo.lnk"),
-            startup: d.path().join("startup/Zanryo.lnk"),
-            registry: format!(r"Software\ZanryoInstallerTests\{name}"),
-        };
+        let paths = isolated_paths(&d);
         let backup = IntegrationBackup::capture(&paths).unwrap();
         fs::create_dir(&paths.root).unwrap();
         fs::write(paths.root.join("app.exe"), b"fixture").unwrap();
@@ -524,13 +732,20 @@ mod tests {
                 .is_err()
         );
     }
-    fn isolated_paths(d: &tempfile::TempDir) -> Paths {
+    pub(super) fn isolated_paths(d: &tempfile::TempDir) -> Paths {
         let name = d.path().file_name().unwrap().to_string_lossy();
         Paths {
             root: d.path().join("app"),
             menu: d.path().join("menu/Zanryo.lnk"),
             startup: d.path().join("startup/Zanryo.lnk"),
-            registry: format!(r"Software\ZanryoInstallerTests\{name}"),
+            registry: format!(r"Software\ZanryoInstallerTests\{name}\current"),
+            legacy: LegacyPaths {
+                root: d.path().join("legacy"),
+                registry: format!(r"Software\ZanryoInstallerTests\{name}\legacy"),
+                vendor: format!(r"Software\ZanryoInstallerTests\{name}\vendor"),
+                run_key: format!(r"Software\ZanryoInstallerTests\{name}\run"),
+                desktop: d.path().join("desktop/Zanryo.lnk"),
+            },
         }
     }
     fn stage(d: &tempfile::TempDir, name: &str) -> PathBuf {
@@ -716,6 +931,82 @@ mod tests {
         assert_eq!(fs::read(locked).unwrap(), b"locked fixture");
         assert_eq!(fs::read(read_only).unwrap(), b"read-only fixture");
         assert!(kept_read_only);
+    }
+
+    #[test]
+    fn powershell_output_is_utf8_and_errors_are_bounded() {
+        let accented = std::ffi::OsStr::new("été déjà");
+        let vars = [("Z_TEXT", accented)];
+        let output = ps_output("[Console]::Write($env:Z_TEXT); throw $env:Z_TEXT", &vars).unwrap();
+        assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), "été déjà");
+        let error = ps_code("throw $env:Z_TEXT", &vars).unwrap_err();
+        assert_eq!(diagnostic::ui(&error).kind, ErrorKind::Integration);
+        assert!(format!("{error:#}").contains("HRESULT Some("));
+        assert!(!format!("{error:#}").contains("été déjà"));
+    }
+
+    #[test]
+    fn uninstall_modes_preserve_or_erase_only_the_expected_files() {
+        for choice in [UninstallData::Keep, UninstallData::Erase] {
+            let d = tempfile::tempdir().unwrap();
+            let paths = isolated_paths(&d);
+            let data = data::tests::isolated(&d);
+            fs::create_dir_all(&data.roaming).unwrap();
+            let preferences = data.local.join("EBWebView/Default/Preferences");
+            fs::create_dir_all(preferences.parent().unwrap()).unwrap();
+            let managed = [
+                data.roaming.join("zanryo-v1.json"),
+                data.roaming.join("zanryo-v1.json.hub-scope"),
+                preferences,
+            ];
+            for path in &managed {
+                fs::write(path, b"synthetic data").unwrap();
+            }
+            let foreign = data.roaming.join("notes.txt");
+            fs::write(&foreign, b"foreign").unwrap();
+            install(
+                &paths,
+                &stage(&d, "stage-choice"),
+                d.path(),
+                &Receipt::new("0.1.0-beta.2", 1, false),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+
+            let mut steps = Vec::new();
+            uninstall(&paths, &data, choice, &mut |step| steps.push(step)).unwrap();
+            assert!(!paths.root.exists());
+            assert!(!recognized_settings(&paths).unwrap());
+            assert_eq!(fs::read(&foreign).unwrap(), b"foreign");
+            if choice == UninstallData::Keep {
+                assert_eq!(steps, [0, 1, 2, 3]);
+                for path in &managed {
+                    assert_eq!(fs::read(path).unwrap(), b"synthetic data");
+                }
+            } else {
+                assert_eq!(steps, [0, 1, 2, 3, 4, 5, 6]);
+                assert!(managed.iter().all(|path| !path.exists()));
+            }
+        }
+    }
+
+    #[test]
+    fn corrupt_receipt_does_not_block_known_gpui_uninstall() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated_paths(&d);
+        install(
+            &paths,
+            &stage(&d, "stage-corrupt"),
+            d.path(),
+            &Receipt::new("0.1.0-beta.2", 1, false),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        fs::write(paths.root.join("install.json"), b"corrupt").unwrap();
+        assert!(recognized_settings(&paths).unwrap());
+        uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
+        assert!(!paths.menu.exists() && !paths.root.exists());
+        assert!(!recognized_settings(&paths).unwrap());
     }
 
     #[test]

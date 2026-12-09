@@ -1,23 +1,24 @@
-//! Données locales de Zanryo Desktop : ce que la réinitialisation et la désinstallation avec
-//! « Supprimer également mes données locales » effacent, et rien d’autre.
+//! Données locales de Zanryo Desktop effacées par la réinitialisation ou la désinstallation
+//! avec effacement confirmé.
 //!
 //! - `%APPDATA%\fr.kyaemma.zanryo\zanryo-v1.json` : sources, réglages, historique local, file d’envoi
-//!   (et les fichiers temporaires `.tmp*` d’une écriture atomique interrompue) ;
+//!   (et les fichiers temporaires identifiés d’une écriture atomique interrompue) ;
 //! - `%LOCALAPPDATA%\fr.kyaemma.zanryo\EBWebView` : profil WebView2, qui garde les préférences de
 //!   l’interface (langue, jauges, fenêtres masquées…) ;
 //! - coffre Windows : les cibles `<32 hex>.fr.kyaemma.zanryo` (clé du Hub, destinations d’alerte).
 //!
-//! Jamais touchés : les sessions des CLI des fournisseurs (`~/.codex`, `~/.claude`…), les données du
-//! Hub distant, et tout fichier ou dossier inconnu, laissé en place et signalé.
+//! Les sessions des CLI (`~/.codex`, `~/.claude`…) et les données du Hub distant sont hors périmètre.
+//! Les entrées inconnues qui côtoient les fichiers de configuration ou le profil WebView2 sont
+//! conservées et signalées.
 use crate::{
-    diagnostic::Diagnostic,
+    diagnostic::{self, Diagnostic},
     lang::{ErrorKind, tr},
     package::safe_path,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     time::Duration,
 };
 
@@ -35,16 +36,74 @@ pub const IDENTIFIER: &str = concat!(
 /// `ZANRYO_QUALIFY_ROOT` (fixé à la compilation) : un profil fictif, jetable.
 pub fn profile() -> Result<(PathBuf, PathBuf)> {
     #[cfg(feature = "qualification")]
-    {
-        let base = PathBuf::from(env!("ZANRYO_QUALIFY_ROOT"));
-        return Ok((base.join("Local"), base.join("Roaming")));
-    }
+    let (local, roaming) = {
+        let base = profile_root(PathBuf::from(env!("ZANRYO_QUALIFY_ROOT")))?;
+        (base.join("Local"), base.join("Roaming"))
+    };
     #[cfg(not(feature = "qualification"))]
-    {
-        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA absent")?);
-        let roaming = PathBuf::from(std::env::var_os("APPDATA").context("APPDATA absent")?);
-        Ok((local, roaming))
-    }
+    let (local, roaming) = (
+        known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)?,
+        known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData)?,
+    );
+    Ok((profile_root(local)?, profile_root(roaming)?))
+}
+
+#[cfg(not(feature = "qualification"))]
+pub fn known_folder(id: &windows_sys::core::GUID) -> Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath},
+    };
+    let mut buffer = ptr::null_mut();
+    // SAFETY: the shell allocates a terminated string, freed with CoTaskMemFree.
+    let result = unsafe {
+        SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY as u32, ptr::null_mut(), &mut buffer)
+    };
+    ensure!(
+        result >= 0 && !buffer.is_null(),
+        "Windows known folder HRESULT {result:#x}"
+    );
+    let path = unsafe {
+        let mut len = 0;
+        while *buffer.add(len) != 0 {
+            len += 1;
+        }
+        let path = OsString::from_wide(std::slice::from_raw_parts(buffer, len));
+        CoTaskMemFree(buffer.cast());
+        PathBuf::from(path)
+    };
+    ensure!(path.is_absolute(), "Windows known folder is not absolute");
+    Ok(path)
+}
+
+fn profile_root(path: PathBuf) -> Result<PathBuf> {
+    let mut components = path.components();
+    let filesystem = matches!(
+        components.next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)
+                | Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    );
+    ensure!(
+        filesystem
+            && components.next() == Some(Component::RootDir)
+            && components.clone().next().is_some()
+            && components.all(|component| match component {
+                Component::Normal(name) => name.to_str().is_some_and(|name| {
+                    !name.ends_with(['.', ' '])
+                        && !name.contains([':', '<', '>', '"', '|', '?', '*'])
+                        && !name.chars().any(|c| c < ' ')
+                }),
+                _ => false,
+            }),
+        "{}",
+        tr(
+            "Dossier de profil Windows invalide",
+            "Invalid Windows profile folder"
+        )
+    );
+    Ok(path)
 }
 
 pub struct DataPaths {
@@ -68,6 +127,18 @@ impl DataPaths {
             // tauri-plugin-single-instance : `{identifiant}-sim`, dans la session de l’utilisateur.
             mutex: format!("{IDENTIFIER}-sim"),
         })
+    }
+
+    pub fn check_erase_paths(&self) -> Result<()> {
+        let result = (|| {
+            for path in [&self.local, &self.roaming] {
+                if check_data_directory(path)? {
+                    fs::read_dir(path)?;
+                }
+            }
+            Ok(())
+        })();
+        diagnostic::wrap(result, ErrorKind::UnsafeDataPath)
     }
 }
 
@@ -239,19 +310,11 @@ pub fn remove_credentials(service: &str) -> Result<usize> {
     )
 }
 
-/// Efface, dans `dir`, les fichiers et dossiers que Zanryo y crée ; garde le reste.
-/// `files` : noms exacts ; `prefixes` : fichiers temporaires ; `dirs` : dossiers entiers à Zanryo.
-fn remove_known(
-    dir: &Path,
-    files: &[&str],
-    prefixes: &[&str],
-    dirs: &[&str],
-    kept: &mut Kept,
-) -> Result<()> {
+fn check_data_directory(dir: &Path) -> Result<bool> {
     safe_path(dir)?;
     let meta = match fs::symlink_metadata(dir) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     };
     ensure!(
@@ -263,6 +326,27 @@ fn remove_known(
             dir.display()
         )
     );
+    Ok(true)
+}
+
+fn owned_roaming_file(name: &str) -> bool {
+    matches!(name, "zanryo-v1.json" | "zanryo-v1.json.hub-scope")
+        // Correspond au préfixe utilisé par storage::atomic_write dans Zanryo Desktop.
+        || name.strip_prefix("zanryo-v1.json.tmp-").is_some_and(|suffix| {
+            suffix.len() == 6 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+}
+
+/// Efface les entrées reconnues dans le dossier, en laissant les points de réanalyse en place.
+fn remove_known(
+    dir: &Path,
+    owns_entry: impl Fn(&str, fs::FileType) -> bool,
+    kept: &mut Kept,
+) -> Result<()> {
+    if !check_data_directory(dir)? {
+        return Ok(());
+    }
+    let already_kept = kept.0.len();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -272,12 +356,9 @@ fn remove_known(
             use std::os::windows::fs::MetadataExt;
             fs::symlink_metadata(&path)?.file_attributes() & 0x400 != 0
         };
-        if reparse {
-            // Un lien ne vient pas de Zanryo : on ne le suit pas, on ne l’efface pas.
+        if reparse || !owns_entry(&name, kind) {
             kept.0.push(path);
-        } else if kind.is_file()
-            && (files.contains(&name.as_str()) || prefixes.iter().any(|p| name.starts_with(p)))
-        {
+        } else if kind.is_file() {
             retry(|| fs::remove_file(&path)).with_context(|| {
                 trf!(
                     "Impossible de supprimer {}",
@@ -285,7 +366,7 @@ fn remove_known(
                     path.display()
                 )
             })?;
-        } else if kind.is_dir() && dirs.contains(&name.as_str()) {
+        } else {
             // `remove_dir_all` ne traverse pas les jonctions : il retire le lien, pas sa cible.
             retry(|| fs::remove_dir_all(&path)).with_context(|| {
                 trf!(
@@ -294,22 +375,18 @@ fn remove_known(
                     path.display()
                 )
             })?;
-        } else {
-            kept.0.push(path);
         }
     }
-    match fs::remove_dir(dir) {
-        Ok(()) => Ok(()),
-        // Non vide : il reste des éléments inconnus, déjà listés.
-        Err(_) if !kept.0.is_empty() => Ok(()),
-        Err(e) => Err(e).with_context(|| {
+    if kept.0.len() == already_kept {
+        retry(|| fs::remove_dir(dir)).with_context(|| {
             trf!(
                 "Impossible de supprimer {}",
                 "Cannot delete {}",
                 dir.display()
             )
-        }),
+        })?;
     }
+    Ok(())
 }
 
 /// Le profil WebView2 se libère un peu après la fermeture de Zanryo : quelques essais espacés.
@@ -345,17 +422,20 @@ pub fn steps() -> [&'static str; 3] {
 /// Sans effet sur ce qui est inconnu ; rejouable après un échec partiel.
 pub fn remove(paths: &DataPaths, step: &mut dyn FnMut(usize)) -> Result<Kept> {
     ensure_closed(&paths.mutex)?;
+    paths.check_erase_paths()?;
     let mut kept = Kept::default();
     step(0);
     remove_credentials(&paths.service)?;
     step(1);
-    remove_known(&paths.local, &[], &[], &["EBWebView"], &mut kept)?;
+    remove_known(
+        &paths.local,
+        |name, kind| kind.is_dir() && name == "EBWebView",
+        &mut kept,
+    )?;
     step(2);
     remove_known(
         &paths.roaming,
-        &["zanryo-v1.json", "zanryo-v1.json.hub-scope"],
-        &[".tmp"],
-        &[],
+        |name, kind| kind.is_file() && owned_roaming_file(name),
         &mut kept,
     )?;
     Ok(kept)
@@ -411,7 +491,7 @@ pub mod tests {
         fs::create_dir_all(&paths.roaming).unwrap();
         fs::write(paths.roaming.join("zanryo-v1.json"), b"{}").unwrap();
         fs::write(paths.roaming.join("zanryo-v1.json.hub-scope"), b"{}").unwrap();
-        fs::write(paths.roaming.join(".tmpA1b2C3"), b"partial").unwrap();
+        fs::write(paths.roaming.join("zanryo-v1.json.tmp-A1b2C3"), b"partial").unwrap();
         fs::create_dir_all(paths.local.join(r"EBWebView\Default\Local Storage")).unwrap();
         fs::write(
             paths
@@ -428,6 +508,20 @@ pub mod tests {
             "fedcba9876543210fedcba9876543210.{}",
             paths.service
         ));
+    }
+
+    fn make_junction(link: &Path, target: &Path) {
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "mklink failed for {}",
+            link.display()
+        );
     }
 
     /// Lecture seule du vrai coffre : `cargo test -- --ignored real_vault_read_only`.
@@ -472,6 +566,32 @@ pub mod tests {
     }
 
     #[test]
+    fn profile_roots_must_be_unambiguous_absolute_directories() {
+        for path in [
+            "",
+            r"Roaming",
+            r"\Roaming",
+            r"C:Roaming",
+            r"C:\",
+            r"C:\Users\..\Roaming",
+            r"C:\Users\Alice.\Roaming",
+            r"C:\Users\Alice:config",
+            r"C:\Users\*\Roaming",
+            r"\\.\C:\Roaming",
+            r"\\server\share\",
+        ] {
+            assert!(profile_root(PathBuf::from(path)).is_err(), "{path:?}");
+        }
+        for path in [
+            r"C:\Users\Profil été\AppData\Roaming",
+            r"\\server\share\Alice",
+            r"\\?\C:\Users\Alice",
+        ] {
+            assert!(profile_root(PathBuf::from(path)).is_ok(), "{path:?}");
+        }
+    }
+
+    #[test]
     fn removes_data_credentials_and_keeps_the_unknown() {
         let _vault = VAULT_FIXTURES
             .lock()
@@ -485,6 +605,8 @@ pub mod tests {
         // Inconnus : un fichier, une entrée du coffre qui n’a pas la forme d’un emplacement Zanryo,
         // et un dossier voisin (la session d’une CLI, par exemple).
         fs::write(paths.roaming.join("notes.txt"), b"mine").unwrap();
+        let legacy_temp = paths.roaming.join(".tmpA1b2C3");
+        fs::write(&legacy_temp, b"unattributed").unwrap();
         let foreign = format!("not-a-slot.{}", paths.service);
         write_credential(&foreign);
         let cli = d.path().join(r"Home\.codex\auth.json");
@@ -499,8 +621,11 @@ pub mod tests {
         assert!(!paths.local.exists());
         assert!(!paths.roaming.join("zanryo-v1.json").exists());
         assert!(!paths.roaming.join("zanryo-v1.json.hub-scope").exists());
-        assert!(!paths.roaming.join(".tmpA1b2C3").exists());
-        assert_eq!(kept.0, [paths.roaming.join("notes.txt")]);
+        assert!(!paths.roaming.join("zanryo-v1.json.tmp-A1b2C3").exists());
+        assert_eq!(kept.0.len(), 2);
+        assert!(kept.0.contains(&paths.roaming.join("notes.txt")));
+        assert!(kept.0.contains(&legacy_temp));
+        assert_eq!(fs::read(&legacy_temp).unwrap(), b"unattributed");
         assert_eq!(fs::read(paths.roaming.join("notes.txt")).unwrap(), b"mine");
         assert_eq!(fs::read(&cli).unwrap(), b"session");
 
@@ -555,18 +680,54 @@ pub mod tests {
         let outside = d.path().join("outside");
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("precious.txt"), b"keep").unwrap();
-        // Jonction au nom d’un dossier que Zanryo efface : elle est laissée telle quelle.
-        let junction = paths.local.join("Linked");
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&junction)
-            .arg(&outside)
-            .output()
-            .unwrap();
-        assert!(status.status.success());
+        let junction = paths.local.join("EBWebView");
+        fs::remove_dir_all(&junction).unwrap();
+        make_junction(&junction, &outside);
         let kept = remove(&paths, &mut |_| ()).unwrap();
         assert!(kept.0.contains(&junction));
         assert_eq!(fs::read(outside.join("precious.txt")).unwrap(), b"keep");
         fs::remove_dir(&junction).unwrap();
+
+        fs::create_dir(&junction).unwrap();
+        make_junction(&junction.join("Linked"), &outside);
+        remove(&paths, &mut |_| ()).unwrap();
+        assert!(!paths.local.exists());
+        assert_eq!(fs::read(outside.join("precious.txt")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn redirected_roaming_root_refuses_erase_before_deleting_anything() {
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated(&d);
+        fill(&paths);
+        let outside = d.path().join("outside");
+        fs::rename(&paths.roaming, &outside).unwrap();
+        make_junction(&paths.roaming, &outside);
+
+        let mut steps = Vec::new();
+        let result = remove(&paths, &mut |step| steps.push(step));
+        fs::remove_dir(&paths.roaming).unwrap();
+        let remaining = remove_credentials(&paths.service).unwrap();
+
+        assert!(result.is_err());
+        assert!(steps.is_empty());
+        assert_eq!(remaining, 2);
+        assert_eq!(fs::read(outside.join("zanryo-v1.json")).unwrap(), b"{}");
+        assert_eq!(
+            fs::read(outside.join("zanryo-v1.json.hub-scope")).unwrap(),
+            b"{}"
+        );
+        assert_eq!(
+            fs::read(
+                paths
+                    .local
+                    .join(r"EBWebView\Default\Local Storage\leveldb.log")
+            )
+            .unwrap(),
+            b"prefs"
+        );
     }
 }

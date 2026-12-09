@@ -137,7 +137,11 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
             .map_err(|_| "Protection du répertoire impossible.")?;
     }
-    let mut file = tempfile::NamedTempFile::new_in(parent)
+    // The Windows installer can identify our interrupted writes by this name.
+    let mut file = tempfile::Builder::new()
+        .prefix("zanryo-v1.json.tmp-")
+        .rand_bytes(6)
+        .tempfile_in(parent)
         .map_err(|_| "Création du fichier temporaire impossible.")?;
     file.write_all(bytes)
         .and_then(|_| file.as_file().sync_all())

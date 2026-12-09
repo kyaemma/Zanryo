@@ -173,25 +173,27 @@ removal of its executable and its empty temporary directory. If **Modify** on an
 still hits the executable lock, run the corrected `Zanryo-Installer.exe` from outside the installation
 folder and reinstall once to update the installed maintenance copy.
 
-Both actions refuse to start while Zanryo runs (single-instance mutex `fr.kyaemma.zanryo-sim`,
-whatever installed it) and offer **Check again**. Nothing is ever stopped forcibly.
+Maintenance operations require Zanryo to be closed (single-instance mutex
+`fr.kyaemma.zanryo-sim`). The confirmation screen refreshes the status automatically.
 
-| Local data (deleted by **Reset**, or by **Also delete my local data** at uninstallation, unchecked by default) | Location |
+| Local data covered by **Reset** or **Uninstall and delete** | Location |
 | --- | --- |
-| Sources, settings, local history, send queue | `%APPDATA%\fr.kyaemma.zanryo\zanryo-v1.json` (+ `.tmp*` from an interrupted atomic write) |
+| Sources, settings, local history, send queue | `%APPDATA%\fr.kyaemma.zanryo\zanryo-v1.json`, its `.hub-scope` sidecar and temporary files named `zanryo-v1.json.tmp-*` |
 | Interface preferences (language, gauges, hidden windows…) | `%LOCALAPPDATA%\fr.kyaemma.zanryo\EBWebView` (WebView2 profile) |
 | Hub key, saved alert destinations | Windows Credential Manager, targets `<32 hex>.fr.kyaemma.zanryo` only |
 
-Never touched: provider CLI sessions (`~/.codex`, `~/.claude`…), the remote Hub's data, any other
-credential, and any file or folder Zanryo did not create. Unknown entries, links and junctions
-are left in place and listed on the result screen.
+Provider CLI sessions (`~/.codex`, `~/.claude`…), other credentials and remote Hub data are
+preserved. Unknown entries directly in the Zanryo data folders are listed and kept, including
+legacy `.tmp*` files whose source cannot be determined. **Uninstall and delete** covers the entire
+WebView2 profile shown above. A junction to that profile is kept with its target.
 
-Uninstallation without the option keeps all of the above. It is resumable: shortcuts first, then
+The default **Uninstall** action keeps all local data. To erase it, open **Deletion options…**
+and confirm on the separate screen. Program removal proceeds in order: shortcuts first, then
 program files, then the Settings registration, and only then `uninstall.exe` and `install.json`,
 so Settings can always retry an interrupted removal. A missing receipt, an already removed part,
 or a foreign shortcut with the same name no longer blocks it. A foreign file remains in place even
-when it is read-only or open without sharing. Interrupted install workspaces
-(`.zanryo-stage-*`) are removed only when their structure is exactly the installer's.
+when it is read-only or open without sharing. Uninstall lists and keeps staging workspaces
+(`.zanryo-stage-*`), which can contain recovery files or belong to an installation in progress.
 
 ## Qualification before publication
 
@@ -264,16 +266,16 @@ incomplete restoration. Keep any reported files and the staging directory in tha
 The rollback is in-process and does not guarantee recovery after power loss or a forced exit.
 
 For native migration tests, use the isolated qualification settings above with a freshly
-signed synthetic beta.2 channel. Set \`ZANRYO_NSIS_TEST_BINARIES\` to an isolated directory
-containing synthetic \`app.exe\` and \`uninstall.exe\`. Use the historical Tauri version resources
+signed synthetic beta.2 channel. Set `ZANRYO_NSIS_TEST_BINARIES` to an isolated directory
+containing synthetic `app.exe` and `uninstall.exe`. Use the historical Tauri version resources
 on the synthetic application and a real NSIS uninstaller produced by the historical
 template. Redirect any legacy setup used to produce these files to a disposable profile
 and disjoint registry keys. The tests construct their own temporary profiles, registry
 keys, mutex and credential target. Never supply binaries from a live installation.
 
-\`\`\`powershell
+```powershell
 cargo test --manifest-path installer/Cargo.toml --locked --features qualification windows::legacy_tests:: -- --ignored --test-threads=1
-\`\`\`
+```
 
 ### Windows Settings regression test
 
@@ -305,7 +307,7 @@ cargo build --manifest-path installer/Cargo.toml --locked --features qualificati
    verify the app-data marker again.
 4. Add `notes.txt` under the qualification program directory. Hold it open exclusively with
    `$lock = [IO.File]::Open($notes, 'Open', 'Read', 'None')` using its absolute path. From Settings,
-   choose **Uninstall**, leave data deletion unchecked, and complete removal before releasing the
+   choose the default **Uninstall** action and complete removal before releasing the
    lock. Confirm the result lists `notes.txt`, the Settings entry and managed files are removed,
    and both the foreign file and app-data marker remain. Release the lock with `$lock.Dispose()`.
 

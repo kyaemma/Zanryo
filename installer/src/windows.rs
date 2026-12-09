@@ -475,6 +475,9 @@ pub fn uninstall(
     step: &mut dyn FnMut(usize),
 ) -> Result<Vec<PathBuf>> {
     let _lock = paths.lock()?;
+    if choice == UninstallData::Erase {
+        data.check_erase_paths()?;
+    }
     let mut kept = remove_program(paths, &data.mutex, step)?;
     if choice == UninstallData::Erase {
         let offset = uninstall_steps().len();
@@ -532,7 +535,7 @@ fn remove_program(paths: &Paths, mutex: &str, step: &mut dyn FnMut(usize)) -> Re
     }
     package::finish_program_removal(&paths.root)?;
     let parent = paths.root.parent().context(tr("Dossier d'installation invalide", "Invalid installation folder"))?.to_path_buf();
-    package::remove_stage_leftovers(&parent, &mut kept)?;
+    package::report_staging_dirs(&parent, &mut kept)?;
     Ok(kept)
 }
 
@@ -875,9 +878,10 @@ mod tests {
         fs::create_dir_all(leftover.join("payload")).unwrap();
         fs::write(leftover.join("payload/app.exe"), b"MZ").unwrap();
         let kept = uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
-        assert_eq!(kept, [paths.startup.clone()]);
+        assert_eq!(kept, [paths.startup.clone(), leftover.clone()]);
         assert!(paths.startup.exists() && !paths.menu.exists());
-        assert!(!paths.root.exists() && !leftover.exists());
+        assert!(!paths.root.exists());
+        assert_eq!(fs::read(leftover.join("payload/app.exe")).unwrap(), b"MZ");
         assert!(RegKey::predef(HKEY_CURRENT_USER).open_subkey(&paths.registry).is_err());
         // Déjà désinstallé : relancer ne fait rien et ne signale pas d’erreur.
         uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
@@ -947,6 +951,7 @@ mod tests {
 
     #[test]
     fn uninstall_modes_preserve_or_erase_only_the_expected_files() {
+        use std::os::windows::fs::OpenOptionsExt;
         for choice in [UninstallData::Keep, UninstallData::Erase] {
             let d = tempfile::tempdir().unwrap();
             let paths = isolated_paths(&d);
@@ -973,6 +978,19 @@ mod tests {
             )
             .unwrap();
 
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(paths.root.join("app.exe"))
+                .unwrap();
+            assert!(uninstall(&paths, &data, choice, &mut |_| ()).is_err());
+            drop(lock);
+            assert!(recognized_settings(&paths).unwrap());
+            assert!(paths.menu.exists());
+            for path in &managed {
+                assert_eq!(fs::read(path).unwrap(), b"synthetic data");
+            }
+
             let mut steps = Vec::new();
             uninstall(&paths, &data, choice, &mut |step| steps.push(step)).unwrap();
             assert!(!paths.root.exists());
@@ -980,9 +998,19 @@ mod tests {
             assert_eq!(fs::read(&foreign).unwrap(), b"foreign");
             if choice == UninstallData::Keep {
                 assert_eq!(steps, [0, 1, 2, 3]);
+                install(
+                    &paths,
+                    &stage(&d, "stage-after-keep"),
+                    d.path(),
+                    &Receipt::new("0.1.0-beta.2", 1, false),
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                assert!(recognized_settings(&paths).unwrap());
                 for path in &managed {
                     assert_eq!(fs::read(path).unwrap(), b"synthetic data");
                 }
+                uninstall(&paths, &data, UninstallData::Keep, &mut |_| ()).unwrap();
             } else {
                 assert_eq!(steps, [0, 1, 2, 3, 4, 5, 6]);
                 assert!(managed.iter().all(|path| !path.exists()));
@@ -1007,6 +1035,68 @@ mod tests {
         uninstall_program(&paths, NO_APP, &mut |_| ()).unwrap();
         assert!(!paths.menu.exists() && !paths.root.exists());
         assert!(!recognized_settings(&paths).unwrap());
+    }
+
+    #[test]
+    fn invalid_data_path_refuses_erase_but_allows_keep() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated_paths(&d);
+        let data = data::tests::isolated(&d);
+        fs::create_dir_all(data.local.parent().unwrap()).unwrap();
+        fs::write(&data.local, b"foreign").unwrap();
+        install(
+            &paths,
+            &stage(&d, "stage-invalid"),
+            d.path(),
+            &Receipt::new("0.1.0-beta.2", 1, false),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+
+        assert!(uninstall(&paths, &data, UninstallData::Erase, &mut |_| ()).is_err());
+        assert!(paths.root.join("app.exe").exists());
+        assert!(recognized_settings(&paths).unwrap());
+        uninstall(&paths, &data, UninstallData::Keep, &mut |_| ()).unwrap();
+        assert!(!paths.root.exists());
+        assert_eq!(fs::read(&data.local).unwrap(), b"foreign");
+    }
+
+    #[test]
+    fn incomplete_legacy_vendor_record_blocks_erasure_of_shared_data() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated_paths(&d);
+        let data = data::tests::isolated(&d);
+        fs::create_dir_all(&data.roaming).unwrap();
+        let config = data.roaming.join("zanryo-v1.json");
+        fs::write(&config, b"shared").unwrap();
+        install(
+            &paths,
+            &stage(&d, "stage-vendor"),
+            d.path(),
+            &Receipt::new("0.1.0-beta.2", 1, false),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+
+        let custom = d.path().join("Custom NSIS");
+        fs::create_dir(&custom).unwrap();
+        fs::write(custom.join("app.exe"), b"legacy").unwrap();
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (vendor, _) = hkcu.create_subkey(&paths.legacy.vendor).unwrap();
+        vendor
+            .set_value("", &custom.to_string_lossy().as_ref())
+            .unwrap();
+        let custom_location = uninstall(&paths, &data, UninstallData::Erase, &mut |_| ());
+        vendor.set_value("", &42u32).unwrap();
+        let invalid_location = reset(&paths, &data, &mut |_| ());
+        drop(vendor);
+        hkcu.delete_subkey(&paths.legacy.vendor).unwrap();
+
+        assert!(custom_location.is_err() && invalid_location.is_err());
+        assert_eq!(fs::read(&config).unwrap(), b"shared");
+        assert_eq!(fs::read(custom.join("app.exe")).unwrap(), b"legacy");
+        assert!(recognized_settings(&paths).unwrap());
+        uninstall(&paths, &data, UninstallData::Keep, &mut |_| ()).unwrap();
     }
 
     #[test]

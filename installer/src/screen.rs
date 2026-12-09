@@ -513,8 +513,8 @@ fn confirm(s: &Installer, cx: &mut Context<Installer>) -> AnyElement {
             .child(item(tr("Vos sources, réglages et l'historique local", "Your sources, settings and local history"), c(BAD)))
             .child(item(
                 tr(
-                    "Les préférences de l'interface (langue, jauges, fenêtres masquées)",
-                    "Interface preferences (language, gauges, hidden windows)",
+                    "Le profil WebView2 complet, dont les préférences de l'interface",
+                    "The entire WebView2 profile, including interface preferences",
                 ),
                 c(BAD),
             ))
@@ -550,8 +550,8 @@ fn confirm(s: &Installer, cx: &mut Context<Installer>) -> AnyElement {
         _ if s.stage == Stage::ConfirmErase => card()
             .child(label(tr("EFFACÉ", "DELETED")))
             .child(item(tr(
-                "Sources, réglages, historique, préférences et clés de Zanryo dans le coffre Windows.",
-                "Zanryo's sources, settings, history, preferences and keys in the Windows vault.",
+                "Sources, réglages, historique, profil WebView2 complet et clés Zanryo du coffre Windows.",
+                "Sources, settings, history, the entire WebView2 profile, and Zanryo keys in the Windows vault.",
             ), c(BAD)))
             .child(checkbox(
                 "ack-erase", s.acknowledged,

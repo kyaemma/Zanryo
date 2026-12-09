@@ -57,6 +57,7 @@ pub enum ErrorKind {
     WebView,
     ReinstallBackup,
     UninstalledDataRemaining,
+    UnsafeDataPath,
 }
 
 impl ErrorKind {
@@ -113,6 +114,10 @@ impl ErrorKind {
             Self::UninstalledDataRemaining => (
                 "Zanryo est désinstallé. Certaines données locales restent sur ce PC.",
                 "Zanryo was uninstalled. Some local data remains on this PC.",
+            ),
+            Self::UnsafeDataPath => (
+                "Un dossier de données Zanryo est inaccessible, invalide ou redirigé par un lien. L’effacement ne peut pas commencer.",
+                "A Zanryo data folder is inaccessible, invalid, or redirected by a link. Erasure cannot start.",
             ),
             Self::WebView => (
                 "WebView2 Runtime est requis. Installez-le depuis le site de Microsoft, puis réessayez.",

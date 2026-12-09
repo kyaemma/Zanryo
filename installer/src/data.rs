@@ -730,4 +730,45 @@ pub mod tests {
             b"prefs"
         );
     }
+
+    #[test]
+    fn file_in_roaming_ancestor_refuses_erase_before_deleting_anything() {
+        let _vault = VAULT_FIXTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let d = tempfile::tempdir().unwrap();
+        let paths = isolated(&d);
+        fill(&paths);
+        let parent = paths.roaming.parent().unwrap();
+        let saved = d.path().join("saved-roaming");
+        fs::rename(parent, &saved).unwrap();
+        fs::write(parent, b"foreign").unwrap();
+
+        let mut steps = Vec::new();
+        let result = remove(&paths, &mut |step| steps.push(step));
+        let remaining = remove_credentials(&paths.service).unwrap();
+
+        assert_eq!(remaining, 2, "erase reached the credential vault");
+        assert!(result.is_err());
+        assert!(steps.is_empty());
+        assert_eq!(fs::read(parent).unwrap(), b"foreign");
+        assert_eq!(
+            fs::read(
+                saved
+                    .join(paths.roaming.file_name().unwrap())
+                    .join("zanryo-v1.json")
+            )
+            .unwrap(),
+            b"{}"
+        );
+        assert_eq!(
+            fs::read(
+                paths
+                    .local
+                    .join(r"EBWebView\Default\Local Storage\leveldb.log")
+            )
+            .unwrap(),
+            b"prefs"
+        );
+    }
 }

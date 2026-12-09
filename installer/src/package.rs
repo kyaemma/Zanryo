@@ -221,7 +221,7 @@ pub fn verify_extract(p: &Package, archive: &Path, dest: &Path, cancel: &AtomicB
     ensure!(mz == *b"MZ", "{}", tr("Exécutable Desktop invalide", "Invalid Desktop executable"));
     Ok(())
 }
-/// Refuse junctions/symlinks in every existing ancestor, including the install root.
+/// Refuse reparse points along the path and require existing parent paths to be directories.
 pub fn safe_path(path: &Path) -> Result<()> {
     use std::os::windows::fs::MetadataExt;
     ensure!(
@@ -240,6 +240,15 @@ pub fn safe_path(path: &Path) -> Result<()> {
             meta.file_attributes() & 0x400 == 0,
             "{}",
             trf!("Lien ou jonction interdit : {}", "Links and junctions are not allowed: {}", ancestor.display())
+        );
+        ensure!(
+            ancestor == path || meta.is_dir(),
+            "{}",
+            trf!(
+                "Le chemin parent n’est pas un répertoire : {}",
+                "Parent path is not a directory: {}",
+                ancestor.display()
+            )
         );
     }
     Ok(())
